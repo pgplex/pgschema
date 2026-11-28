@@ -18,3 +18,8 @@ CREATE TRIGGER employees_last_modified_trigger
     FOR EACH ROW
     WHEN (NEW.salary IS NOT NULL)
     EXECUTE FUNCTION public.update_last_modified();
+
+CREATE TRIGGER employees_args_trigger
+    BEFORE UPDATE ON public.employees
+    FOR EACH ROW
+    EXECUTE FUNCTION public.update_last_modified('id,name', 'x  y');
