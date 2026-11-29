@@ -316,7 +316,8 @@ func normalizeDefaultValue(value string, tableSchema string, shadowed, shadowedT
 
 		// Handle NULL::type -> NULL
 		// Example: NULL::text -> NULL
-		re := regexp.MustCompile(`\bNULL::(?:[a-zA-Z_][\w\s.]*)(?:\[\])?`)
+		// The type may be a qualified quoted name (NULL::public."char").
+		re := regexp.MustCompile(`\bNULL::(?:[a-zA-Z_][\w\s]*\.)?(?:"(?:[^"]|"")+"|[a-zA-Z_][\w\s.]*)(?:\[\])?`)
 		value = re.ReplaceAllString(value, "NULL")
 
 		// Handle numeric literals with type casts

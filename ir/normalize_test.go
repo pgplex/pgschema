@@ -896,3 +896,10 @@ func TestStripCastQualifiersKeepsShadowedTypes(t *testing.T) {
 		t.Errorf("temp-schema cast to a shadowed type was stripped: %q", got)
 	}
 }
+
+func TestNormalizeDefaultValueTypedNullOfShadowedQuotedType(t *testing.T) {
+	shadowedTypes := map[string]bool{"char": true}
+	if got := normalizeDefaultValue(`NULL::public."char"`, "public", nil, shadowedTypes); got != "NULL" {
+		t.Errorf(`normalizeDefaultValue(NULL::public."char") = %q, want NULL`, got)
+	}
+}
