@@ -690,8 +690,14 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 			fn.Schema = toSchema
 			fn.IdentityArguments = replaceString(fn.IdentityArguments)
 			fn.ReturnType = replaceString(fn.ReturnType)
-			fn.Definition = replaceString(fn.Definition)
 			fn.QualifiedDefinition = replaceQualifiedBodySchema(fn.QualifiedDefinition)
+			// Migrations already know the target schema. Keep bound references
+			// explicit so they resolve regardless of the apply search path.
+			if fn.QualifiedDefinition != "" {
+				fn.Definition = fn.QualifiedDefinition
+			} else {
+				fn.Definition = replaceString(fn.Definition)
+			}
 			for i := range fn.SetConfig {
 				fn.SetConfig[i] = replaceString(fn.SetConfig[i])
 			}
@@ -715,8 +721,12 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 		// Procedures
 		for _, proc := range schema.Procedures {
 			proc.Schema = toSchema
-			proc.Definition = replaceString(proc.Definition)
 			proc.QualifiedDefinition = replaceQualifiedBodySchema(proc.QualifiedDefinition)
+			if proc.QualifiedDefinition != "" {
+				proc.Definition = proc.QualifiedDefinition
+			} else {
+				proc.Definition = replaceString(proc.Definition)
+			}
 			for _, param := range proc.Parameters {
 				param.DataType = replaceString(param.DataType)
 				if param.DefaultValue != nil {
