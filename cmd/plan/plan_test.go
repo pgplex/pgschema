@@ -203,6 +203,14 @@ func TestPlanCommandFileError(t *testing.T) {
 	}
 }
 
+func TestRemapParsedRoutineBody(t *testing.T) {
+	body := `RETURN tmp.f(another_tmp.id, 'tmp.seq'::regclass, 'tmp.seq'::text, "tmp.id")`
+	want := `RETURN "team's data".f(another_tmp.id, '"team''s data".seq'::regclass, 'tmp.seq'::text, "tmp.id")`
+	if got := remapParsedRoutineBody(body, "tmp", `"team's data"`); got != want {
+		t.Errorf("remapParsedRoutineBody() = %q, want %q", got, want)
+	}
+}
+
 func TestNormalizeSchemaNames_StripsSameSchemaQualifiersFromViewDefinitions(t *testing.T) {
 	irData := &ir.IR{
 		Schemas: map[string]*ir.Schema{

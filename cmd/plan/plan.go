@@ -515,7 +515,6 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 	if quotedFromSchema == "" {
 		quotedFromSchema = ir.QuoteIdentifier(fromSchema)
 	}
-	replaceQualifiedBodySchema := strings.NewReplacer(quotedFromSchema+".", quotedToSchema+".").Replace
 	// stripQualifiers removes same-schema function/type qualifiers from expressions.
 	// After replaceString converts temp schema references to toSchema, expressions may
 	// contain "toSchema.func_name(" or "::toSchema.type" which are redundant same-schema
@@ -690,7 +689,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 			fn.Schema = toSchema
 			fn.IdentityArguments = replaceString(fn.IdentityArguments)
 			fn.ReturnType = replaceString(fn.ReturnType)
-			fn.QualifiedDefinition = replaceQualifiedBodySchema(fn.QualifiedDefinition)
+			fn.QualifiedDefinition = remapParsedRoutineBody(fn.QualifiedDefinition, quotedFromSchema, quotedToSchema)
 			// Migrations already know the target schema. Keep bound references
 			// explicit so they resolve regardless of the apply search path.
 			if fn.QualifiedDefinition != "" {
@@ -721,7 +720,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 		// Procedures
 		for _, proc := range schema.Procedures {
 			proc.Schema = toSchema
-			proc.QualifiedDefinition = replaceQualifiedBodySchema(proc.QualifiedDefinition)
+			proc.QualifiedDefinition = remapParsedRoutineBody(proc.QualifiedDefinition, quotedFromSchema, quotedToSchema)
 			if proc.QualifiedDefinition != "" {
 				proc.Definition = proc.QualifiedDefinition
 			} else {
@@ -904,6 +903,45 @@ func newSchemaStringReplacer(fromSchema, toSchema string) func(string) string {
 		}
 		return replacer.Replace(input)
 	}
+}
+
+// PostgreSQL deparses parsed SQL bodies without comments and uses doubled
+// quotes for identifiers and string constants.
+var parsedRoutineToken = regexp.MustCompile(`'(?:[^']|'')*'|"(?:[^"]|"")*"|[a-z_][a-z_0-9$]*`)
+var routineObjectIDCast = regexp.MustCompile(`^::(?:regclass|regcollation|regconfig|regdictionary|regoper|regoperator|regproc|regprocedure|regtype)(?:[^a-z_0-9$]|$)`)
+
+// remapParsedRoutineBody rewrites qualified identifiers and scalar object
+// references such as 'tmp.seq'::regclass. String constants have their own
+// quoting rules, and ordinary text literals must keep their original values.
+func remapParsedRoutineBody(body, quotedFrom, quotedTo string) string {
+	if body == "" || quotedFrom == "" || quotedFrom == quotedTo {
+		return body
+	}
+	escapeLiteral := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
+	literalPrefix := "'" + escapeLiteral(quotedFrom) + "."
+	if !strings.Contains(body, quotedFrom+".") && !strings.Contains(body, literalPrefix) {
+		return body
+	}
+	literalReplacement := "'" + escapeLiteral(quotedTo) + "."
+	var result strings.Builder
+	start := 0
+	for _, loc := range parsedRoutineToken.FindAllStringIndex(body, -1) {
+		token := body[loc[0]:loc[1]]
+		rest := body[loc[1]:]
+		switch {
+		case token == quotedFrom && strings.HasPrefix(rest, "."):
+			token = quotedTo
+		case strings.HasPrefix(token, literalPrefix) && routineObjectIDCast.MatchString(rest):
+			token = literalReplacement + strings.TrimPrefix(token, literalPrefix)
+		default:
+			continue
+		}
+		result.WriteString(body[start:loc[0]])
+		result.WriteString(token)
+		start = loc[1]
+	}
+	result.WriteString(body[start:])
+	return result.String()
 }
 
 // newSameSchemaQualifierStripper creates a function that strips redundant same-schema
