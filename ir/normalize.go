@@ -316,15 +316,13 @@ func normalizeDefaultValue(value string, tableSchema string, shadowed, shadowedT
 
 		// Handle NULL::type -> NULL
 		// Example: NULL::text -> NULL
-		// The type may be a qualified quoted name (NULL::public."char").
-		re := regexp.MustCompile(`\bNULL::(?:[a-zA-Z_][\w\s]*\.)?(?:"(?:[^"]|"")+"|[a-zA-Z_][\w\s.]*)(?:\[\])?`)
-		value = re.ReplaceAllString(value, "NULL")
+		value = stripTypedNulls(value)
 
 		// Handle numeric literals with type casts
 		// Example: '-1'::integer -> -1
 		// Example: '100'::bigint -> 100
 		// Note: PostgreSQL sometimes casts numeric literals to different types, e.g., -1::integer stored as numeric
-		re = regexp.MustCompile(`'(-?\d+(?:\.\d+)?)'::(?:integer|bigint|smallint|numeric|decimal|real|double precision|int2|int4|int8|float4|float8)`)
+		re := regexp.MustCompile(`'(-?\d+(?:\.\d+)?)'::(?:integer|bigint|smallint|numeric|decimal|real|double precision|int2|int4|int8|float4|float8)`)
 		value = re.ReplaceAllString(value, "$1")
 
 		// Handle string literals with ONLY truly redundant type casts
@@ -809,6 +807,25 @@ func stripSchemaQualifiersKeeping(s, schema string, shadowedTypes map[string]boo
 }
 
 var tempSchemaCastRe = regexp.MustCompile(`::pgschema_tmp_[^.]+\.`)
+
+var typedNullRe = regexp.MustCompile(`\bNULL::(?:[a-zA-Z_][\w\s.]*)(?:\[\])?`)
+
+// stripTypedNulls rewrites NULL::type as NULL. A match followed by a quote
+// stopped short of a quoted name (NULL::public."char"), so it is left as is.
+func stripTypedNulls(value string) string {
+	var out strings.Builder
+	last := 0
+	for _, m := range typedNullRe.FindAllStringIndex(value, -1) {
+		if m[1] < len(value) && value[m[1]] == '"' {
+			continue
+		}
+		out.WriteString(value[last:m[0]])
+		out.WriteString("NULL")
+		last = m[1]
+	}
+	out.WriteString(value[last:])
+	return out.String()
+}
 
 // StripCastQualifiers replaces each match of castQualifier, a "::schema."
 // pattern, with "::", except before a type named in shadowedTypes: its bare

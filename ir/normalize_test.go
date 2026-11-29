@@ -899,7 +899,14 @@ func TestStripCastQualifiersKeepsShadowedTypes(t *testing.T) {
 
 func TestNormalizeDefaultValueTypedNullOfShadowedQuotedType(t *testing.T) {
 	shadowedTypes := map[string]bool{"char": true}
-	if got := normalizeDefaultValue(`NULL::public."char"`, "public", nil, shadowedTypes); got != "NULL" {
-		t.Errorf(`normalizeDefaultValue(NULL::public."char") = %q, want NULL`, got)
+	for input, want := range map[string]string{
+		`NULL::public."char"`:       `NULL::public."char"`,
+		`NULL::"App Data".status`:   `NULL::"App Data".status`,
+		`'NULL::"Status"'::text`:    `'NULL::"Status"'`,
+		`COALESCE(NULL::text, 'x')`: `COALESCE(NULL, 'x')`,
+	} {
+		if got := normalizeDefaultValue(input, "public", nil, shadowedTypes); got != want {
+			t.Errorf("normalizeDefaultValue(%s) = %q, want %q", input, got, want)
+		}
 	}
 }
