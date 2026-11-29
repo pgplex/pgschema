@@ -1327,7 +1327,7 @@ func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema
 
 		// Identity arguments qualified exactly as the privilege inspector names
 		// a function (see buildPrivileges), so the two can be matched by name.
-		identityArguments := StripSchemaQualifiers(fn.FunctionIdentityArguments.String, targetSchema)
+		identityArguments := stripSchemaQualifiersKeeping(fn.FunctionIdentityArguments.String, targetSchema, i.shadowedTypes)
 		identityArguments = i.stripExtensionMemberTypeQualifiers(identityArguments)
 
 		// Get function definition from pg_get_functiondef
@@ -1822,7 +1822,7 @@ func (i *Inspector) populateExtensionSchemas(ctx context.Context) error {
 // "vector" on the real side but stay "domain.vector" on the temp side and be
 // spuriously dropped/recreated (PR #608 review feedback).
 func (i *Inspector) stripSameSchemaPrefixFromList(list, schema string) string {
-	return i.stripExtensionMemberTypeQualifiers(StripSchemaQualifiers(list, schema))
+	return i.stripExtensionMemberTypeQualifiers(stripSchemaQualifiersKeeping(list, schema, i.shadowedTypes))
 }
 
 // stripExtensionMemberTypeQualifiers drops a "<managedSchema>." qualifier
@@ -2823,7 +2823,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 		// genuinely cross-schema or non-member privilege signature must keep its
 		// qualifier).
 		if objectType == "FUNCTION" || objectType == "PROCEDURE" {
-			objectName = StripSchemaQualifiers(objectName, targetSchema)
+			objectName = stripSchemaQualifiersKeeping(objectName, targetSchema, i.shadowedTypes)
 			objectName = i.stripExtensionMemberTypeQualifiers(objectName)
 		}
 		owner := row.Owner.String

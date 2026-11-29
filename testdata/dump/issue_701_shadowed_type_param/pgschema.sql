@@ -30,6 +30,19 @@ AS $$ SELECT n
 $$;
 
 --
+-- Name: nc_core(name); Type: FUNCTION; Schema: -; Owner: -
+--
+
+CREATE OR REPLACE FUNCTION nc_core(
+    nm name
+)
+RETURNS text
+LANGUAGE sql
+VOLATILE
+AS $$ SELECT nm::text
+$$;
+
+--
 -- Name: nc_core(public.name); Type: FUNCTION; Schema: -; Owner: -
 --
 
@@ -89,4 +102,10 @@ CREATE OR REPLACE PROCEDURE nc_proc(
 LANGUAGE sql
 AS $$ SELECT 1 
 $$;
+
+--
+-- Name: nc_core(nm public.name); Type: REVOKED_DEFAULT_PRIVILEGE; Schema: revoked_default; Owner: -
+--
+
+REVOKE EXECUTE ON FUNCTION nc_core(nm public.name) FROM PUBLIC;
 

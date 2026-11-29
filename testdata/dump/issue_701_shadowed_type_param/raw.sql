@@ -32,3 +32,10 @@ LANGUAGE sql AS $$ SELECT n $$;
 -- Procedure parameter
 CREATE PROCEDURE nc_proc(nm public.name)
 LANGUAGE sql AS $$ SELECT 1 $$;
+
+-- Overload on the built-in type, and a revoke that targets only the
+-- public.name overload
+CREATE FUNCTION nc_core(nm name) RETURNS text
+LANGUAGE sql AS $$ SELECT nm::text $$;
+
+REVOKE ALL ON FUNCTION nc_core(public.name) FROM PUBLIC;

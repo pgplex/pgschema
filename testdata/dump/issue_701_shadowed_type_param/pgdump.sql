@@ -51,6 +51,15 @@ CREATE FUNCTION public.nc_core(nm public.name) RETURNS text
 
 
 --
+-- Name: nc_core(name); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.nc_core(nm name) RETURNS text
+    LANGUAGE sql
+    AS $$ SELECT nm::text $$;
+
+
+--
 -- Name: nc_get(bigint); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -92,6 +101,13 @@ CREATE FUNCTION public.nc_table() RETURNS TABLE(n public.name, label name)
 
 ALTER TABLE ONLY public.name
     ADD CONSTRAINT name_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: FUNCTION nc_core(nm public.name); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.nc_core(nm public.name) FROM PUBLIC;
 
 
 --

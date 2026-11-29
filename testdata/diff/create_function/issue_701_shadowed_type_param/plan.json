@@ -31,6 +31,12 @@
           "type": "procedure",
           "operation": "create",
           "path": "public.nc_proc"
+        },
+        {
+          "sql": "REVOKE EXECUTE ON FUNCTION nc_core(nm public.name) FROM PUBLIC;",
+          "type": "revoked_default_privilege",
+          "operation": "create",
+          "path": "revoked_default.FUNCTION.nc_core(nm public.name)"
         }
       ]
     }

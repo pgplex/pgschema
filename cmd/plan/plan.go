@@ -792,6 +792,18 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 			}
 			schema.Procedures = rekeyed
 		}
+		// Function/procedure privilege signatures keep the qualifier of a
+		// shadowed argument type (issue #701), so map it to toSchema too.
+		for _, priv := range schema.Privileges {
+			if priv.ObjectType == ir.PrivilegeObjectTypeFunction || priv.ObjectType == ir.PrivilegeObjectTypeProcedure {
+				priv.ObjectName = replaceString(priv.ObjectName)
+			}
+		}
+		for _, revoked := range schema.RevokedDefaultPrivileges {
+			if revoked.ObjectType == ir.PrivilegeObjectTypeFunction || revoked.ObjectType == ir.PrivilegeObjectTypeProcedure {
+				revoked.ObjectName = replaceString(revoked.ObjectName)
+			}
+		}
 	}
 }
 

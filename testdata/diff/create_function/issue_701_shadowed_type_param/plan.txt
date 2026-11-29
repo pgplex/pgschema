@@ -1,8 +1,9 @@
-Plan: 3 to add, 1 to drop.
+Plan: 4 to add, 1 to drop.
 
 Summary by type:
   functions: 2 to add, 1 to drop
   procedures: 1 to add
+  revoked default privileges: 1 to add
 
 Functions:
   - nc_core
@@ -11,6 +12,9 @@ Functions:
 
 Procedures:
   + nc_proc
+
+Revoked default privileges:
+  + name)
 
 DDL to be executed:
 --------------------------------------------------
@@ -41,3 +45,5 @@ CREATE OR REPLACE PROCEDURE nc_proc(
 LANGUAGE sql
 AS $$ SELECT 1 
 $$;
+
+REVOKE EXECUTE ON FUNCTION nc_core(nm public.name) FROM PUBLIC;

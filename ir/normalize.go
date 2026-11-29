@@ -92,12 +92,12 @@ func normalizeSchema(schema *Schema, shadowed, shadowedTypes map[string]bool) {
 	// Normalize privileges - strip schema qualifiers from function/procedure signatures
 	for _, priv := range schema.Privileges {
 		if priv.ObjectType == PrivilegeObjectTypeFunction || priv.ObjectType == PrivilegeObjectTypeProcedure {
-			priv.ObjectName = normalizePrivilegeObjectName(priv.ObjectName, schema.Name)
+			priv.ObjectName = normalizePrivilegeObjectName(priv.ObjectName, schema.Name, shadowedTypes)
 		}
 	}
 	for _, revoked := range schema.RevokedDefaultPrivileges {
 		if revoked.ObjectType == PrivilegeObjectTypeFunction || revoked.ObjectType == PrivilegeObjectTypeProcedure {
-			revoked.ObjectName = normalizePrivilegeObjectName(revoked.ObjectName, schema.Name)
+			revoked.ObjectName = normalizePrivilegeObjectName(revoked.ObjectName, schema.Name, shadowedTypes)
 		}
 	}
 }
@@ -760,6 +760,12 @@ func followsOperatorKeyword(body string, i int) bool {
 // before an unquoted dot is the schema name in bare or quote_ident form.
 // Quoted identifiers are never modified, so a name like "public.foo" survives.
 func StripSchemaQualifiers(s, schema string) string {
+	return stripSchemaQualifiersKeeping(s, schema, nil)
+}
+
+// stripSchemaQualifiersKeeping is StripSchemaQualifiers, except that it keeps
+// the qualifier on a type named in shadowedTypes (issue #701).
+func stripSchemaQualifiersKeeping(s, schema string, shadowedTypes map[string]bool) string {
 	if s == "" || schema == "" {
 		return s
 	}
@@ -792,13 +798,35 @@ func StripSchemaQualifiers(s, schema string) string {
 			continue
 		}
 		token := s[start:i]
-		if i < len(s) && s[i] == '.' && unquoteIdentifier(token) == schema {
+		if i < len(s) && s[i] == '.' && unquoteIdentifier(token) == schema &&
+			!IsShadowedTypeName(nextIdentifier(s[i+1:]), shadowedTypes) {
 			i++ // drop the schema token and its dot
 			continue
 		}
 		out.WriteString(token)
 	}
 	return out.String()
+}
+
+// nextIdentifier returns the bare or quoted identifier at the start of s.
+func nextIdentifier(s string) string {
+	if strings.HasPrefix(s, `"`) {
+		for j := 1; j < len(s); j++ {
+			if s[j] == '"' {
+				if j+1 < len(s) && s[j+1] == '"' {
+					j++
+					continue
+				}
+				return s[:j+1]
+			}
+		}
+		return s
+	}
+	j := 0
+	for j < len(s) && isIdentChar(s[j]) {
+		j++
+	}
+	return s[:j]
 }
 
 // unquoteIdentifier strips quote_ident double-quoting from a single identifier;
@@ -1049,7 +1077,7 @@ func stripSchemaPrefix(typeName, prefix string, shadowedTypes map[string]bool) s
 // normalizePrivilegeObjectName strips schema qualifiers from argument types
 // in function/procedure signatures used in GRANT/REVOKE statements.
 // e.g., "f_test(p_items pgschema_tmp_20260326_161823_31f3dbda.my_input[])" → "f_test(p_items my_input[])"
-func normalizePrivilegeObjectName(objectName, schemaName string) string {
+func normalizePrivilegeObjectName(objectName, schemaName string, shadowedTypes map[string]bool) string {
 	if objectName == "" || schemaName == "" {
 		return objectName
 	}
@@ -1077,8 +1105,8 @@ func normalizePrivilegeObjectName(objectName, schemaName string) string {
 	for i, part := range parts {
 		trimmed := strings.TrimSpace(part)
 		if strings.Contains(trimmed, prefix) {
-			parts[i] = strings.ReplaceAll(trimmed, prefix, "")
-			changed = true
+			parts[i] = stripPrivilegeArgPrefix(trimmed, prefix, shadowedTypes)
+			changed = changed || parts[i] != trimmed
 		} else {
 			parts[i] = trimmed
 		}
@@ -1089,6 +1117,25 @@ func normalizePrivilegeObjectName(objectName, schemaName string) string {
 	}
 
 	return funcName + "(" + strings.Join(parts, ", ") + ")"
+}
+
+// stripPrivilegeArgPrefix removes every prefix occurrence from a privilege
+// signature argument, except before a shadowed type name (issue #701).
+func stripPrivilegeArgPrefix(arg, prefix string, shadowedTypes map[string]bool) string {
+	var out strings.Builder
+	for {
+		idx := strings.Index(arg, prefix)
+		if idx < 0 {
+			out.WriteString(arg)
+			return out.String()
+		}
+		rest := arg[idx+len(prefix):]
+		out.WriteString(arg[:idx])
+		if IsShadowedTypeName(nextIdentifier(rest), shadowedTypes) {
+			out.WriteString(prefix)
+		}
+		arg = rest
+	}
 }
 
 // normalizeTrigger normalizes trigger representation

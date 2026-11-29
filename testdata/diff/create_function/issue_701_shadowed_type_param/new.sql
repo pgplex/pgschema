@@ -14,3 +14,5 @@ LANGUAGE sql AS $$ SELECT n $$;
 
 CREATE PROCEDURE nc_proc(nm public.name)
 LANGUAGE sql AS $$ SELECT 1 $$;
+
+REVOKE ALL ON FUNCTION nc_core(public.name) FROM PUBLIC;
