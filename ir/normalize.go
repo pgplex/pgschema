@@ -1087,20 +1087,32 @@ func normalizeTrigger(trigger *Trigger) {
 	trigger.Condition = normalizeTriggerCondition(trigger.Condition)
 }
 
+var (
+	triggerCallWhitespace = regexp.MustCompile(`\s+`)
+	triggerCallOpenParen  = regexp.MustCompile(`\(\s*`)
+	triggerCallCloseParen = regexp.MustCompile(`\s*\)`)
+	triggerCallComma      = regexp.MustCompile(`\s*,\s*`)
+)
+
 // normalizeTriggerFunctionCall normalizes trigger function call syntax and removes same-schema qualifiers
 func normalizeTriggerFunctionCall(functionCall string, triggerSchema string) string {
 	if functionCall == "" {
 		return functionCall
 	}
 
-	// Remove extra whitespace
-	functionCall = strings.TrimSpace(functionCall)
-	functionCall = regexp.MustCompile(`\s+`).ReplaceAllString(functionCall, " ")
-
-	// Normalize function call formatting
-	functionCall = regexp.MustCompile(`\(\s*`).ReplaceAllString(functionCall, "(")
-	functionCall = regexp.MustCompile(`\s*\)`).ReplaceAllString(functionCall, ")")
-	functionCall = regexp.MustCompile(`\s*,\s*`).ReplaceAllString(functionCall, ", ")
+	// Normalize whitespace and comma spacing outside quoted segments only:
+	// argument literals reach the function verbatim as TG_ARGV (issue #700).
+	segments := splitQuotedSegments(strings.TrimSpace(functionCall))
+	for idx, seg := range segments {
+		if seg[0] == '\'' || seg[0] == '"' {
+			continue
+		}
+		seg = triggerCallWhitespace.ReplaceAllString(seg, " ")
+		seg = triggerCallOpenParen.ReplaceAllString(seg, "(")
+		seg = triggerCallCloseParen.ReplaceAllString(seg, ")")
+		segments[idx] = triggerCallComma.ReplaceAllString(seg, ", ")
+	}
+	functionCall = strings.Join(segments, "")
 
 	// Strip schema qualifier if it matches the trigger's schema
 	if triggerSchema != "" {

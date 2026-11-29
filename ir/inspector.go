@@ -2204,13 +2204,20 @@ func extractFunctionCallFromTriggerDef(triggerDef string) string {
 	start := strings.Index(triggerDef[executeIdx:], " ") + executeIdx + 1 // Skip "EXECUTE"
 	start = strings.Index(triggerDef[start:], " ") + start + 1            // Skip "FUNCTION"/"PROCEDURE"
 
-	// The function call extends to the end of the definition (or a semicolon if present)
-	end := len(triggerDef)
-	if semiIdx := strings.Index(triggerDef[start:], ";"); semiIdx != -1 {
-		end = start + semiIdx
+	// The function call extends to the end of the definition (or a semicolon
+	// outside an argument literal, if present)
+	var call strings.Builder
+	for _, seg := range splitQuotedSegments(triggerDef[start:]) {
+		if seg[0] != '\'' && seg[0] != '"' {
+			if semiIdx := strings.Index(seg, ";"); semiIdx != -1 {
+				call.WriteString(seg[:semiIdx])
+				break
+			}
+		}
+		call.WriteString(seg)
 	}
 
-	return strings.TrimSpace(triggerDef[start:end])
+	return strings.TrimSpace(call.String())
 }
 
 func (i *Inspector) buildTriggers(ctx context.Context, schema *IR, targetSchema string) error {

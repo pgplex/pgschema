@@ -53,3 +53,8 @@ CREATE TRIGGER trg_employee_emails_insert
     INSTEAD OF INSERT ON public.employee_emails
     FOR EACH ROW
     EXECUTE FUNCTION public.insert_employee_emails();
+
+CREATE TRIGGER employees_audit_args_trigger
+    AFTER INSERT ON public.employees
+    FOR EACH ROW
+    EXECUTE FUNCTION public.update_last_modified('a,b', 'x,  y', '{p,q}', 'it''s', 'c;d');

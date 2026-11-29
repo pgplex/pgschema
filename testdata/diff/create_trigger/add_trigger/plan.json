@@ -9,6 +9,12 @@
     {
       "steps": [
         {
+          "sql": "CREATE OR REPLACE TRIGGER employees_audit_args_trigger\n    AFTER INSERT ON employees\n    FOR EACH ROW\n    EXECUTE FUNCTION update_last_modified('a,b', 'x,  y', '{p,q}', 'it''s', 'c;d');",
+          "type": "table.trigger",
+          "operation": "create",
+          "path": "public.employees.employees_audit_args_trigger"
+        },
+        {
           "sql": "CREATE OR REPLACE TRIGGER employees_insert_timestamp_trigger\n    AFTER INSERT ON employees\n    FOR EACH ROW\n    EXECUTE FUNCTION update_last_modified();",
           "type": "table.trigger",
           "operation": "create",
