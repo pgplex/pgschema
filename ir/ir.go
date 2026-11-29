@@ -24,6 +24,11 @@ type Metadata struct {
 	// (issue #697). See Inspector.buildShadowedOperators for why this is
 	// decided per name rather than per overload.
 	ShadowedOperators []string `json:"shadowed_operators,omitempty"`
+	// ShadowedTypes lists the type names in the inspected and managed schemas
+	// that a pg_catalog type also has (e.g. the row type of a table called
+	// "name"). pg_catalog is searched first, so a same-schema reference to
+	// such a type must stay schema-qualified (issue #701).
+	ShadowedTypes []string `json:"shadowed_types,omitempty"`
 }
 
 // Schema represents a single database schema (namespace)

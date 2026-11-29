@@ -1,0 +1,38 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "9c5d1316462357701a1aad1fe5691514b96c51b356262e089eaf927ae909627c"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP FUNCTION IF EXISTS nc_core(name);",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.nc_core"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION nc_core(\n    nm public.name\n)\nRETURNS text\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT nm.full_name\n$$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.nc_core"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION nc_list(\n    nms public.name[]\n)\nRETURNS SETOF public.name\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT * FROM unnest(nms)\n$$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.nc_list"
+        },
+        {
+          "sql": "CREATE OR REPLACE PROCEDURE nc_proc(\n    IN nm public.name\n)\nLANGUAGE sql\nAS $$ SELECT 1 \n$$;",
+          "type": "procedure",
+          "operation": "create",
+          "path": "public.nc_proc"
+        }
+      ]
+    }
+  ]
+}

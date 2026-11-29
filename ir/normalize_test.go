@@ -326,7 +326,7 @@ func TestStripSchemaFromReturnType(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := stripSchemaFromReturnType(tt.returnType, tt.schema)
+			result := stripSchemaFromReturnType(tt.returnType, tt.schema, nil)
 			if result != tt.expected {
 				t.Errorf("stripSchemaFromReturnType(%q, %q) = %q, want %q", tt.returnType, tt.schema, result, tt.expected)
 			}

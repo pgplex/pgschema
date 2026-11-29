@@ -1,0 +1,16 @@
+CREATE TABLE name (
+    id bigint PRIMARY KEY,
+    full_name text
+);
+
+CREATE FUNCTION nc_core(nm public.name) RETURNS text
+LANGUAGE sql AS $$ SELECT nm.full_name $$;
+
+CREATE FUNCTION nc_list(nms public.name[]) RETURNS SETOF public.name
+LANGUAGE sql AS $$ SELECT * FROM unnest(nms) $$;
+
+CREATE FUNCTION nc_builtin(n name) RETURNS name
+LANGUAGE sql AS $$ SELECT n $$;
+
+CREATE PROCEDURE nc_proc(nm public.name)
+LANGUAGE sql AS $$ SELECT 1 $$;

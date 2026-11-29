@@ -239,7 +239,12 @@ func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql 
 	// Strip schema qualifications from SQL before applying to temporary schema
 	// This ensures that objects are created in the temporary schema via search_path
 	// rather than being explicitly qualified with the original schema name
-	schemaAgnosticSQL := stripSchemaQualifications(sql, schema)
+	catalogTypes, err := queryCatalogTypeNames(ctx, conn)
+	if err != nil {
+		return err
+	}
+	schemaAgnosticSQL := qualifyShadowedTypeReferences(sql, schema, ed.tempSchema, catalogTypes)
+	schemaAgnosticSQL = stripSchemaQualifications(schemaAgnosticSQL, schema)
 
 	// Replace schema names in ALTER DEFAULT PRIVILEGES statements
 	// These use "IN SCHEMA <schema>" syntax which isn't handled by stripSchemaQualifications

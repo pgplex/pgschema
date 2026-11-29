@@ -774,6 +774,24 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 			}
 			schema.Aggregates = rekeyed
 		}
+
+		// Functions and procedures are keyed by "name(argument types)" too. A
+		// same-schema argument type a pg_catalog type shadows keeps its
+		// (temporary) schema qualifier (issue #701), so map it in the keys as well.
+		if len(schema.Functions) > 0 {
+			rekeyed := make(map[string]*ir.Function, len(schema.Functions))
+			for key, fn := range schema.Functions {
+				rekeyed[replaceString(key)] = fn
+			}
+			schema.Functions = rekeyed
+		}
+		if len(schema.Procedures) > 0 {
+			rekeyed := make(map[string]*ir.Procedure, len(schema.Procedures))
+			for key, proc := range schema.Procedures {
+				rekeyed[replaceString(key)] = proc
+			}
+			schema.Procedures = rekeyed
+		}
 	}
 }
 

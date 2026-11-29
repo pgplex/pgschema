@@ -1,0 +1,43 @@
+Plan: 3 to add, 1 to drop.
+
+Summary by type:
+  functions: 2 to add, 1 to drop
+  procedures: 1 to add
+
+Functions:
+  - nc_core
+  + nc_core
+  + nc_list
+
+Procedures:
+  + nc_proc
+
+DDL to be executed:
+--------------------------------------------------
+
+DROP FUNCTION IF EXISTS nc_core(name);
+
+CREATE OR REPLACE FUNCTION nc_core(
+    nm public.name
+)
+RETURNS text
+LANGUAGE sql
+VOLATILE
+AS $$ SELECT nm.full_name
+$$;
+
+CREATE OR REPLACE FUNCTION nc_list(
+    nms public.name[]
+)
+RETURNS SETOF public.name
+LANGUAGE sql
+VOLATILE
+AS $$ SELECT * FROM unnest(nms)
+$$;
+
+CREATE OR REPLACE PROCEDURE nc_proc(
+    IN nm public.name
+)
+LANGUAGE sql
+AS $$ SELECT 1 
+$$;

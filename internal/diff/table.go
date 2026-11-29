@@ -15,6 +15,17 @@ func stripSchemaPrefix(typeName, targetSchema string) string {
 	return stripSchemaPrefixMode(typeName, targetSchema, false)
 }
 
+// stripTypeSchemaPrefix is stripSchemaPrefixMode for a type reference, except
+// that it keeps the prefix on a type a pg_catalog type shadows: the bare name
+// would resolve to the built-in type (issue #701).
+func stripTypeSchemaPrefix(typeName, targetSchema string, qualifySchema bool, shadowedTypes map[string]bool) string {
+	stripped := stripSchemaPrefixMode(typeName, targetSchema, qualifySchema)
+	if stripped != typeName && ir.IsShadowedTypeName(stripped, shadowedTypes) {
+		return typeName
+	}
+	return stripped
+}
+
 // stripSchemaPrefixMode is like stripSchemaPrefix, but when qualifySchema is true the
 // target-schema prefix is preserved (not stripped) so type names stay fully qualified.
 func stripSchemaPrefixMode(typeName, targetSchema string, qualifySchema bool) string {

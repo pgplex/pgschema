@@ -26,15 +26,34 @@ func normalizeIR(ir *IR) {
 	for _, name := range ir.Metadata.ShadowedOperators {
 		shadowed[name] = true
 	}
-	for _, schema := range ir.Schemas {
-		normalizeSchema(schema, shadowed)
+	shadowedTypes := make(map[string]bool, len(ir.Metadata.ShadowedTypes))
+	for _, name := range ir.Metadata.ShadowedTypes {
+		shadowedTypes[name] = true
 	}
+	for _, schema := range ir.Schemas {
+		normalizeSchema(schema, shadowed, shadowedTypes)
+	}
+}
+
+// IsShadowedTypeName reports whether typeName, an unqualified type reference
+// such as name, "name" or name[], names one of the shadowed types (see
+// Metadata.ShadowedTypes), so that dropping its schema qualifier would make
+// it resolve to the pg_catalog type instead (issue #701).
+func IsShadowedTypeName(typeName string, shadowed map[string]bool) bool {
+	if len(shadowed) == 0 {
+		return false
+	}
+	base := typeName
+	for strings.HasSuffix(base, "[]") {
+		base = strings.TrimSuffix(base, "[]")
+	}
+	return shadowed[unquoteIdentifier(base)]
 }
 
 // normalizeSchema normalizes all objects within a schema. shadowed holds the
 // operator names that must keep their schema qualifier (see
 // Metadata.ShadowedOperators).
-func normalizeSchema(schema *Schema, shadowed map[string]bool) {
+func normalizeSchema(schema *Schema, shadowed, shadowedTypes map[string]bool) {
 	if schema == nil {
 		return
 	}
@@ -57,7 +76,7 @@ func normalizeSchema(schema *Schema, shadowed map[string]bool) {
 
 	// Normalize functions
 	for _, function := range schema.Functions {
-		normalizeFunction(function, shadowed)
+		normalizeFunction(function, shadowed, shadowedTypes)
 	}
 
 	// Normalize procedures
@@ -436,7 +455,7 @@ func normalizeView(view *View, shadowed map[string]bool) {
 }
 
 // normalizeFunction normalizes function signature and definition
-func normalizeFunction(function *Function, shadowed map[string]bool) {
+func normalizeFunction(function *Function, shadowed, shadowedTypes map[string]bool) {
 	if function == nil {
 		return
 	}
@@ -448,7 +467,7 @@ func normalizeFunction(function *Function, shadowed map[string]bool) {
 	// Strip current schema qualifier from return type for consistent comparison.
 	// pg_get_function_result may or may not qualify types in the current schema
 	// depending on search_path (e.g., "SETOF public.actor" vs "SETOF actor").
-	function.ReturnType = stripSchemaFromReturnType(function.ReturnType, function.Schema)
+	function.ReturnType = stripSchemaFromReturnType(function.ReturnType, function.Schema, shadowedTypes)
 	// Dependency keys spell their argument types as the catalog does
 	// (oidvectortypes); normalize them like the parameters so they match the
 	// schema.name(args) keys built from the normalized parameters.
@@ -965,7 +984,7 @@ func normalizeFunctionReturnType(returnType string) string {
 // stripSchemaFromReturnType strips the current schema qualifier from a function return type.
 // This handles SETOF and array types, e.g., "SETOF public.actor" → "SETOF actor"
 // when the function is in the public schema.
-func stripSchemaFromReturnType(returnType, schema string) string {
+func stripSchemaFromReturnType(returnType, schema string, shadowedTypes map[string]bool) string {
 	if returnType == "" || schema == "" {
 		return returnType
 	}
@@ -975,7 +994,7 @@ func stripSchemaFromReturnType(returnType, schema string) string {
 	// Handle SETOF prefix
 	if len(returnType) > 6 && strings.EqualFold(returnType[:6], "SETOF ") {
 		rest := strings.TrimSpace(returnType[6:])
-		stripped := stripSchemaPrefix(rest, prefix)
+		stripped := stripSchemaPrefix(rest, prefix, shadowedTypes)
 		if stripped != rest {
 			return returnType[:6] + stripped
 		}
@@ -996,7 +1015,7 @@ func stripSchemaFromReturnType(returnType, schema string) string {
 			// Split column definition into name and type, respecting quoted identifiers
 			name, typePart := splitColumnNameAndType(part)
 			if typePart != "" {
-				strippedType := stripSchemaPrefix(typePart, prefix)
+				strippedType := stripSchemaPrefix(typePart, prefix, shadowedTypes)
 				newParts = append(newParts, name+" "+strippedType)
 			} else {
 				newParts = append(newParts, part)
@@ -1006,11 +1025,12 @@ func stripSchemaFromReturnType(returnType, schema string) string {
 	}
 
 	// Direct type name
-	return stripSchemaPrefix(returnType, prefix)
+	return stripSchemaPrefix(returnType, prefix, shadowedTypes)
 }
 
 // stripSchemaPrefix removes a schema prefix from a type name, preserving array notation.
-func stripSchemaPrefix(typeName, prefix string) string {
+// The prefix is kept on a type that a pg_catalog type shadows (issue #701).
+func stripSchemaPrefix(typeName, prefix string, shadowedTypes map[string]bool) string {
 	// Separate base type from array suffix (e.g., "public.mytype[]" → "public.mytype" + "[]")
 	base := typeName
 	arrayStart := strings.Index(base, "[]")
@@ -1020,7 +1040,7 @@ func stripSchemaPrefix(typeName, prefix string) string {
 		base = base[:arrayStart]
 	}
 
-	if strings.HasPrefix(base, prefix) {
+	if strings.HasPrefix(base, prefix) && !IsShadowedTypeName(base[len(prefix):], shadowedTypes) {
 		return base[len(prefix):] + arraySuffix
 	}
 	return typeName
