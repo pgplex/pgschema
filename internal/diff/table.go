@@ -39,7 +39,7 @@ func stripDefaultSchemaPrefix(value, targetSchema string, qualifySchema bool, sh
 	if quoted := ir.QuoteIdentifier(targetSchema); quoted != targetSchema {
 		pattern = `::(?:` + regexp.QuoteMeta(targetSchema+".") + `|` + regexp.QuoteMeta(quoted+".") + `)`
 	}
-	return ir.StripCastQualifiers(value, regexp.MustCompile(pattern), shadowedTypes)
+	return ir.StripCastQualifiers(value, regexp.MustCompile(pattern), shadowedTypes, "")
 }
 
 // stripSchemaPrefixMode is like stripSchemaPrefix, but when qualifySchema is true the

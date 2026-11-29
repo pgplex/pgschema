@@ -932,7 +932,9 @@ func newSameSchemaQualifierStripper(schema string, shadowedOperators, shadowedTy
 			}
 			return name
 		})
-		return ir.StripCastQualifiers(s, typePattern, shadowedTypes)
+		// A kept qualifier may be the raw name newSchemaStringReplacer wrote
+		// ("My Schema."), so write it in quote_ident form.
+		return ir.StripCastQualifiers(s, typePattern, shadowedTypes, "::"+ir.QuoteIdentifier(schema)+".")
 	}
 	containsPrefix := func(s string) bool {
 		for _, p := range prefixes {

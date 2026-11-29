@@ -303,7 +303,7 @@ func normalizeDefaultValue(value string, tableSchema string, shadowed, shadowedT
 		// These are used internally during plan generation and should be normalized away
 		// Pattern: ::pgschema_tmp_YYYYMMDD_HHMMSS_XXXXXXXX.typename -> ::typename
 		if strings.Contains(value, "::pgschema_tmp_") {
-			value = StripCastQualifiers(value, tempSchemaCastRe, shadowedTypes)
+			value = StripCastQualifiers(value, tempSchemaCastRe, shadowedTypes, "")
 		}
 		// Also strip same-schema type qualifiers for consistent comparison during plan/diff
 		// This ensures that '::public.typename' from current state matches '::typename' from
@@ -311,7 +311,7 @@ func normalizeDefaultValue(value string, tableSchema string, shadowed, shadowedT
 		// within the same schema context. (Issue #218)
 		if tableSchema != "" && strings.Contains(value, "::"+tableSchema+".") {
 			re := regexp.MustCompile(`::\Q` + tableSchema + `\E\.`)
-			value = StripCastQualifiers(value, re, shadowedTypes)
+			value = StripCastQualifiers(value, re, shadowedTypes, "")
 		}
 
 		// Handle NULL::type -> NULL
@@ -812,8 +812,9 @@ var tempSchemaCastRe = regexp.MustCompile(`::pgschema_tmp_[^.]+\.`)
 
 // StripCastQualifiers replaces each match of castQualifier, a "::schema."
 // pattern, with "::", except before a type named in shadowedTypes: its bare
-// name would resolve to the pg_catalog type (issue #701).
-func StripCastQualifiers(value string, castQualifier *regexp.Regexp, shadowedTypes map[string]bool) string {
+// name would resolve to the pg_catalog type (issue #701). A kept match is
+// written as keepAs when that is set, else left as is.
+func StripCastQualifiers(value string, castQualifier *regexp.Regexp, shadowedTypes map[string]bool, keepAs string) string {
 	if len(shadowedTypes) == 0 {
 		return castQualifier.ReplaceAllString(value, "::")
 	}
@@ -821,10 +822,13 @@ func StripCastQualifiers(value string, castQualifier *regexp.Regexp, shadowedTyp
 	last := 0
 	for _, m := range castQualifier.FindAllStringIndex(value, -1) {
 		out.WriteString(value[last:m[0]])
-		if IsShadowedTypeName(nextIdentifier(value[m[1]:]), shadowedTypes) {
-			out.WriteString(value[m[0]:m[1]])
-		} else {
+		switch {
+		case !IsShadowedTypeName(nextIdentifier(value[m[1]:]), shadowedTypes):
 			out.WriteString("::")
+		case keepAs != "":
+			out.WriteString(keepAs)
+		default:
+			out.WriteString(value[m[0]:m[1]])
 		}
 		last = m[1]
 	}

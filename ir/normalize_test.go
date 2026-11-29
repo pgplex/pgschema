@@ -889,7 +889,7 @@ func TestStripCastQualifiersKeepsShadowedTypes(t *testing.T) {
 	re := regexp.MustCompile(`::public\.`)
 	input := "ARRAY['a'::public.name, 'b'::public.status, 'c'::public.\"name\"]"
 	want := "ARRAY['a'::public.name, 'b'::status, 'c'::public.\"name\"]"
-	if got := StripCastQualifiers(input, re, shadowedTypes); got != want {
+	if got := StripCastQualifiers(input, re, shadowedTypes, ""); got != want {
 		t.Errorf("StripCastQualifiers(%q) = %q, want %q", input, got, want)
 	}
 	if got := normalizeDefaultValue("'main'::pgschema_tmp_20260101_000000_abcd.name", "public", nil, shadowedTypes); got != "'main'::pgschema_tmp_20260101_000000_abcd.name" {
