@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -24,6 +25,21 @@ func stripTypeSchemaPrefix(typeName, targetSchema string, qualifySchema bool, sh
 		return typeName
 	}
 	return stripped
+}
+
+// stripDefaultSchemaPrefix is stripSchemaPrefixMode for a default expression,
+// except that a cast to a type a pg_catalog type shadows keeps its prefix
+// (issue #701).
+func stripDefaultSchemaPrefix(value, targetSchema string, qualifySchema bool, shadowedTypes map[string]bool) string {
+	stripped := stripSchemaPrefixMode(value, targetSchema, qualifySchema)
+	if stripped == value || len(shadowedTypes) == 0 || !strings.Contains(value, "::") {
+		return stripped
+	}
+	pattern := `::` + regexp.QuoteMeta(targetSchema+".")
+	if quoted := ir.QuoteIdentifier(targetSchema); quoted != targetSchema {
+		pattern = `::(?:` + regexp.QuoteMeta(targetSchema+".") + `|` + regexp.QuoteMeta(quoted+".") + `)`
+	}
+	return ir.StripCastQualifiers(value, regexp.MustCompile(pattern), shadowedTypes)
 }
 
 // stripSchemaPrefixMode is like stripSchemaPrefix, but when qualifySchema is true the

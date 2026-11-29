@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -842,13 +843,13 @@ func TestNormalizeOperatorSyntax(t *testing.T) {
 	if got := normalizeDeparsedExpression("(h OPERATOR(public.->) 'a'::text)", "public", shadowed); got != "(h -> 'a'::text)" {
 		t.Errorf("normalizeDeparsedExpression left operator syntax: %q", got)
 	}
-	if got := normalizeDefaultValue(`('"a"=>"1"'::hstore OPERATOR(public.->) 'a')`, "public", shadowed); got != `('"a"=>"1"'::hstore -> 'a')` {
+	if got := normalizeDefaultValue(`('"a"=>"1"'::hstore OPERATOR(public.->) 'a')`, "public", shadowed, nil); got != `('"a"=>"1"'::hstore -> 'a')` {
 		t.Errorf("normalizeDefaultValue left operator syntax: %q", got)
 	}
-	if got := normalizeDefaultValue("ARRAY[nextval('s'::regclass)::integer] OPERATOR(public.->) ARRAY[1]", "public", shadowed); got != "ARRAY[nextval('s'::regclass)::integer] -> ARRAY[1]" {
+	if got := normalizeDefaultValue("ARRAY[nextval('s'::regclass)::integer] OPERATOR(public.->) ARRAY[1]", "public", shadowed, nil); got != "ARRAY[nextval('s'::regclass)::integer] -> ARRAY[1]" {
 		t.Errorf("normalizeDefaultValue skipped the nextval default: %q", got)
 	}
-	if got := normalizeDefaultValue("(1 OPERATOR(public.+) 2)", "public", shadowed); got != "(1 OPERATOR(public.+) 2)" {
+	if got := normalizeDefaultValue("(1 OPERATOR(public.+) 2)", "public", shadowed, nil); got != "(1 OPERATOR(public.+) 2)" {
 		t.Errorf("normalizeDefaultValue rewrote a shadowed operator: %q", got)
 	}
 
@@ -877,8 +878,21 @@ func TestNormalizeDefaultValueStripsQuotedFunctionQualifier(t *testing.T) {
 		`public.get_status()`:       `get_status()`,
 		`'public."MyFunc"()'::text`: `'public."MyFunc"()'`,
 	} {
-		if got := normalizeDefaultValue(input, "public", nil); got != want {
+		if got := normalizeDefaultValue(input, "public", nil, nil); got != want {
 			t.Errorf("normalizeDefaultValue(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestStripCastQualifiersKeepsShadowedTypes(t *testing.T) {
+	shadowedTypes := map[string]bool{"name": true}
+	re := regexp.MustCompile(`::public\.`)
+	input := "ARRAY['a'::public.name, 'b'::public.status, 'c'::public.\"name\"]"
+	want := "ARRAY['a'::public.name, 'b'::status, 'c'::public.\"name\"]"
+	if got := StripCastQualifiers(input, re, shadowedTypes); got != want {
+		t.Errorf("StripCastQualifiers(%q) = %q, want %q", input, got, want)
+	}
+	if got := normalizeDefaultValue("'main'::pgschema_tmp_20260101_000000_abcd.name", "public", nil, shadowedTypes); got != "'main'::pgschema_tmp_20260101_000000_abcd.name" {
+		t.Errorf("temp-schema cast to a shadowed type was stripped: %q", got)
 	}
 }

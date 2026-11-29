@@ -418,7 +418,7 @@ func formatFunctionParameter(param *ir.Parameter, includeDefault bool, targetSch
 	if includeDefault && param.DefaultValue != nil {
 		defaultVal := *param.DefaultValue
 		// Strip target schema prefix
-		defaultVal = stripSchemaPrefixMode(defaultVal, targetSchema, qualifySchema)
+		defaultVal = stripDefaultSchemaPrefix(defaultVal, targetSchema, qualifySchema, shadowedTypes)
 		// Also strip temporary embedded postgres schema prefixes (pgschema_tmp_*)
 		defaultVal = stripTempSchemaPrefix(defaultVal)
 		part += " DEFAULT " + defaultVal
