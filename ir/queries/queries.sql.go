@@ -2156,17 +2156,17 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        pg_get_function_sqlbody(p.oid),
+        pg_get_function_sqlbody(deparse.oid),
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
     r.routine_type,
-    COALESCE(pg_get_function_result(p.oid), r.data_type) AS data_type,
+    COALESCE(pg_get_function_result(deparse.oid), r.data_type) AS data_type,
     r.external_language,
     COALESCE(desc_func.description, '') AS function_comment,
-    oidvectortypes(p.proargtypes) AS function_arguments,
-    pg_get_function_arguments(p.oid) AS function_signature,
+    deparse.arguments AS function_arguments,
+    pg_get_function_arguments(deparse.oid) AS function_signature,
     -- Identity form of the arguments, as the privilege queries name a function
-    pg_get_function_identity_arguments(p.oid) AS function_identity_arguments,
+    pg_get_function_identity_arguments(deparse.oid) AS function_identity_arguments,
     CASE p.provolatile
         WHEN 'i' THEN 'IMMUTABLE'
         WHEN 's' THEN 'STABLE'
@@ -2186,6 +2186,12 @@ LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_func ON desc_func.objoid = p.oid AND desc_func.classoid = 'pg_proc'::regclass
+JOIN LATERAL (
+    -- Deparse bodies and signatures with only the routine schema visible.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments
+    WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
+    OFFSET 0
+) deparse ON true
 WHERE r.routine_schema = $1
     AND r.routine_type = 'FUNCTION'
     AND NOT EXISTS (
@@ -3160,7 +3166,9 @@ WITH acl_data AS (
     -- Functions
     SELECT
         n.nspname AS schema_name,
-        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS object_name,
+        p.proname || '(' || pg_get_function_identity_arguments(
+            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
+        ) || ')' AS object_name,
         'FUNCTION' AS object_type,
         p.proacl AS acl,
         pg_get_userbyid(p.proowner) AS owner
@@ -3192,7 +3200,9 @@ WITH acl_data AS (
     -- Procedures
     SELECT
         n.nspname AS schema_name,
-        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS object_name,
+        p.proname || '(' || pg_get_function_identity_arguments(
+            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
+        ) || ')' AS object_name,
         'PROCEDURE' AS object_type,
         p.proacl AS acl,
         pg_get_userbyid(p.proowner) AS owner
@@ -3411,19 +3421,24 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        pg_get_function_sqlbody(p.oid),
+        pg_get_function_sqlbody(deparse.oid),
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
     r.routine_type,
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
-    oidvectortypes(p.proargtypes) AS procedure_arguments,
-    pg_get_function_arguments(p.oid) AS procedure_signature
+    deparse.arguments AS procedure_arguments,
+    pg_get_function_arguments(deparse.oid) AS procedure_signature
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_proc ON desc_proc.objoid = p.oid AND desc_proc.classoid = 'pg_proc'::regclass
+JOIN LATERAL (
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments
+    WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
+    OFFSET 0
+) deparse ON true
 WHERE r.routine_schema = $1
     AND r.routine_type = 'PROCEDURE'
     AND NOT EXISTS (
@@ -3935,7 +3950,9 @@ const getRevokedDefaultPrivilegesForSchema = `-- name: GetRevokedDefaultPrivileg
 WITH objects_with_acl AS (
     -- Functions (ACL may be NULL for default permissions; filtering happens in public_grants CTE)
     SELECT
-        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS object_name,
+        p.proname || '(' || pg_get_function_identity_arguments(
+            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
+        ) || ')' AS object_name,
         'FUNCTION' AS object_type,
         p.proacl AS acl
     FROM pg_proc p
@@ -3964,7 +3981,9 @@ WITH objects_with_acl AS (
 
     -- Procedures
     SELECT
-        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS object_name,
+        p.proname || '(' || pg_get_function_identity_arguments(
+            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
+        ) || ')' AS object_name,
         'PROCEDURE' AS object_type,
         p.proacl AS acl
     FROM pg_proc p
