@@ -489,8 +489,11 @@ func normalizeFunction(function *Function, shadowed, shadowedTypes map[string]bo
 			}
 		}
 	}
-	// Normalize function body to handle whitespace differences
-	function.Definition = normalizeFunctionDefinition(function.Definition)
+	// Parsed SQL bodies are already formatted by PostgreSQL. Whitespace
+	// inside a multiline literal is part of its value.
+	if function.QualifiedDefinition == "" {
+		function.Definition = normalizeFunctionDefinition(function.Definition)
+	}
 	// Note: We intentionally do NOT strip schema qualifiers from function bodies here.
 	// Functions may have SET search_path that excludes their own schema, making
 	// qualified references (e.g., public.test) necessary. Stripping is done at

@@ -156,6 +156,34 @@ func TestPlan_DropsExtensionTypedRoutineDependencies(t *testing.T) {
 	}
 }
 
+func TestPlan_SQLStandardRoutinePreservesLiteralPadding(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	ctx := context.Background()
+	target := testutil.SetupPostgres(t)
+	defer target.Stop()
+	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
+	defer db.Close()
+	_, err := db.ExecContext(ctx, `CREATE FUNCTION public.example() RETURNS text LANGUAGE sql RETURN E'one\ntwo';`)
+	require.NoError(t, err)
+
+	file := filepath.Join(t.TempDir(), "schema.sql")
+	require.NoError(t, os.WriteFile(file, []byte(`CREATE FUNCTION example() RETURNS text LANGUAGE sql RETURN E'one \ntwo';`), 0644))
+	config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: "public", File: file}
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+	require.True(t, p.HasAnyChanges())
+	_, err = db.ExecContext(ctx, p.ToSQL(internalplan.SQLFormatRaw))
+	require.NoError(t, err)
+	var got string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT public.example()`).Scan(&got))
+	require.Equal(t, "one \ntwo", got)
+}
+
 // TestEmbeddedPlanDB_InstallsTargetExtensions verifies that the embedded plan
 // database mirrors the extensions installed on the target database (issue #584).
 //
