@@ -674,6 +674,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 		// Functions
 		for _, fn := range schema.Functions {
 			fn.Schema = toSchema
+			fn.IdentityArguments = replaceString(fn.IdentityArguments)
 			fn.ReturnType = replaceString(fn.ReturnType)
 			fn.Definition = replaceString(fn.Definition)
 			for i := range fn.SetConfig {
