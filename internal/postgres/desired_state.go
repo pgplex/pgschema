@@ -414,10 +414,11 @@ var (
 	functionBodyPrefixRe = regexp.MustCompile(`(?is)\bAS\s*(?:(?:--[^\n]*\n|/\*.*?\*/)\s*)*$`)
 
 	// createdObjectRe captures the name of each schema-level object a CREATE statement
-	// defines. It runs on SQL whose target-schema qualifiers were already stripped.
+	// defines. It runs on SQL whose target-schema qualifiers were already stripped,
+	// except on shadowed types, which keep a temp-schema qualifier (issue #701).
 	createdObjectRe = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+|RECURSIVE\s+)?` +
 		`(?:TABLE|VIEW|MATERIALIZED\s+VIEW|FUNCTION|PROCEDURE|AGGREGATE|TYPE|DOMAIN|SEQUENCE)\s+` +
-		`(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|[a-zA-Z_][a-zA-Z0-9_$]*)`)
+		`(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_$]*)\s*\.\s*)?("[^"]+"|[a-zA-Z_][a-zA-Z0-9_$]*)`)
 )
 
 // extractCreatedObjectNames returns the names of the objects created by the given SQL,

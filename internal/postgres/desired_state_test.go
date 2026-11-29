@@ -558,9 +558,11 @@ CREATE UNLOGGED TABLE "Rank" (id bigint);
 CREATE OR REPLACE FUNCTION Find_Rank(id bigint) RETURNS text LANGUAGE sql AS $$ CREATE TABLE ignored (id int) $$;
 CREATE MATERIALIZED VIEW IF NOT EXISTS name_mv AS SELECT 1;
 CREATE INDEX idx ON name (id);
+CREATE TABLE pgschema_tmp_x."Qualified" (id bigint);
+CREATE TYPE "pgschema_tmp_x" . status AS ENUM ('a');
 `
 	got := extractCreatedObjectNames(sql)
-	expected := []string{"name", "Rank", "find_rank", "name_mv"}
+	expected := []string{"name", "Rank", "find_rank", "name_mv", "Qualified", "status"}
 	if len(got) != len(expected) {
 		t.Errorf("got %v, expected %v", got, expected)
 	}
