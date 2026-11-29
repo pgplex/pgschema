@@ -420,3 +420,38 @@ func TestNormalizeSchemaNames_StripsSameSchemaOperatorQualifiers(t *testing.T) {
 		t.Fatalf("expected operator qualifiers stripped:\n%s\ngot:\n%s", expected, got)
 	}
 }
+
+func TestNormalizeSchemaNames_MapsShadowedTypeRoutineSignatures(t *testing.T) {
+	const tempSchema = "pgschema_tmp_20260326_123456_abcd1234"
+	fn := &ir.Function{
+		Schema:            tempSchema,
+		Name:              "nc_core",
+		IdentityArguments: "nm " + tempSchema + ".name",
+	}
+	priv := &ir.Privilege{
+		ObjectType: ir.PrivilegeObjectTypeFunction,
+		ObjectName: "nc_core(nm " + tempSchema + ".name)",
+	}
+	irData := &ir.IR{
+		Schemas: map[string]*ir.Schema{
+			tempSchema: {
+				Name:       tempSchema,
+				Functions:  map[string]*ir.Function{"nc_core(" + tempSchema + ".name)": fn},
+				Privileges: []*ir.Privilege{priv},
+			},
+		},
+	}
+
+	normalizeSchemaNames(irData, tempSchema, "public")
+
+	schema := irData.Schemas["public"]
+	if schema.Functions["nc_core(public.name)"] != fn {
+		t.Fatalf("expected function keyed by nc_core(public.name), got %v", schema.Functions)
+	}
+	if fn.IdentityArguments != "nm public.name" {
+		t.Errorf("IdentityArguments = %q, want %q", fn.IdentityArguments, "nm public.name")
+	}
+	if priv.ObjectName != "nc_core(nm public.name)" {
+		t.Errorf("privilege ObjectName = %q, want %q", priv.ObjectName, "nc_core(nm public.name)")
+	}
+}

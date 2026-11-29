@@ -220,7 +220,7 @@ func TestQualifySchema_Procedure(t *testing.T) {
 		Definition: "BEGIN END;",
 	}
 
-	def := generateProcedureSQL(proc, "public", false)
+	def := generateProcedureSQL(proc, "public", false, nil)
 	if !strings.Contains(def, "CREATE OR REPLACE PROCEDURE adjust_balance") {
 		t.Errorf("default should use the bare procedure name: %q", def)
 	}
@@ -231,7 +231,7 @@ func TestQualifySchema_Procedure(t *testing.T) {
 		t.Errorf("default should keep the param type bare: %q", def)
 	}
 
-	qualified := generateProcedureSQL(proc, "public", true)
+	qualified := generateProcedureSQL(proc, "public", true, nil)
 	if !strings.Contains(qualified, "CREATE OR REPLACE PROCEDURE public.adjust_balance") {
 		t.Errorf("forced qualification should qualify the procedure name: %q", qualified)
 	}

@@ -558,9 +558,11 @@ CREATE UNLOGGED TABLE "Rank" (id bigint);
 CREATE OR REPLACE FUNCTION Find_Rank(id bigint) RETURNS text LANGUAGE sql AS $$ CREATE TABLE ignored (id int) $$;
 CREATE MATERIALIZED VIEW IF NOT EXISTS name_mv AS SELECT 1;
 CREATE INDEX idx ON name (id);
+CREATE TABLE pgschema_tmp_x."Qualified" (id bigint);
+CREATE TYPE "pgschema_tmp_x" . status AS ENUM ('a');
 `
 	got := extractCreatedObjectNames(sql)
-	expected := []string{"name", "Rank", "find_rank", "name_mv"}
+	expected := []string{"name", "Rank", "find_rank", "name_mv", "Qualified", "status"}
 	if len(got) != len(expected) {
 		t.Errorf("got %v, expected %v", got, expected)
 	}
@@ -568,5 +570,28 @@ CREATE INDEX idx ON name (id);
 		if !got[name] {
 			t.Errorf("missing %q in %v", name, got)
 		}
+	}
+}
+
+func TestQualifyShadowedTypeReferences(t *testing.T) {
+	catalogTypes := map[string]bool{"name": true, "text": true}
+	sql := `CREATE TABLE public.name (id bigint);
+CREATE TABLE public.other (n public.name, m public.other);
+CREATE FUNCTION f(nm public.name, x "public"."name", s text) RETURNS SETOF public.name
+LANGUAGE sql AS $$ SELECT * FROM public.name $$;
+COMMENT ON FUNCTION f IS 'public.name';`
+	want := `CREATE TABLE "tmp".name (id bigint);
+CREATE TABLE public.other (n "tmp".name, m public.other);
+CREATE FUNCTION f(nm "tmp".name, x "tmp"."name", s text) RETURNS SETOF "tmp".name
+LANGUAGE sql AS $$ SELECT * FROM public.name $$;
+COMMENT ON FUNCTION f IS 'public.name';`
+	if got := qualifyShadowedTypeReferences(sql, "public", "tmp", catalogTypes); got != want {
+		t.Errorf("qualifyShadowedTypeReferences() =\n%s\nwant:\n%s", got, want)
+	}
+
+	// No created object shares a pg_catalog type name: unchanged.
+	plain := "CREATE TABLE public.t (n name);\nCREATE FUNCTION g(x public.t) RETURNS text LANGUAGE sql AS $$ SELECT 'a' $$;"
+	if got := qualifyShadowedTypeReferences(plain, "public", "tmp", catalogTypes); got != plain {
+		t.Errorf("qualifyShadowedTypeReferences() changed SQL without shadowed types:\n%s", got)
 	}
 }

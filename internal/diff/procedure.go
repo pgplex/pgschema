@@ -18,7 +18,7 @@ func generateCreateProceduresSQL(procedures []*ir.Procedure, targetSchema string
 	})
 
 	for _, procedure := range sortedProcedures {
-		sql := generateProcedureSQL(procedure, targetSchema, collector.qualifySchema)
+		sql := generateProcedureSQL(procedure, targetSchema, collector.qualifySchema, collector.shadowedTypes)
 
 		// Create context for this statement
 		context := &diffContext{
@@ -69,7 +69,7 @@ func generateModifyProceduresSQL(diffs []*procedureDiff, targetSchema string, co
 		// a CREATE statement and should honor forced qualification like other creates.
 		// (Byte-identical in practice — only dump sets the flag, and dump never reaches
 		// the modify path, which is empty->target create-only.)
-		createSQL := generateProcedureSQL(newProc, targetSchema, collector.qualifySchema)
+		createSQL := generateProcedureSQL(newProc, targetSchema, collector.qualifySchema, collector.shadowedTypes)
 
 		// Create a single context with ALTER operation and multiple statements
 		// This represents the modification as a single operation in the summary
@@ -134,7 +134,7 @@ func generateDropProceduresSQL(procedures []*ir.Procedure, targetSchema string, 
 
 // formatParameterString formats a single parameter with mode, name, type, and optional default value
 // includeDefault controls whether DEFAULT clauses are included in the output
-func formatParameterString(param *ir.Parameter, includeDefault bool, targetSchema string, qualifySchema bool) string {
+func formatParameterString(param *ir.Parameter, includeDefault bool, targetSchema string, qualifySchema bool, shadowedTypes map[string]bool) string {
 	var part string
 	// Always include mode for clarity (IN is default but we make it explicit)
 	if param.Mode != "" {
@@ -144,7 +144,7 @@ func formatParameterString(param *ir.Parameter, includeDefault bool, targetSchem
 	}
 	// Add parameter name and type
 	// Strip schema prefix from data type if it matches the target schema
-	dataType := stripSchemaPrefixMode(param.DataType, targetSchema, qualifySchema)
+	dataType := stripTypeSchemaPrefix(param.DataType, targetSchema, qualifySchema, shadowedTypes)
 	if param.Name != "" {
 		part += param.Name + " " + dataType
 	} else {
@@ -158,7 +158,7 @@ func formatParameterString(param *ir.Parameter, includeDefault bool, targetSchem
 }
 
 // generateProcedureSQL generates CREATE OR REPLACE PROCEDURE SQL for a procedure
-func generateProcedureSQL(procedure *ir.Procedure, targetSchema string, qualifySchema bool) string {
+func generateProcedureSQL(procedure *ir.Procedure, targetSchema string, qualifySchema bool, shadowedTypes map[string]bool) string {
 	var stmt strings.Builder
 
 	// Build the CREATE OR REPLACE PROCEDURE header with schema qualification
@@ -169,7 +169,7 @@ func generateProcedureSQL(procedure *ir.Procedure, targetSchema string, qualifyS
 	// Always include mode explicitly (matching pg_dump behavior)
 	var paramParts []string
 	for _, param := range procedure.Parameters {
-		paramParts = append(paramParts, formatParameterString(param, true, targetSchema, qualifySchema))
+		paramParts = append(paramParts, formatParameterString(param, true, targetSchema, qualifySchema, shadowedTypes))
 	}
 	if len(paramParts) > 0 {
 		stmt.WriteString(fmt.Sprintf("(\n    %s\n)", strings.Join(paramParts, ",\n    ")))
@@ -329,7 +329,7 @@ func formatProcedureParametersForDrop(procedure *ir.Procedure) string {
 	for _, param := range procedure.Parameters {
 		// Use helper function with includeDefault=false for DROP statements
 		// Pass empty targetSchema since DROP statements use full qualified names
-		paramParts = append(paramParts, formatParameterString(param, false, "", false))
+		paramParts = append(paramParts, formatParameterString(param, false, "", false, nil))
 	}
 	return strings.Join(paramParts, ", ")
 }

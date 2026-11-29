@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -141,6 +142,14 @@ func stripSchemaQualifications(sql string, schemaName string) string {
 // in DDL schema definitions. The false-negative case preserves valid SQL; the
 // false-positive case could alter string content but is unlikely in practice.
 func stripSchemaQualificationsPreservingStrings(text string, schemaName string) string {
+	return mapCodePreservingStrings(text, func(code string) string {
+		return stripSchemaQualificationsFromText(code, schemaName)
+	})
+}
+
+// mapCodePreservingStrings applies fn to the parts of text outside single-quoted
+// string literals and SQL comments, and reassembles the result.
+func mapCodePreservingStrings(text string, fn func(string) string) string {
 	var result strings.Builder
 	result.Grow(len(text))
 
@@ -150,7 +159,7 @@ func stripSchemaQualificationsPreservingStrings(text string, schemaName string) 
 
 	flushCode := func(end int) {
 		if end > segStart {
-			result.WriteString(stripSchemaQualificationsFromText(text[segStart:end], schemaName))
+			result.WriteString(fn(text[segStart:end]))
 		}
 		segStart = end
 	}
@@ -216,6 +225,75 @@ func stripSchemaQualificationsPreservingStrings(text string, schemaName string) 
 	// Remaining text is code
 	flushCode(i)
 	return result.String()
+}
+
+// qualifyShadowedTypeReferences points target-schema qualifiers of the objects
+// the SQL creates whose names a pg_catalog type also has (catalogTypes) at the
+// temporary schema, instead of leaving them for stripSchemaQualifications.
+//
+// pg_catalog is implicitly first on every search_path, so stripping public.name
+// down to name would make a parameter declared as the row type of a table
+// called "name" resolve to pg_catalog.name instead (issue #701). The objects
+// all live in the temporary schema, and normalizeSchemaNames maps its name back
+// to the target schema after inspection. Function bodies are left alone.
+func qualifyShadowedTypeReferences(sqlText, schemaName, tempSchema string, catalogTypes map[string]bool) string {
+	if schemaName == "" || tempSchema == "" || !strings.Contains(sqlText, schemaName) {
+		return sqlText
+	}
+	shadowed := make(map[string]bool)
+	for name := range extractCreatedObjectNames(stripSchemaQualifications(sqlText, schemaName)) {
+		if catalogTypes[name] {
+			shadowed[name] = true
+		}
+	}
+	if len(shadowed) == 0 {
+		return sqlText
+	}
+
+	sr := getSchemaRegexes(schemaName)
+	rewrite := func(re *regexp.Regexp, code string, objectGroup int, replacement string) string {
+		return re.ReplaceAllStringFunc(code, func(match string) string {
+			if !shadowed[foldIdentifier(re.FindStringSubmatch(match)[objectGroup])] {
+				return match
+			}
+			return re.ReplaceAllString(match, replacement)
+		})
+	}
+	quoted := `"` + tempSchema + `".$1`
+	unquoted := `${1}"` + tempSchema + `".$2`
+	var result strings.Builder
+	result.Grow(len(sqlText))
+	for _, seg := range splitDollarQuotedSegments(sqlText) {
+		if seg.quoted {
+			result.WriteString(seg.text)
+			continue
+		}
+		result.WriteString(mapCodePreservingStrings(seg.text, func(code string) string {
+			code = rewrite(sr.re1, code, 1, quoted)
+			code = rewrite(sr.re2, code, 1, quoted)
+			code = rewrite(sr.re3, code, 2, unquoted)
+			return rewrite(sr.re4, code, 2, unquoted)
+		}))
+	}
+	return result.String()
+}
+
+// queryCatalogTypeNames returns the names of the pg_catalog types.
+func queryCatalogTypeNames(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
+	rows, err := conn.QueryContext(ctx, "SELECT typname FROM pg_catalog.pg_type WHERE typnamespace = 'pg_catalog'::regnamespace")
+	if err != nil {
+		return nil, fmt.Errorf("failed to query pg_catalog types: %w", err)
+	}
+	defer rows.Close()
+	names := make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names[name] = true
+	}
+	return names, rows.Err()
 }
 
 // dollarQuotedSegment represents a segment of SQL text, either inside or outside a dollar-quoted block.
@@ -336,10 +414,11 @@ var (
 	functionBodyPrefixRe = regexp.MustCompile(`(?is)\bAS\s*(?:(?:--[^\n]*\n|/\*.*?\*/)\s*)*$`)
 
 	// createdObjectRe captures the name of each schema-level object a CREATE statement
-	// defines. It runs on SQL whose target-schema qualifiers were already stripped.
+	// defines. It runs on SQL whose target-schema qualifiers were already stripped,
+	// except on shadowed types, which keep a temp-schema qualifier (issue #701).
 	createdObjectRe = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+|RECURSIVE\s+)?` +
 		`(?:TABLE|VIEW|MATERIALIZED\s+VIEW|FUNCTION|PROCEDURE|AGGREGATE|TYPE|DOMAIN|SEQUENCE)\s+` +
-		`(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|[a-zA-Z_][a-zA-Z0-9_$]*)`)
+		`(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_$]*)\s*\.\s*)?("[^"]+"|[a-zA-Z_][a-zA-Z0-9_$]*)`)
 )
 
 // extractCreatedObjectNames returns the names of the objects created by the given SQL,

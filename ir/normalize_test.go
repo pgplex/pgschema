@@ -326,7 +326,7 @@ func TestStripSchemaFromReturnType(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := stripSchemaFromReturnType(tt.returnType, tt.schema)
+			result := stripSchemaFromReturnType(tt.returnType, tt.schema, nil)
 			if result != tt.expected {
 				t.Errorf("stripSchemaFromReturnType(%q, %q) = %q, want %q", tt.returnType, tt.schema, result, tt.expected)
 			}
@@ -476,7 +476,7 @@ func TestNormalizePrivilegeObjectName(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := normalizePrivilegeObjectName(tt.objectName, tt.schemaName)
+			result := normalizePrivilegeObjectName(tt.objectName, tt.schemaName, nil)
 			if result != tt.expected {
 				t.Errorf("normalizePrivilegeObjectName(%q, %q) = %q, want %q", tt.objectName, tt.schemaName, result, tt.expected)
 			}

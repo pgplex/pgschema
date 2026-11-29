@@ -674,6 +674,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 		// Functions
 		for _, fn := range schema.Functions {
 			fn.Schema = toSchema
+			fn.IdentityArguments = replaceString(fn.IdentityArguments)
 			fn.ReturnType = replaceString(fn.ReturnType)
 			fn.Definition = replaceString(fn.Definition)
 			for i := range fn.SetConfig {
@@ -773,6 +774,36 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 				rekeyed[agg.Name+"("+agg.Arguments+")"] = agg
 			}
 			schema.Aggregates = rekeyed
+		}
+
+		// Functions and procedures are keyed by "name(argument types)" too. A
+		// same-schema argument type a pg_catalog type shadows keeps its
+		// (temporary) schema qualifier (issue #701), so map it in the keys as well.
+		if len(schema.Functions) > 0 {
+			rekeyed := make(map[string]*ir.Function, len(schema.Functions))
+			for key, fn := range schema.Functions {
+				rekeyed[replaceString(key)] = fn
+			}
+			schema.Functions = rekeyed
+		}
+		if len(schema.Procedures) > 0 {
+			rekeyed := make(map[string]*ir.Procedure, len(schema.Procedures))
+			for key, proc := range schema.Procedures {
+				rekeyed[replaceString(key)] = proc
+			}
+			schema.Procedures = rekeyed
+		}
+		// Function/procedure privilege signatures keep the qualifier of a
+		// shadowed argument type (issue #701), so map it to toSchema too.
+		for _, priv := range schema.Privileges {
+			if priv.ObjectType == ir.PrivilegeObjectTypeFunction || priv.ObjectType == ir.PrivilegeObjectTypeProcedure {
+				priv.ObjectName = replaceString(priv.ObjectName)
+			}
+		}
+		for _, revoked := range schema.RevokedDefaultPrivileges {
+			if revoked.ObjectType == ir.PrivilegeObjectTypeFunction || revoked.ObjectType == ir.PrivilegeObjectTypeProcedure {
+				revoked.ObjectName = replaceString(revoked.ObjectName)
+			}
 		}
 	}
 }

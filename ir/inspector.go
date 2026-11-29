@@ -76,6 +76,9 @@ type Inspector struct {
 	// "domain.vector" parameter - would also get incorrectly stripped while
 	// introspecting the temp schema).
 	extensionOwnedTypes map[string]bool
+	// shadowedTypes is the set of Metadata.ShadowedTypes, consulted by
+	// stripSameSchemaPrefix (see buildShadowedTypes).
+	shadowedTypes map[string]bool
 }
 
 // NewInspector creates a new schema inspector with optional ignore configuration
@@ -127,6 +130,10 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 
 	if err := traced(ctx, "shadowed operators", func(ctx context.Context) error { return i.buildShadowedOperators(ctx, schema, targetSchema) }); err != nil {
 		return nil, fmt.Errorf("failed to query shadowed operators: %w", err)
+	}
+
+	if err := traced(ctx, "shadowed types", func(ctx context.Context) error { return i.buildShadowedTypes(ctx, schema, targetSchema) }); err != nil {
+		return nil, fmt.Errorf("failed to query shadowed types: %w", err)
 	}
 
 	if err := traced(ctx, "schemas", func(ctx context.Context) error { return i.buildSchemas(ctx, schema, targetSchema) }); err != nil {
@@ -272,6 +279,39 @@ ORDER BY 1`, targetSchema, i.managedSchema)
 			return err
 		}
 		schema.Metadata.ShadowedOperators = append(schema.Metadata.ShadowedOperators, name)
+	}
+	return rows.Err()
+}
+
+// buildShadowedTypes records the type names in the inspected and managed
+// schemas that a pg_catalog type also has, such as the row type of a table
+// called "name". pg_catalog is implicitly first on every search_path, so a
+// bare reference resolves to the built-in type and the schema qualifier is
+// load-bearing: the routine parameter and return types that reference these
+// keep it (issue #701).
+func (i *Inspector) buildShadowedTypes(ctx context.Context, schema *IR, targetSchema string) error {
+	rows, err := i.db.QueryContext(ctx, `
+SELECT DISTINCT t.typname
+FROM pg_catalog.pg_type t
+JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+WHERE n.nspname IN ($1, $2)
+  AND EXISTS (
+    SELECT 1 FROM pg_catalog.pg_type c
+    WHERE c.typnamespace = 'pg_catalog'::regnamespace
+      AND c.typname = t.typname)
+ORDER BY 1`, targetSchema, i.managedSchema)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	i.shadowedTypes = make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		schema.Metadata.ShadowedTypes = append(schema.Metadata.ShadowedTypes, name)
+		i.shadowedTypes[name] = true
 	}
 	return rows.Err()
 }
@@ -1287,7 +1327,7 @@ func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema
 
 		// Identity arguments qualified exactly as the privilege inspector names
 		// a function (see buildPrivileges), so the two can be matched by name.
-		identityArguments := StripSchemaQualifiers(fn.FunctionIdentityArguments.String, targetSchema)
+		identityArguments := stripSchemaQualifiersKeeping(fn.FunctionIdentityArguments.String, targetSchema, i.shadowedTypes)
 		identityArguments = i.stripExtensionMemberTypeQualifiers(identityArguments)
 
 		// Get function definition from pg_get_functiondef
@@ -1584,6 +1624,9 @@ func (i *Inspector) stripSameSchemaPrefix(typeName, routineSchema string) string
 
 	if routineSchema != "" {
 		if stripped, ok := stripSchemaPrefixIfMatches(typeName, routineSchema); ok {
+			if IsShadowedTypeName(stripped, i.shadowedTypes) {
+				return typeName
+			}
 			return stripped
 		}
 	}
@@ -1779,7 +1822,7 @@ func (i *Inspector) populateExtensionSchemas(ctx context.Context) error {
 // "vector" on the real side but stay "domain.vector" on the temp side and be
 // spuriously dropped/recreated (PR #608 review feedback).
 func (i *Inspector) stripSameSchemaPrefixFromList(list, schema string) string {
-	return i.stripExtensionMemberTypeQualifiers(StripSchemaQualifiers(list, schema))
+	return i.stripExtensionMemberTypeQualifiers(stripSchemaQualifiersKeeping(list, schema, i.shadowedTypes))
 }
 
 // stripExtensionMemberTypeQualifiers drops a "<managedSchema>." qualifier
@@ -2780,7 +2823,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 		// genuinely cross-schema or non-member privilege signature must keep its
 		// qualifier).
 		if objectType == "FUNCTION" || objectType == "PROCEDURE" {
-			objectName = StripSchemaQualifiers(objectName, targetSchema)
+			objectName = stripSchemaQualifiersKeeping(objectName, targetSchema, i.shadowedTypes)
 			objectName = i.stripExtensionMemberTypeQualifiers(objectName)
 		}
 		owner := row.Owner.String

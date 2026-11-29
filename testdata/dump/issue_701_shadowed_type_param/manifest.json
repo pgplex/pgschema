@@ -1,0 +1,9 @@
+{
+  "name": "issue_701_shadowed_type_param",
+  "description": "Function/procedure parameter and return types that are user-defined types shadowing a pg_catalog type (the row type of a table named name) were dumped unqualified and replayed as the built-in type",
+  "source": "https://github.com/pgplex/pgschema/issues/701",
+  "notes": [
+    "pg_catalog is searched first, so a bare name resolves to pg_catalog.name; the public. qualifier is load-bearing and must be kept on parameters, RETURNS, SETOF, arrays and TABLE(...) columns.",
+    "The built-in name type (nc_builtin) stays unqualified."
+  ]
+}
