@@ -479,9 +479,9 @@ WITH column_base AS (
                         c.udt_name::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                     WHEN dn.nspname = 'pg_catalog' THEN c.udt_name::text
                     WHEN dn.nspname = c.table_schema THEN
-                        dt.typname::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                        quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                     ELSE
-                        dn.nspname::text || '.' || dt.typname::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                        quote_ident(dn.nspname) || '.' || quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                 END
             WHEN dt.typtype IN ('r', 'm') THEN
                 -- Range and multirange types: built-in ones (int4range, int4multirange)
@@ -715,9 +715,9 @@ WITH column_base AS (
                         c.udt_name::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                     WHEN dn.nspname = 'pg_catalog' THEN c.udt_name::text
                     WHEN dn.nspname = c.table_schema THEN
-                        dt.typname::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                        quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                     ELSE
-                        dn.nspname::text || '.' || dt.typname::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                        quote_ident(dn.nspname) || '.' || quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                 END
             WHEN dt.typtype IN ('r', 'm') THEN
                 -- Range and multirange types: built-in ones (int4range, int4multirange)
@@ -2452,10 +2452,12 @@ WITH index_base AS (
         ARRAY(
             SELECT CASE
                 WHEN opc.opcdefault THEN ''  -- Omit default operator classes
-                ELSE COALESCE(opc.opcname, '')
+                WHEN opn.nspname IN ('pg_catalog', n.nspname) THEN quote_ident(opc.opcname)
+                ELSE quote_ident(opn.nspname) || '.' || quote_ident(opc.opcname)
             END
             FROM generate_series(1, idx.indnkeyatts) k
             LEFT JOIN pg_opclass opc ON opc.oid = idx.indclass[k-1]
+            LEFT JOIN pg_namespace opn ON opn.oid = opc.opcnamespace
         ) as column_opclasses,
         ARRAY(
             SELECT pg_get_indexdef(idx.indexrelid, k::int, true)

@@ -21,6 +21,7 @@ type ConnectionConfig struct {
 	Password        string
 	SSLMode         string
 	ApplicationName string
+	SearchPath      string
 }
 
 // Connect establishes a database connection using the provided configuration
@@ -76,6 +77,10 @@ func buildDSN(config *ConnectionConfig) string {
 	if config.ApplicationName != "" {
 		parts = append(parts, fmt.Sprintf("application_name=%s", config.ApplicationName))
 	}
+	if config.SearchPath != "" {
+		escaped := strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(config.SearchPath)
+		parts = append(parts, "search_path='"+escaped+"'")
+	}
 
 	// Set connect_timeout to fail fast if the database is unreachable.
 	// This is a libpq parameter that pgx respects for TCP connection establishment.
@@ -113,6 +118,10 @@ func GetIRFromDatabase(host string, port int, db, user, password, sslmode, schem
 		Password:        password,
 		SSLMode:         sslmode,
 		ApplicationName: applicationName,
+		// Deparsers qualify all user-defined types and operators independently
+		// of the target database's search_path, as pg_dump does. The startup
+		// parameter applies to every connection the inspection pool opens.
+		SearchPath: "pg_catalog",
 	}
 
 	conn, err := Connect(config)

@@ -2946,6 +2946,10 @@ func (i *Inspector) buildRevokedDefaultPrivileges(ctx context.Context, targetSch
 		objectName := row.ObjectName.String
 		objectType := row.ObjectType.String
 
+		if objectType == "FUNCTION" || objectType == "PROCEDURE" {
+			objectName = i.stripSameSchemaPrefixFromList(objectName, targetSchema)
+		}
+
 		// Skip revoked default privileges for ignored objects
 		if i.ignoreConfig != nil && i.ignoreConfig.ShouldIgnorePrivilegeByObjectType(objectName, objectType) {
 			continue

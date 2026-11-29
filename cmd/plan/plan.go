@@ -326,7 +326,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Stub cross-schema partition parents so PARTITION OF references resolve
 	// in the plan database (issue #552).
-	desiredState, err = prependPartitionParentStubs(ctx, targetConnCfg, config.Schema, desiredState)
+	desiredState, partitionParents, err := prependPartitionParentStubs(ctx, targetConnCfg, config.Schema, desiredState)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stub cross-schema partition parents: %w", err)
 	}
@@ -380,6 +380,9 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	// Without this normalization, DDL would reference non-existent temporary schemas and fail.
 	if schemaToInspect != config.Schema {
 		normalizeSchemaNames(desiredStateIR, schemaToInspect, config.Schema)
+	}
+	if desiredSchema, ok := desiredStateIR.GetSchema(config.Schema); ok {
+		restorePartitionParents(desiredSchema, partitionParents)
 	}
 
 	// Extract the target database's major version (e.g. "PostgreSQL 18.1" -> 18)
@@ -621,8 +624,9 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 					}
 				}
 				index.Where = stripQualifiers(replaceString(index.Where))
-				if index.IsExpression {
-					for _, col := range index.Columns {
+				for _, col := range index.Columns {
+					col.Operator = ir.StripSchemaQualifiers(replaceString(col.Operator), toSchema)
+					if index.IsExpression {
 						col.Name = stripQualifiers(replaceString(col.Name))
 					}
 				}
@@ -658,8 +662,9 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 					index.Schema = toSchema
 				}
 				index.Where = stripQualifiers(replaceString(index.Where))
-				if index.IsExpression {
-					for _, col := range index.Columns {
+				for _, col := range index.Columns {
+					col.Operator = ir.StripSchemaQualifiers(replaceString(col.Operator), toSchema)
+					if index.IsExpression {
 						col.Name = stripQualifiers(replaceString(col.Name))
 					}
 				}

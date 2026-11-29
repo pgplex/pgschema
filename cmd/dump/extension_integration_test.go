@@ -53,6 +53,71 @@ func TestDumpExtensionMembers(t *testing.T) {
 	require.Equal(t, dumped, roundtrip)
 }
 
+// Issue #725: extension objects outside the managed schema must stay qualified,
+// even when the database search_path makes them visible to the inspector.
+func TestDumpExtensionQualifiers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	pg := testutil.SetupPostgres(t)
+	defer pg.Stop()
+	db, host, port, name, user, password := testutil.ConnectToPostgres(t, pg)
+	defer db.Close()
+	ctx := context.Background()
+	_, err := db.ExecContext(ctx, `
+		CREATE ROLE extension_reader;
+		CREATE SCHEMA extensions;
+		CREATE EXTENSION pg_trgm SCHEMA extensions;
+		CREATE EXTENSION hstore SCHEMA extensions;
+		CREATE TABLE images (id bigint PRIMARY KEY, image_name text NOT NULL, attrs extensions.hstore, history extensions.hstore[]);
+		CREATE INDEX images_gin ON images USING gin (image_name extensions.gin_trgm_ops);
+		CREATE INDEX images_gist ON images USING gist (image_name extensions.gist_trgm_ops);
+		CREATE FUNCTION get_attrs(p extensions.hstore) RETURNS extensions.hstore LANGUAGE sql AS $$ SELECT p $$;
+		COMMENT ON FUNCTION get_attrs(extensions.hstore) IS 'qualified extension type';
+		REVOKE EXECUTE ON FUNCTION get_attrs(extensions.hstore) FROM PUBLIC;
+		GRANT EXECUTE ON FUNCTION get_attrs(extensions.hstore) TO extension_reader;
+		CREATE PROCEDURE set_attrs(IN p extensions.hstore) LANGUAGE sql AS $$ SELECT 1 $$;
+		COMMENT ON PROCEDURE set_attrs(extensions.hstore) IS 'qualified procedure';
+		REVOKE EXECUTE ON PROCEDURE set_attrs(extensions.hstore) FROM PUBLIC;
+		GRANT EXECUTE ON PROCEDURE set_attrs(extensions.hstore) TO extension_reader;
+	`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE %s SET search_path TO public, extensions`, ir.QuoteIdentifier(name)))
+	require.NoError(t, err)
+	config := &DumpConfig{Host: host, Port: port, DB: name, User: user, Password: password,
+		Schema: "public", NoComments: true}
+	dumped, err := ExecuteDump(config)
+	require.NoError(t, err)
+	for _, expected := range []string{
+		"image_name extensions.gin_trgm_ops",
+		"image_name extensions.gist_trgm_ops",
+		"attrs extensions.hstore",
+		"history extensions.hstore[]",
+		"p extensions.hstore",
+		"RETURNS extensions.hstore",
+		"COMMENT ON FUNCTION get_attrs(extensions.hstore)",
+		"REVOKE EXECUTE ON FUNCTION get_attrs(p extensions.hstore)",
+		"GRANT EXECUTE ON FUNCTION get_attrs(p extensions.hstore) TO extension_reader",
+		"COMMENT ON PROCEDURE set_attrs(extensions.hstore)",
+		"REVOKE EXECUTE ON PROCEDURE set_attrs(IN p extensions.hstore)",
+		"GRANT EXECUTE ON PROCEDURE set_attrs(IN p extensions.hstore) TO extension_reader",
+	} {
+		require.Contains(t, dumped, expected)
+	}
+	_, err = db.ExecContext(ctx, `
+		DROP TABLE images;
+		DROP FUNCTION get_attrs(extensions.hstore);
+		DROP PROCEDURE set_attrs(extensions.hstore);
+		SET search_path TO public;
+	`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, dumped)
+	require.NoError(t, err, dumped)
+	roundtrip, err := ExecuteDump(config)
+	require.NoError(t, err)
+	require.Equal(t, dumped, roundtrip)
+}
+
 // An application partition remains managed even when its parent is an
 // extension member. Replaying its dump must preserve its own column rules.
 func TestDumpExtensionPartitionOverrides(t *testing.T) {
