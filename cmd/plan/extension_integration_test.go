@@ -98,6 +98,42 @@ func TestPlan_ExtensionQualifiers(t *testing.T) {
 	}
 }
 
+func TestPlan_DropsExtensionTypedRoutineDependencies(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	ctx := context.Background()
+	target := testutil.SetupPostgres(t)
+	defer target.Stop()
+	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
+	defer db.Close()
+	_, err := db.ExecContext(ctx, `
+		CREATE SCHEMA extensions;
+		CREATE EXTENSION hstore SCHEMA extensions;
+		CREATE FUNCTION z_callee(p extensions.hstore) RETURNS text LANGUAGE sql RETURN 'value';
+		CREATE FUNCTION a_caller(p extensions.hstore) RETURNS text LANGUAGE sql RETURN z_callee(p);
+	`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE %s SET search_path TO public, extensions`, ir.QuoteIdentifier(name)))
+	require.NoError(t, err)
+
+	file := filepath.Join(t.TempDir(), "schema.sql")
+	require.NoError(t, os.WriteFile(file, []byte("CREATE TABLE marker (id integer);"), 0644))
+	config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: "public", File: file}
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+
+	for _, group := range p.Groups {
+		for _, step := range group.Steps {
+			_, err = db.ExecContext(ctx, step.SQL)
+			require.NoError(t, err)
+		}
+	}
+}
+
 // TestEmbeddedPlanDB_InstallsTargetExtensions verifies that the embedded plan
 // database mirrors the extensions installed on the target database (issue #584).
 //

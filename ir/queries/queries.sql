@@ -2724,7 +2724,9 @@ ORDER BY e.table_name, e.column_name, e.grantee, e.privilege_type;
 SELECT
     fn.nspname AS function_schema,
     p.proname AS function_name,
-    oidvectortypes(p.proargtypes) AS function_args,
+    oidvectortypes(CASE
+        WHEN set_config('search_path', quote_ident(fn.nspname), true) IS NOT NULL THEN p.proargtypes
+    END) AS function_args,
     tn.nspname AS type_schema,
     t.typname AS type_name
 FROM pg_depend d
@@ -2745,10 +2747,14 @@ WHERE d.classid = 'pg_proc'::regclass
 SELECT
     dependent_ns.nspname AS dependent_schema,
     dependent_proc.proname AS dependent_name,
-    oidvectortypes(dependent_proc.proargtypes) AS dependent_args,
+    oidvectortypes(CASE
+        WHEN set_config('search_path', quote_ident(dependent_ns.nspname), true) IS NOT NULL THEN dependent_proc.proargtypes
+    END) AS dependent_args,
     referenced_ns.nspname AS referenced_schema,
     referenced_proc.proname AS referenced_name,
-    oidvectortypes(referenced_proc.proargtypes) AS referenced_args
+    oidvectortypes(CASE
+        WHEN set_config('search_path', quote_ident(referenced_ns.nspname), true) IS NOT NULL THEN referenced_proc.proargtypes
+    END) AS referenced_args
 FROM pg_depend d
 JOIN pg_proc dependent_proc ON d.objid = dependent_proc.oid
 JOIN pg_namespace dependent_ns ON dependent_proc.pronamespace = dependent_ns.oid
