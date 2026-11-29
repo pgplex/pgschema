@@ -1305,8 +1305,24 @@ func (i *Inspector) buildSequences(ctx context.Context, schema *IR, targetSchema
 	return nil
 }
 
+// routineBodySearchPath mirrors resolution in the external plan database when
+// the managed schema still hosts extensions outside the comparison schema.
+// The routine's actual schema comes first so local references stay portable.
+func (i *Inspector) routineBodySearchPath(targetSchema string) sql.NullString {
+	if targetSchema != i.managedSchema && i.extensionSchemas[i.managedSchema] {
+		return sql.NullString{
+			String: QuoteIdentifier(targetSchema) + ", " + QuoteIdentifier(i.managedSchema),
+			Valid:  true,
+		}
+	}
+	return sql.NullString{}
+}
+
 func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema string) error {
-	functions, err := i.queries.GetFunctionsForSchema(ctx, sql.NullString{String: targetSchema, Valid: true})
+	functions, err := i.queries.GetFunctionsForSchema(ctx, queries.GetFunctionsForSchemaParams{
+		SchemaName:     sql.NullString{String: targetSchema, Valid: true},
+		BodySearchPath: i.routineBodySearchPath(targetSchema),
+	})
 	if err != nil {
 		return err
 	}
@@ -1932,7 +1948,10 @@ func (i *Inspector) lookupTypeNameFromOID(oid int64) string {
 }
 
 func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchema string) error {
-	procedures, err := i.queries.GetProceduresForSchema(ctx, sql.NullString{String: targetSchema, Valid: true})
+	procedures, err := i.queries.GetProceduresForSchema(ctx, queries.GetProceduresForSchemaParams{
+		SchemaName:     sql.NullString{String: targetSchema, Valid: true},
+		BodySearchPath: i.routineBodySearchPath(targetSchema),
+	})
 	if err != nil {
 		return err
 	}

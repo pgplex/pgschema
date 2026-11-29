@@ -105,9 +105,13 @@ func TestExtensionMembers(t *testing.T) {
 		{"GetSequences", func() (string, error) { return extensionRows(q.GetSequences(ctx)) }},
 		{"GetSequencesForSchema", func() (string, error) { return extensionRows(q.GetSequencesForSchema(ctx, schema)) }},
 		{"GetFunctions", func() (string, error) { return extensionRows(q.GetFunctions(ctx)) }},
-		{"GetFunctionsForSchema", func() (string, error) { return extensionRows(q.GetFunctionsForSchema(ctx, schema)) }},
+		{"GetFunctionsForSchema", func() (string, error) {
+			return extensionRows(q.GetFunctionsForSchema(ctx, queries.GetFunctionsForSchemaParams{SchemaName: schema}))
+		}},
 		{"GetProcedures", func() (string, error) { return extensionRows(q.GetProcedures(ctx)) }},
-		{"GetProceduresForSchema", func() (string, error) { return extensionRows(q.GetProceduresForSchema(ctx, schema)) }},
+		{"GetProceduresForSchema", func() (string, error) {
+			return extensionRows(q.GetProceduresForSchema(ctx, queries.GetProceduresForSchemaParams{SchemaName: schema}))
+		}},
 		{"GetAggregates", func() (string, error) { return extensionRows(q.GetAggregates(ctx)) }},
 		{"GetAggregatesForSchema", func() (string, error) { return extensionRows(q.GetAggregatesForSchema(ctx, schema)) }},
 		{"GetViews", func() (string, error) { return extensionRows(q.GetViews(ctx)) }},
@@ -222,7 +226,9 @@ func TestExtensionMembershipCatalogIdentity(t *testing.T) {
 			global, err := extensionRows(q.GetFunctions(ctx))
 			require.NoError(t, err)
 			require.Contains(t, global, "app595_identity")
-			scoped, err := extensionRows(q.GetFunctionsForSchema(ctx, sql.NullString{String: "public", Valid: true}))
+			scoped, err := extensionRows(q.GetFunctionsForSchema(ctx, queries.GetFunctionsForSchemaParams{
+				SchemaName: sql.NullString{String: "public", Valid: true},
+			}))
 			require.NoError(t, err)
 			require.Contains(t, scoped, "app595_identity")
 		})

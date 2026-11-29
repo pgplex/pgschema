@@ -1754,7 +1754,7 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        pg_get_function_sqlbody(deparse.oid),
+        deparse.body,
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
     r.routine_type,
@@ -1785,12 +1785,17 @@ LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_func ON desc_func.objoid = p.oid AND desc_func.classoid = 'pg_proc'::regclass
 JOIN LATERAL (
-    -- Deparse bodies and signatures with only the routine schema visible.
-    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments
+    SELECT pg_get_function_sqlbody(p.oid) AS definition
+    WHERE set_config('search_path', COALESCE(sqlc.narg(body_search_path)::text, quote_ident(r.routine_schema)), true) IS NOT NULL
+    OFFSET 0
+) body ON true
+JOIN LATERAL (
+    -- Keep the body's fallback schemas out of signature deparsing.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, body.definition AS body
     WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
     OFFSET 0
 ) deparse ON true
-WHERE r.routine_schema = $1
+WHERE r.routine_schema = sqlc.narg(schema_name)
     AND r.routine_type = 'FUNCTION'
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend dep
@@ -1819,7 +1824,7 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        pg_get_function_sqlbody(deparse.oid),
+        deparse.body,
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
     r.routine_type,
@@ -1833,11 +1838,17 @@ LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_proc ON desc_proc.objoid = p.oid AND desc_proc.classoid = 'pg_proc'::regclass
 JOIN LATERAL (
-    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments
+    SELECT pg_get_function_sqlbody(p.oid) AS definition
+    WHERE set_config('search_path', COALESCE(sqlc.narg(body_search_path)::text, quote_ident(r.routine_schema)), true) IS NOT NULL
+    OFFSET 0
+) body ON true
+JOIN LATERAL (
+    -- Keep the body's fallback schemas out of signature deparsing.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, body.definition AS body
     WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
     OFFSET 0
 ) deparse ON true
-WHERE r.routine_schema = $1
+WHERE r.routine_schema = sqlc.narg(schema_name)
     AND r.routine_type = 'PROCEDURE'
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend dep

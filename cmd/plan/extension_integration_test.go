@@ -44,6 +44,8 @@ func TestPlan_ExtensionQualifiers(t *testing.T) {
 		GRANT EXECUTE ON PROCEDURE set_attrs(extensions.hstore) TO extension_reader;
 		CREATE SEQUENCE image_id_seq;
 		CREATE FUNCTION next_image_id() RETURNS bigint LANGUAGE sql RETURN nextval('image_id_seq');
+		CREATE FUNCTION extract_attr(p extensions.hstore) RETURNS text LANGUAGE sql
+		    RETURN p OPERATOR(extensions.->) 'key';
 		CREATE TABLE events (id integer, attrs extensions.hstore NOT NULL, history extensions.hstore[], label varchar(12)) PARTITION BY RANGE (id);
 		CREATE SCHEMA archive;
 		CREATE TABLE archive.events_2026 PARTITION OF public.events FOR VALUES FROM (0) TO (100);
