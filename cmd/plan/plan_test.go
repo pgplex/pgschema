@@ -455,3 +455,25 @@ func TestNormalizeSchemaNames_MapsShadowedTypeRoutineSignatures(t *testing.T) {
 		t.Errorf("privilege ObjectName = %q, want %q", priv.ObjectName, "nc_core(nm public.name)")
 	}
 }
+
+func TestNormalizeSchemaNames_QuotesKeptShadowedTypeCast(t *testing.T) {
+	const tempSchema = "pgschema_tmp_20260326_123456_abcd1234"
+	def := "'main'::" + tempSchema + ".name"
+	fn := &ir.Function{
+		Schema:     tempSchema,
+		Name:       "pick",
+		Parameters: []*ir.Parameter{{Name: "p", DataType: tempSchema + ".name", DefaultValue: &def}},
+	}
+	irData := &ir.IR{
+		Metadata: ir.Metadata{ShadowedTypes: []string{"name"}},
+		Schemas: map[string]*ir.Schema{
+			tempSchema: {Name: tempSchema, Functions: map[string]*ir.Function{"pick(" + tempSchema + ".name)": fn}},
+		},
+	}
+
+	normalizeSchemaNames(irData, tempSchema, "My Schema")
+
+	if want := `'main'::"My Schema".name`; *fn.Parameters[0].DefaultValue != want {
+		t.Errorf("default = %q, want %q", *fn.Parameters[0].DefaultValue, want)
+	}
+}

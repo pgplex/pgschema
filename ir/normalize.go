@@ -81,7 +81,7 @@ func normalizeSchema(schema *Schema, shadowed, shadowedTypes map[string]bool) {
 
 	// Normalize procedures
 	for _, procedure := range schema.Procedures {
-		normalizeProcedure(procedure, shadowed)
+		normalizeProcedure(procedure, shadowed, shadowedTypes)
 	}
 
 	// Normalize types (including domains)
@@ -235,13 +235,13 @@ func normalizeColumn(column *Column, tableSchema string, shadowed map[string]boo
 		return
 	}
 
-	normalized := normalizeDefaultValue(*column.DefaultValue, tableSchema, shadowed)
+	normalized := normalizeDefaultValue(*column.DefaultValue, tableSchema, shadowed, nil)
 	column.DefaultValue = &normalized
 }
 
 // normalizeDefaultValue normalizes default values for semantic comparison
 // tableSchema is used to strip same-schema qualifiers from function calls
-func normalizeDefaultValue(value string, tableSchema string, shadowed map[string]bool) string {
+func normalizeDefaultValue(value string, tableSchema string, shadowed, shadowedTypes map[string]bool) string {
 	// Remove unnecessary whitespace
 	value = strings.TrimSpace(value)
 
@@ -303,8 +303,7 @@ func normalizeDefaultValue(value string, tableSchema string, shadowed map[string
 		// These are used internally during plan generation and should be normalized away
 		// Pattern: ::pgschema_tmp_YYYYMMDD_HHMMSS_XXXXXXXX.typename -> ::typename
 		if strings.Contains(value, "::pgschema_tmp_") {
-			re := regexp.MustCompile(`::pgschema_tmp_[^.]+\.`)
-			value = re.ReplaceAllString(value, "::")
+			value = StripCastQualifiers(value, tempSchemaCastRe, shadowedTypes, "")
 		}
 		// Also strip same-schema type qualifiers for consistent comparison during plan/diff
 		// This ensures that '::public.typename' from current state matches '::typename' from
@@ -312,19 +311,18 @@ func normalizeDefaultValue(value string, tableSchema string, shadowed map[string
 		// within the same schema context. (Issue #218)
 		if tableSchema != "" && strings.Contains(value, "::"+tableSchema+".") {
 			re := regexp.MustCompile(`::\Q` + tableSchema + `\E\.`)
-			value = re.ReplaceAllString(value, "::")
+			value = StripCastQualifiers(value, re, shadowedTypes, "")
 		}
 
 		// Handle NULL::type -> NULL
 		// Example: NULL::text -> NULL
-		re := regexp.MustCompile(`\bNULL::(?:[a-zA-Z_][\w\s.]*)(?:\[\])?`)
-		value = re.ReplaceAllString(value, "NULL")
+		value = stripTypedNulls(value)
 
 		// Handle numeric literals with type casts
 		// Example: '-1'::integer -> -1
 		// Example: '100'::bigint -> 100
 		// Note: PostgreSQL sometimes casts numeric literals to different types, e.g., -1::integer stored as numeric
-		re = regexp.MustCompile(`'(-?\d+(?:\.\d+)?)'::(?:integer|bigint|smallint|numeric|decimal|real|double precision|int2|int4|int8|float4|float8)`)
+		re := regexp.MustCompile(`'(-?\d+(?:\.\d+)?)'::(?:integer|bigint|smallint|numeric|decimal|real|double precision|int2|int4|int8|float4|float8)`)
 		value = re.ReplaceAllString(value, "$1")
 
 		// Handle string literals with ONLY truly redundant type casts
@@ -486,7 +484,7 @@ func normalizeFunction(function *Function, shadowed, shadowedTypes map[string]bo
 			}
 			// Normalize default values (pass function schema for context)
 			if param.DefaultValue != nil {
-				normalized := normalizeDefaultValue(*param.DefaultValue, function.Schema, shadowed)
+				normalized := normalizeDefaultValue(*param.DefaultValue, function.Schema, shadowed, shadowedTypes)
 				param.DefaultValue = &normalized
 			}
 		}
@@ -808,6 +806,53 @@ func stripSchemaQualifiersKeeping(s, schema string, shadowedTypes map[string]boo
 	return out.String()
 }
 
+var tempSchemaCastRe = regexp.MustCompile(`::pgschema_tmp_[^.]+\.`)
+
+var typedNullRe = regexp.MustCompile(`\bNULL::(?:[a-zA-Z_][\w\s.]*)(?:\[\])?`)
+
+// stripTypedNulls rewrites NULL::type as NULL. A match followed by a quote
+// stopped short of a quoted name (NULL::public."char"), so it is left as is.
+func stripTypedNulls(value string) string {
+	var out strings.Builder
+	last := 0
+	for _, m := range typedNullRe.FindAllStringIndex(value, -1) {
+		if m[1] < len(value) && value[m[1]] == '"' {
+			continue
+		}
+		out.WriteString(value[last:m[0]])
+		out.WriteString("NULL")
+		last = m[1]
+	}
+	out.WriteString(value[last:])
+	return out.String()
+}
+
+// StripCastQualifiers replaces each match of castQualifier, a "::schema."
+// pattern, with "::", except before a type named in shadowedTypes: its bare
+// name would resolve to the pg_catalog type (issue #701). A kept match is
+// written as keepAs when that is set, else left as is.
+func StripCastQualifiers(value string, castQualifier *regexp.Regexp, shadowedTypes map[string]bool, keepAs string) string {
+	if len(shadowedTypes) == 0 {
+		return castQualifier.ReplaceAllString(value, "::")
+	}
+	var out strings.Builder
+	last := 0
+	for _, m := range castQualifier.FindAllStringIndex(value, -1) {
+		out.WriteString(value[last:m[0]])
+		switch {
+		case !IsShadowedTypeName(nextIdentifier(value[m[1]:]), shadowedTypes):
+			out.WriteString("::")
+		case keepAs != "":
+			out.WriteString(keepAs)
+		default:
+			out.WriteString(value[m[0]:m[1]])
+		}
+		last = m[1]
+	}
+	out.WriteString(value[last:])
+	return out.String()
+}
+
 // nextIdentifier returns the bare or quoted identifier at the start of s.
 func nextIdentifier(s string) string {
 	if strings.HasPrefix(s, `"`) {
@@ -844,7 +889,7 @@ func isIdentChar(b byte) bool {
 }
 
 // normalizeProcedure normalizes procedure representation
-func normalizeProcedure(procedure *Procedure, shadowed map[string]bool) {
+func normalizeProcedure(procedure *Procedure, shadowed, shadowedTypes map[string]bool) {
 	if procedure == nil {
 		return
 	}
@@ -862,7 +907,7 @@ func normalizeProcedure(procedure *Procedure, shadowed map[string]bool) {
 			}
 			// Normalize default values (pass procedure schema for context)
 			if param.DefaultValue != nil {
-				normalized := normalizeDefaultValue(*param.DefaultValue, procedure.Schema, shadowed)
+				normalized := normalizeDefaultValue(*param.DefaultValue, procedure.Schema, shadowed, shadowedTypes)
 				param.DefaultValue = &normalized
 			}
 		}

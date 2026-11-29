@@ -517,7 +517,11 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 	for _, name := range irData.Metadata.ShadowedOperators {
 		shadowedOperators[name] = true
 	}
-	stripQualifiers := newSameSchemaQualifierStripper(toSchema, shadowedOperators)
+	shadowedTypes := make(map[string]bool, len(irData.Metadata.ShadowedTypes))
+	for _, name := range irData.Metadata.ShadowedTypes {
+		shadowedTypes[name] = true
+	}
+	stripQualifiers := newSameSchemaQualifierStripper(toSchema, shadowedOperators, shadowedTypes)
 
 	// Normalize schema names in Schemas map
 	if schema, exists := irData.Schemas[fromSchema]; exists {
@@ -889,7 +893,7 @@ func newSchemaStringReplacer(fromSchema, toSchema string) func(string) string {
 // shadowedOperators names the operators that must keep their qualifier because
 // an unqualified reference would resolve to a pg_catalog operator instead (see
 // ir.Metadata.ShadowedOperators).
-func newSameSchemaQualifierStripper(schema string, shadowedOperators map[string]bool) func(string) string {
+func newSameSchemaQualifierStripper(schema string, shadowedOperators, shadowedTypes map[string]bool) func(string) string {
 	if schema == "" {
 		return func(s string) string { return s }
 	}
@@ -928,7 +932,9 @@ func newSameSchemaQualifierStripper(schema string, shadowedOperators map[string]
 			}
 			return name
 		})
-		return typePattern.ReplaceAllString(s, "::")
+		// A kept qualifier may be the raw name newSchemaStringReplacer wrote
+		// ("My Schema."), so write it in quote_ident form.
+		return ir.StripCastQualifiers(s, typePattern, shadowedTypes, "::"+ir.QuoteIdentifier(schema)+".")
 	}
 	containsPrefix := func(s string) bool {
 		for _, p := range prefixes {

@@ -1,0 +1,26 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "6696beb1e1da58a117b6a8fe773e0c111ae1a411ac11a84b0e6ffc6cce56a08e"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE OR REPLACE FUNCTION pick(\n    p public.name DEFAULT 'main'::public.name\n)\nRETURNS text\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT p::text\n$$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.pick"
+        },
+        {
+          "sql": "CREATE OR REPLACE PROCEDURE pick_proc(\n    IN p public.name DEFAULT 'other'::public.name\n)\nLANGUAGE sql\nAS $$ SELECT 1 \n$$;",
+          "type": "procedure",
+          "operation": "create",
+          "path": "public.pick_proc"
+        }
+      ]
+    }
+  ]
+}
