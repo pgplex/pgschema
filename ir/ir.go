@@ -15,7 +15,8 @@ type IR struct {
 
 // Metadata contains information about the schema dump
 type Metadata struct {
-	DatabaseVersion string `json:"database_version"`
+	DatabaseVersion  string `json:"database_version"`
+	QuotedSchemaName string `json:"-"` // spelling used by PostgreSQL's deparsers
 	// ShadowedOperators lists the operator names in the inspected and managed
 	// schemas whose every overload duplicates a pg_catalog operator's name and
 	// operand types. pg_catalog is searched first, so an unqualified reference

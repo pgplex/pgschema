@@ -184,6 +184,36 @@ func TestPlan_SQLStandardRoutinePreservesLiteralPadding(t *testing.T) {
 	require.Equal(t, "one \ntwo", got)
 }
 
+func TestPlan_SQLStandardRoutineInUnicodeSchema(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	ctx := context.Background()
+	target := testutil.SetupPostgres(t)
+	defer target.Stop()
+	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
+	defer db.Close()
+	_, err := db.ExecContext(ctx, `
+		CREATE SCHEMA café;
+		CREATE FUNCTION café.local_value() RETURNS integer LANGUAGE sql RETURN 1;
+		CREATE FUNCTION café.get_value() RETURNS integer LANGUAGE sql RETURN café.local_value();
+	`)
+	require.NoError(t, err)
+
+	file := filepath.Join(t.TempDir(), "schema.sql")
+	require.NoError(t, os.WriteFile(file, []byte(`
+		CREATE FUNCTION local_value() RETURNS integer LANGUAGE sql RETURN 1;
+		CREATE FUNCTION get_value() RETURNS integer LANGUAGE sql RETURN local_value();
+	`), 0644))
+	config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: "café", File: file}
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+	require.False(t, p.HasAnyChanges(), p.HumanColored(false))
+}
+
 // TestEmbeddedPlanDB_InstallsTargetExtensions verifies that the embedded plan
 // database mirrors the extensions installed on the target database (issue #584).
 //

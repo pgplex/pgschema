@@ -379,7 +379,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	// schema name (e.g., "public") so that generated DDL references the correct schema.
 	// Without this normalization, DDL would reference non-existent temporary schemas and fail.
 	if schemaToInspect != config.Schema {
-		normalizeSchemaNames(desiredStateIR, schemaToInspect, config.Schema)
+		normalizeSchemaNames(desiredStateIR, schemaToInspect, config.Schema, currentStateIR.Metadata.QuotedSchemaName)
 	}
 	if desiredSchema, ok := desiredStateIR.GetSchema(config.Schema); ok {
 		restorePartitionParents(desiredSchema, partitionParents)
@@ -509,9 +509,13 @@ func processOutput(migrationPlan *plan.Plan, output outputSpec, cmd *cobra.Comma
 //
 // Without this normalization, generated DDL would reference non-existent temporary schemas
 // and fail when applied to the target database.
-func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
+func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema string) {
 	replaceString := newSchemaStringReplacer(fromSchema, toSchema)
-	replaceQualifiedBodySchema := strings.NewReplacer(ir.QuoteIdentifier(fromSchema)+".", ir.QuoteIdentifier(toSchema)+".").Replace
+	quotedFromSchema := irData.Metadata.QuotedSchemaName
+	if quotedFromSchema == "" {
+		quotedFromSchema = ir.QuoteIdentifier(fromSchema)
+	}
+	replaceQualifiedBodySchema := strings.NewReplacer(quotedFromSchema+".", quotedToSchema+".").Replace
 	// stripQualifiers removes same-schema function/type qualifiers from expressions.
 	// After replaceString converts temp schema references to toSchema, expressions may
 	// contain "toSchema.func_name(" or "::toSchema.type" which are redundant same-schema
