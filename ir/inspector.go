@@ -1305,24 +1305,8 @@ func (i *Inspector) buildSequences(ctx context.Context, schema *IR, targetSchema
 	return nil
 }
 
-// routineBodySearchPath mirrors resolution in the external plan database when
-// the managed schema still hosts extensions outside the comparison schema.
-// The routine's actual schema comes first so local references stay portable.
-func (i *Inspector) routineBodySearchPath(targetSchema string) sql.NullString {
-	if targetSchema != i.managedSchema && i.extensionSchemas[i.managedSchema] {
-		return sql.NullString{
-			String: QuoteIdentifier(targetSchema) + ", " + QuoteIdentifier(i.managedSchema),
-			Valid:  true,
-		}
-	}
-	return sql.NullString{}
-}
-
 func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema string) error {
-	functions, err := i.queries.GetFunctionsForSchema(ctx, queries.GetFunctionsForSchemaParams{
-		SchemaName:     sql.NullString{String: targetSchema, Valid: true},
-		BodySearchPath: i.routineBodySearchPath(targetSchema),
-	})
+	functions, err := i.queries.GetFunctionsForSchema(ctx, sql.NullString{String: targetSchema, Valid: true})
 	if err != nil {
 		return err
 	}
@@ -1396,21 +1380,22 @@ func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema
 		setConfig := fn.SetConfig
 
 		function := &Function{
-			Schema:            schemaName,
-			Name:              functionName,
-			Definition:        definition,
-			ReturnType:        i.stripSameSchemaPrefixFromReturnType(i.safeInterfaceToString(fn.DataType), schemaName),
-			Language:          i.safeInterfaceToString(fn.ExternalLanguage),
-			Comment:           comment,
-			Parameters:        parameters,
-			IdentityArguments: identityArguments,
-			Volatility:        volatility,
-			IsStrict:          isStrict,
-			IsSecurityDefiner: isSecurityDefiner,
-			IsLeakproof:       isLeakproof,
-			Parallel:          parallelMode,
-			Rows:              rows,
-			SetConfig:         setConfig,
+			Schema:              schemaName,
+			Name:                functionName,
+			Definition:          definition,
+			QualifiedDefinition: fn.QualifiedRoutineDefinition.String,
+			ReturnType:          i.stripSameSchemaPrefixFromReturnType(i.safeInterfaceToString(fn.DataType), schemaName),
+			Language:            i.safeInterfaceToString(fn.ExternalLanguage),
+			Comment:             comment,
+			Parameters:          parameters,
+			IdentityArguments:   identityArguments,
+			Volatility:          volatility,
+			IsStrict:            isStrict,
+			IsSecurityDefiner:   isSecurityDefiner,
+			IsLeakproof:         isLeakproof,
+			Parallel:            parallelMode,
+			Rows:                rows,
+			SetConfig:           setConfig,
 		}
 
 		// Use name(arguments) as key to support function overloading
@@ -1948,10 +1933,7 @@ func (i *Inspector) lookupTypeNameFromOID(oid int64) string {
 }
 
 func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchema string) error {
-	procedures, err := i.queries.GetProceduresForSchema(ctx, queries.GetProceduresForSchemaParams{
-		SchemaName:     sql.NullString{String: targetSchema, Valid: true},
-		BodySearchPath: i.routineBodySearchPath(targetSchema),
-	})
+	procedures, err := i.queries.GetProceduresForSchema(ctx, sql.NullString{String: targetSchema, Valid: true})
 	if err != nil {
 		return err
 	}
@@ -1979,12 +1961,13 @@ func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchem
 		parameters := i.parseParametersFromSignature(signature, schemaName)
 
 		procedure := &Procedure{
-			Schema:     schemaName,
-			Name:       procedureName,
-			Definition: definition,
-			Language:   i.safeInterfaceToString(proc.ExternalLanguage),
-			Comment:    comment,
-			Parameters: parameters,
+			Schema:              schemaName,
+			Name:                procedureName,
+			Definition:          definition,
+			QualifiedDefinition: proc.QualifiedRoutineDefinition.String,
+			Language:            i.safeInterfaceToString(proc.ExternalLanguage),
+			Comment:             comment,
+			Parameters:          parameters,
 		}
 
 		// Use name(arguments) as key to support procedure overloading

@@ -511,6 +511,7 @@ func processOutput(migrationPlan *plan.Plan, output outputSpec, cmd *cobra.Comma
 // and fail when applied to the target database.
 func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 	replaceString := newSchemaStringReplacer(fromSchema, toSchema)
+	replaceQualifiedBodySchema := strings.NewReplacer(ir.QuoteIdentifier(fromSchema)+".", ir.QuoteIdentifier(toSchema)+".").Replace
 	// stripQualifiers removes same-schema function/type qualifiers from expressions.
 	// After replaceString converts temp schema references to toSchema, expressions may
 	// contain "toSchema.func_name(" or "::toSchema.type" which are redundant same-schema
@@ -686,6 +687,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 			fn.IdentityArguments = replaceString(fn.IdentityArguments)
 			fn.ReturnType = replaceString(fn.ReturnType)
 			fn.Definition = replaceString(fn.Definition)
+			fn.QualifiedDefinition = replaceQualifiedBodySchema(fn.QualifiedDefinition)
 			for i := range fn.SetConfig {
 				fn.SetConfig[i] = replaceString(fn.SetConfig[i])
 			}
@@ -710,6 +712,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 		for _, proc := range schema.Procedures {
 			proc.Schema = toSchema
 			proc.Definition = replaceString(proc.Definition)
+			proc.QualifiedDefinition = replaceQualifiedBodySchema(proc.QualifiedDefinition)
 			for _, param := range proc.Parameters {
 				param.DataType = replaceString(param.DataType)
 				if param.DefaultValue != nil {

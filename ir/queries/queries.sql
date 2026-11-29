@@ -1754,9 +1754,10 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        deparse.body,
+        pg_get_function_sqlbody(deparse.oid),
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
+    deparse.qualified_body::text AS qualified_routine_definition,
     r.routine_type,
     COALESCE(pg_get_function_result(deparse.oid), r.data_type) AS data_type,
     r.external_language,
@@ -1785,17 +1786,21 @@ LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_func ON desc_func.objoid = p.oid AND desc_func.classoid = 'pg_proc'::regclass
 JOIN LATERAL (
-    SELECT pg_get_function_sqlbody(p.oid) AS definition
-    WHERE set_config('search_path', COALESCE(sqlc.narg(body_search_path)::text, quote_ident(r.routine_schema)), true) IS NOT NULL
+    -- Compare parsed bodies with user-defined objects fully qualified.
+    SELECT pg_get_function_sqlbody(
+        CASE WHEN p.prosqlbody IS NOT NULL
+              AND set_config('search_path', 'pg_catalog', true) IS NOT NULL
+             THEN p.oid END
+    ) AS definition
     OFFSET 0
-) body ON true
+) qualified ON true
 JOIN LATERAL (
-    -- Keep the body's fallback schemas out of signature deparsing.
-    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, body.definition AS body
+    -- Keep local objects visible in the emitted body so it can be replayed.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, qualified.definition AS qualified_body
     WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
     OFFSET 0
 ) deparse ON true
-WHERE r.routine_schema = sqlc.narg(schema_name)
+WHERE r.routine_schema = $1
     AND r.routine_type = 'FUNCTION'
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend dep
@@ -1824,9 +1829,10 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        deparse.body,
+        pg_get_function_sqlbody(deparse.oid),
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
+    deparse.qualified_body::text AS qualified_routine_definition,
     r.routine_type,
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
@@ -1838,17 +1844,21 @@ LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_proc ON desc_proc.objoid = p.oid AND desc_proc.classoid = 'pg_proc'::regclass
 JOIN LATERAL (
-    SELECT pg_get_function_sqlbody(p.oid) AS definition
-    WHERE set_config('search_path', COALESCE(sqlc.narg(body_search_path)::text, quote_ident(r.routine_schema)), true) IS NOT NULL
+    -- Compare parsed bodies with user-defined objects fully qualified.
+    SELECT pg_get_function_sqlbody(
+        CASE WHEN p.prosqlbody IS NOT NULL
+              AND set_config('search_path', 'pg_catalog', true) IS NOT NULL
+             THEN p.oid END
+    ) AS definition
     OFFSET 0
-) body ON true
+) qualified ON true
 JOIN LATERAL (
-    -- Keep the body's fallback schemas out of signature deparsing.
-    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, body.definition AS body
+    -- Keep local objects visible in the emitted body so it can be replayed.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, qualified.definition AS qualified_body
     WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
     OFFSET 0
 ) deparse ON true
-WHERE r.routine_schema = sqlc.narg(schema_name)
+WHERE r.routine_schema = $1
     AND r.routine_type = 'PROCEDURE'
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend dep

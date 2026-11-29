@@ -436,7 +436,7 @@ func functionsEqualExceptAttributes(old, new *ir.Function) bool {
 	if old.Name != new.Name {
 		return false
 	}
-	if !definitionsEqualIgnoringSchema(old.Definition, new.Definition, old.Schema) {
+	if !routineDefinitionsEqual(old.Definition, new.Definition, old.QualifiedDefinition, new.QualifiedDefinition, old.Schema) {
 		return false
 	}
 	if old.ReturnType != new.ReturnType {
@@ -474,7 +474,7 @@ func functionsEqual(old, new *ir.Function) bool {
 	if old.Name != new.Name {
 		return false
 	}
-	if !definitionsEqualIgnoringSchema(old.Definition, new.Definition, old.Schema) {
+	if !routineDefinitionsEqual(old.Definition, new.Definition, old.QualifiedDefinition, new.QualifiedDefinition, old.Schema) {
 		return false
 	}
 	if old.ReturnType != new.ReturnType {
@@ -526,7 +526,7 @@ func functionsEqualExceptComment(old, new *ir.Function) bool {
 	if old.Name != new.Name {
 		return false
 	}
-	if !definitionsEqualIgnoringSchema(old.Definition, new.Definition, old.Schema) {
+	if !routineDefinitionsEqual(old.Definition, new.Definition, old.QualifiedDefinition, new.QualifiedDefinition, old.Schema) {
 		return false
 	}
 	if old.ReturnType != new.ReturnType {
@@ -593,12 +593,13 @@ func functionRequiresRecreate(old, new *ir.Function) bool {
 	return false
 }
 
-// definitionsEqualIgnoringSchema compares two function/procedure definitions,
-// stripping the given schema qualifier from both before comparing. This allows
-// definitions that differ only in schema qualification (e.g., "public.test" vs "test")
-// to be treated as equal, while preserving the original qualifiers in the IR for
-// correct DDL generation. (Issue #354)
-func definitionsEqualIgnoringSchema(a, b, schema string) bool {
+// routineDefinitionsEqual compares the fully qualified forms of parsed SQL
+// bodies so differences in search_path cannot hide a change of bound objects.
+// For text bodies retain the schema-insensitive comparison from issue #354.
+func routineDefinitionsEqual(a, b, qualifiedA, qualifiedB, schema string) bool {
+	if qualifiedA != "" && qualifiedB != "" {
+		return qualifiedA == qualifiedB
+	}
 	return ir.StripSchemaPrefixFromBody(a, schema) == ir.StripSchemaPrefixFromBody(b, schema)
 }
 

@@ -2162,9 +2162,10 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        deparse.body,
+        pg_get_function_sqlbody(deparse.oid),
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
+    deparse.qualified_body::text AS qualified_routine_definition,
     r.routine_type,
     COALESCE(pg_get_function_result(deparse.oid), r.data_type) AS data_type,
     r.external_language,
@@ -2193,17 +2194,21 @@ LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_func ON desc_func.objoid = p.oid AND desc_func.classoid = 'pg_proc'::regclass
 JOIN LATERAL (
-    SELECT pg_get_function_sqlbody(p.oid) AS definition
-    WHERE set_config('search_path', COALESCE($1::text, quote_ident(r.routine_schema)), true) IS NOT NULL
+    -- Compare parsed bodies with user-defined objects fully qualified.
+    SELECT pg_get_function_sqlbody(
+        CASE WHEN p.prosqlbody IS NOT NULL
+              AND set_config('search_path', 'pg_catalog', true) IS NOT NULL
+             THEN p.oid END
+    ) AS definition
     OFFSET 0
-) body ON true
+) qualified ON true
 JOIN LATERAL (
-    -- Keep the body's fallback schemas out of signature deparsing.
-    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, body.definition AS body
+    -- Keep local objects visible in the emitted body so it can be replayed.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, qualified.definition AS qualified_body
     WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
     OFFSET 0
 ) deparse ON true
-WHERE r.routine_schema = $2
+WHERE r.routine_schema = $1
     AND r.routine_type = 'FUNCTION'
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend dep
@@ -2225,35 +2230,31 @@ WHERE r.routine_schema = $2
 ORDER BY r.routine_schema, r.routine_name
 `
 
-type GetFunctionsForSchemaParams struct {
-	BodySearchPath sql.NullString `db:"body_search_path" json:"body_search_path"`
-	SchemaName     sql.NullString `db:"schema_name" json:"schema_name"`
-}
-
 type GetFunctionsForSchemaRow struct {
-	RoutineSchema             interface{}    `db:"routine_schema" json:"routine_schema"`
-	RoutineName               interface{}    `db:"routine_name" json:"routine_name"`
-	RoutineDefinition         sql.NullString `db:"routine_definition" json:"routine_definition"`
-	RoutineType               interface{}    `db:"routine_type" json:"routine_type"`
-	DataType                  sql.NullString `db:"data_type" json:"data_type"`
-	ExternalLanguage          interface{}    `db:"external_language" json:"external_language"`
-	FunctionComment           sql.NullString `db:"function_comment" json:"function_comment"`
-	FunctionArguments         sql.NullString `db:"function_arguments" json:"function_arguments"`
-	FunctionSignature         sql.NullString `db:"function_signature" json:"function_signature"`
-	FunctionIdentityArguments sql.NullString `db:"function_identity_arguments" json:"function_identity_arguments"`
-	Volatility                sql.NullString `db:"volatility" json:"volatility"`
-	IsStrict                  bool           `db:"is_strict" json:"is_strict"`
-	IsSecurityDefiner         bool           `db:"is_security_definer" json:"is_security_definer"`
-	IsLeakproof               bool           `db:"is_leakproof" json:"is_leakproof"`
-	ParallelMode              interface{}    `db:"parallel_mode" json:"parallel_mode"`
-	ReturnsSet                bool           `db:"returns_set" json:"returns_set"`
-	ResultRows                sql.NullString `db:"result_rows" json:"result_rows"`
-	SetConfig                 []string       `db:"set_config" json:"set_config"`
+	RoutineSchema              interface{}    `db:"routine_schema" json:"routine_schema"`
+	RoutineName                interface{}    `db:"routine_name" json:"routine_name"`
+	RoutineDefinition          sql.NullString `db:"routine_definition" json:"routine_definition"`
+	QualifiedRoutineDefinition sql.NullString `db:"qualified_routine_definition" json:"qualified_routine_definition"`
+	RoutineType                interface{}    `db:"routine_type" json:"routine_type"`
+	DataType                   sql.NullString `db:"data_type" json:"data_type"`
+	ExternalLanguage           interface{}    `db:"external_language" json:"external_language"`
+	FunctionComment            sql.NullString `db:"function_comment" json:"function_comment"`
+	FunctionArguments          sql.NullString `db:"function_arguments" json:"function_arguments"`
+	FunctionSignature          sql.NullString `db:"function_signature" json:"function_signature"`
+	FunctionIdentityArguments  sql.NullString `db:"function_identity_arguments" json:"function_identity_arguments"`
+	Volatility                 sql.NullString `db:"volatility" json:"volatility"`
+	IsStrict                   bool           `db:"is_strict" json:"is_strict"`
+	IsSecurityDefiner          bool           `db:"is_security_definer" json:"is_security_definer"`
+	IsLeakproof                bool           `db:"is_leakproof" json:"is_leakproof"`
+	ParallelMode               interface{}    `db:"parallel_mode" json:"parallel_mode"`
+	ReturnsSet                 bool           `db:"returns_set" json:"returns_set"`
+	ResultRows                 sql.NullString `db:"result_rows" json:"result_rows"`
+	SetConfig                  []string       `db:"set_config" json:"set_config"`
 }
 
 // GetFunctionsForSchema retrieves all user-defined functions for a specific schema
-func (q *Queries) GetFunctionsForSchema(ctx context.Context, arg GetFunctionsForSchemaParams) ([]GetFunctionsForSchemaRow, error) {
-	rows, err := q.db.QueryContext(ctx, getFunctionsForSchema, arg.BodySearchPath, arg.SchemaName)
+func (q *Queries) GetFunctionsForSchema(ctx context.Context, dollar_1 sql.NullString) ([]GetFunctionsForSchemaRow, error) {
+	rows, err := q.db.QueryContext(ctx, getFunctionsForSchema, dollar_1)
 	if err != nil {
 		return nil, err
 	}
@@ -2265,6 +2266,7 @@ func (q *Queries) GetFunctionsForSchema(ctx context.Context, arg GetFunctionsFor
 			&i.RoutineSchema,
 			&i.RoutineName,
 			&i.RoutineDefinition,
+			&i.QualifiedRoutineDefinition,
 			&i.RoutineType,
 			&i.DataType,
 			&i.ExternalLanguage,
@@ -3437,9 +3439,10 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        deparse.body,
+        pg_get_function_sqlbody(deparse.oid),
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
+    deparse.qualified_body::text AS qualified_routine_definition,
     r.routine_type,
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
@@ -3451,17 +3454,21 @@ LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_proc ON desc_proc.objoid = p.oid AND desc_proc.classoid = 'pg_proc'::regclass
 JOIN LATERAL (
-    SELECT pg_get_function_sqlbody(p.oid) AS definition
-    WHERE set_config('search_path', COALESCE($1::text, quote_ident(r.routine_schema)), true) IS NOT NULL
+    -- Compare parsed bodies with user-defined objects fully qualified.
+    SELECT pg_get_function_sqlbody(
+        CASE WHEN p.prosqlbody IS NOT NULL
+              AND set_config('search_path', 'pg_catalog', true) IS NOT NULL
+             THEN p.oid END
+    ) AS definition
     OFFSET 0
-) body ON true
+) qualified ON true
 JOIN LATERAL (
-    -- Keep the body's fallback schemas out of signature deparsing.
-    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, body.definition AS body
+    -- Keep local objects visible in the emitted body so it can be replayed.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, qualified.definition AS qualified_body
     WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
     OFFSET 0
 ) deparse ON true
-WHERE r.routine_schema = $2
+WHERE r.routine_schema = $1
     AND r.routine_type = 'PROCEDURE'
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend dep
@@ -3483,25 +3490,21 @@ WHERE r.routine_schema = $2
 ORDER BY r.routine_schema, r.routine_name
 `
 
-type GetProceduresForSchemaParams struct {
-	BodySearchPath sql.NullString `db:"body_search_path" json:"body_search_path"`
-	SchemaName     sql.NullString `db:"schema_name" json:"schema_name"`
-}
-
 type GetProceduresForSchemaRow struct {
-	RoutineSchema      interface{}    `db:"routine_schema" json:"routine_schema"`
-	RoutineName        interface{}    `db:"routine_name" json:"routine_name"`
-	RoutineDefinition  sql.NullString `db:"routine_definition" json:"routine_definition"`
-	RoutineType        interface{}    `db:"routine_type" json:"routine_type"`
-	ExternalLanguage   interface{}    `db:"external_language" json:"external_language"`
-	ProcedureComment   sql.NullString `db:"procedure_comment" json:"procedure_comment"`
-	ProcedureArguments sql.NullString `db:"procedure_arguments" json:"procedure_arguments"`
-	ProcedureSignature sql.NullString `db:"procedure_signature" json:"procedure_signature"`
+	RoutineSchema              interface{}    `db:"routine_schema" json:"routine_schema"`
+	RoutineName                interface{}    `db:"routine_name" json:"routine_name"`
+	RoutineDefinition          sql.NullString `db:"routine_definition" json:"routine_definition"`
+	QualifiedRoutineDefinition sql.NullString `db:"qualified_routine_definition" json:"qualified_routine_definition"`
+	RoutineType                interface{}    `db:"routine_type" json:"routine_type"`
+	ExternalLanguage           interface{}    `db:"external_language" json:"external_language"`
+	ProcedureComment           sql.NullString `db:"procedure_comment" json:"procedure_comment"`
+	ProcedureArguments         sql.NullString `db:"procedure_arguments" json:"procedure_arguments"`
+	ProcedureSignature         sql.NullString `db:"procedure_signature" json:"procedure_signature"`
 }
 
 // GetProceduresForSchema retrieves all user-defined procedures for a specific schema
-func (q *Queries) GetProceduresForSchema(ctx context.Context, arg GetProceduresForSchemaParams) ([]GetProceduresForSchemaRow, error) {
-	rows, err := q.db.QueryContext(ctx, getProceduresForSchema, arg.BodySearchPath, arg.SchemaName)
+func (q *Queries) GetProceduresForSchema(ctx context.Context, dollar_1 sql.NullString) ([]GetProceduresForSchemaRow, error) {
+	rows, err := q.db.QueryContext(ctx, getProceduresForSchema, dollar_1)
 	if err != nil {
 		return nil, err
 	}
@@ -3513,6 +3516,7 @@ func (q *Queries) GetProceduresForSchema(ctx context.Context, arg GetProceduresF
 			&i.RoutineSchema,
 			&i.RoutineName,
 			&i.RoutineDefinition,
+			&i.QualifiedRoutineDefinition,
 			&i.RoutineType,
 			&i.ExternalLanguage,
 			&i.ProcedureComment,

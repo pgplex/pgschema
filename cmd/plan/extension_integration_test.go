@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/dump"
+	internalplan "github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/ir"
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
@@ -98,6 +99,25 @@ func TestPlan_ExtensionQualifiers(t *testing.T) {
 			}
 		}
 	}
+	t.Run("plan-only extension operator stays qualified", func(t *testing.T) {
+		_, err := planConn.ExecContext(ctx, "CREATE EXTENSION intarray SCHEMA public")
+		require.NoError(t, err)
+		file := filepath.Join(t.TempDir(), "schema.sql")
+		require.NoError(t, os.WriteFile(file, []byte(`
+			CREATE FUNCTION arrays_overlap(a integer[], b integer[]) RETURNS boolean LANGUAGE sql
+			    RETURN a OPERATOR(public.&&) b;
+		`), 0644))
+		config := &PlanConfig{
+			Host: host, Port: port, DB: name, User: user, Password: password, Schema: "public", File: file,
+			PlanDBHost: planHost, PlanDBPort: planPort, PlanDBDatabase: planName, PlanDBUser: planUser, PlanDBPassword: planPassword,
+		}
+		provider, err := CreateDesiredStateProvider(config)
+		require.NoError(t, err)
+		defer provider.Stop()
+		p, err := GeneratePlan(config, provider)
+		require.NoError(t, err)
+		require.Contains(t, p.ToSQL(internalplan.SQLFormatRaw), "OPERATOR(public.&&)")
+	})
 }
 
 func TestPlan_DropsExtensionTypedRoutineDependencies(t *testing.T) {
