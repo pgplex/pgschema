@@ -203,6 +203,14 @@ func TestPlanCommandFileError(t *testing.T) {
 	}
 }
 
+func TestRemapParsedRoutineBody(t *testing.T) {
+	body := `RETURN tmp.f(another_tmp.id, 'tmp.seq'::regclass, 'tmp.seq'::text, "tmp.id")`
+	want := `RETURN "team's data".f(another_tmp.id, '"team''s data".seq'::regclass, 'tmp.seq'::text, "tmp.id")`
+	if got := remapParsedRoutineBody(body, "tmp", `"team's data"`); got != want {
+		t.Errorf("remapParsedRoutineBody() = %q, want %q", got, want)
+	}
+}
+
 func TestNormalizeSchemaNames_StripsSameSchemaQualifiersFromViewDefinitions(t *testing.T) {
 	irData := &ir.IR{
 		Schemas: map[string]*ir.Schema{
@@ -221,7 +229,7 @@ func TestNormalizeSchemaNames_StripsSameSchemaQualifiersFromViewDefinitions(t *t
 		},
 	}
 
-	normalizeSchemaNames(irData, "pgschema_tmp_20260326_123456_abcd1234", "public")
+	normalizeSchemaNames(irData, "pgschema_tmp_20260326_123456_abcd1234", "public", "public")
 
 	schema := irData.Schemas["public"]
 	if schema == nil {
@@ -267,7 +275,7 @@ func TestNormalizeSchemaNames_StripsQuotedSchemaQualifiers(t *testing.T) {
 		},
 	}
 
-	normalizeSchemaNames(irData, tempSchema, "My Schema")
+	normalizeSchemaNames(irData, tempSchema, "My Schema", `"My Schema"`)
 
 	expected := " SELECT nlevel(path) AS depth,\n" +
 		"    \"Fn Name\"(path) AS named,\n" +
@@ -294,7 +302,7 @@ func TestNormalizeSchemaNames_PreservesInheritedPartitionDefault(t *testing.T) {
 	desired := &ir.IR{Schemas: map[string]*ir.Schema{
 		tempSchema: {Name: tempSchema, Tables: map[string]*ir.Table{"app_child": child}},
 	}}
-	normalizeSchemaNames(desired, tempSchema, "public")
+	normalizeSchemaNames(desired, tempSchema, "public", "public")
 	changes := diff.GenerateMigration(ir.NewIR(), desired, "public")
 	var statements []string
 	for _, change := range changes {
@@ -324,7 +332,7 @@ func TestNormalizeSchemaNames_PreservesViewTableAliasesMatchingTargetSchema(t *t
 		},
 	}
 
-	normalizeSchemaNames(irData, "pgschema_tmp_20260326_123456_abcd1234", "public")
+	normalizeSchemaNames(irData, "pgschema_tmp_20260326_123456_abcd1234", "public", "public")
 
 	view := irData.Schemas["public"].Views["categories_valid"]
 	expected := " SELECT public.id, 'public.nlevel(path)' AS label\n   FROM categories public\n  WHERE public.id > 0"
@@ -349,7 +357,7 @@ func TestNormalizeSchemaNames_IndexAttachment(t *testing.T) {
 			},
 		}},
 	}}
-	normalizeSchemaNames(data, temporary, "public")
+	normalizeSchemaNames(data, temporary, "public", "public")
 	if local.Schema != "public" || local.ParentIndexSchema != "public" || local.ParentIndex != "parent" {
 		t.Fatalf("Same-schema index attachment was not normalized: %+v", local)
 	}
@@ -403,7 +411,7 @@ func TestNormalizeSchemaNames_StripsSameSchemaOperatorQualifiers(t *testing.T) {
 		},
 	}
 
-	normalizeSchemaNames(irData, tempSchema, "public")
+	normalizeSchemaNames(irData, tempSchema, "public", "public")
 
 	expected := " SELECT id,\n" +
 		"    h -> 'a'::text AS ha,\n" +
@@ -442,7 +450,7 @@ func TestNormalizeSchemaNames_MapsShadowedTypeRoutineSignatures(t *testing.T) {
 		},
 	}
 
-	normalizeSchemaNames(irData, tempSchema, "public")
+	normalizeSchemaNames(irData, tempSchema, "public", "public")
 
 	schema := irData.Schemas["public"]
 	if schema.Functions["nc_core(public.name)"] != fn {
@@ -471,7 +479,7 @@ func TestNormalizeSchemaNames_QuotesKeptShadowedTypeCast(t *testing.T) {
 		},
 	}
 
-	normalizeSchemaNames(irData, tempSchema, "My Schema")
+	normalizeSchemaNames(irData, tempSchema, "My Schema", `"My Schema"`)
 
 	if want := `'main'::"My Schema".name`; *fn.Parameters[0].DefaultValue != want {
 		t.Errorf("default = %q, want %q", *fn.Parameters[0].DefaultValue, want)

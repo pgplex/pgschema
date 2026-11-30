@@ -27,10 +27,10 @@ func partitionStubName(schema, table string) string {
 // collisions with real tables or other stubs, and PARTITION OF references
 // are rewritten to point to the stub name. Everything stays inside the
 // temp schema via search_path.
-func prependPartitionParentStubs(ctx context.Context, cfg *util.ConnectionConfig, targetSchema, desiredSQL string) (string, error) {
+func prependPartitionParentStubs(ctx context.Context, cfg *util.ConnectionConfig, targetSchema, desiredSQL string) (string, map[string]postgres.QualifiedName, error) {
 	refs := postgres.ExtractPartitionOfTargets(desiredSQL, targetSchema)
 	if len(refs) == 0 {
-		return desiredSQL, nil
+		return desiredSQL, nil, nil
 	}
 
 	created := make(map[string]bool)
@@ -52,37 +52,59 @@ func prependPartitionParentStubs(ctx context.Context, cfg *util.ConnectionConfig
 		toStub = append(toStub, ref)
 	}
 	if len(toStub) == 0 {
-		return desiredSQL, nil
+		return desiredSQL, nil, nil
 	}
 
 	conn, err := util.Connect(cfg)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer conn.Close()
 
 	var stubs strings.Builder
+	parents := make(map[string]postgres.QualifiedName)
 	rewritten := desiredSQL
 	for _, ref := range toStub {
 		stubName := partitionStubName(ref.Schema, ref.Table)
 		ddl, err := ir.BuildPartitionedTableStubSQL(ctx, conn, ref.Schema, ref.Table, stubName)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if ddl == "" {
 			logger.Get().Warn("cross-schema partition parent not found or not partitioned",
 				"schema", ref.Schema, "table", ref.Table)
-			return "", fmt.Errorf("cross-schema partition parent %s.%s not found or not a partitioned table on the target database", ref.Schema, ref.Table)
+			return "", nil, fmt.Errorf("cross-schema partition parent %s.%s not found or not a partitioned table on the target database", ref.Schema, ref.Table)
 		}
 		logger.Get().Debug("prepending stub for cross-schema partition parent",
 			"schema", ref.Schema, "table", ref.Table, "stubName", stubName)
 		stubs.WriteString(ddl)
+		parents[stubName] = ref
 
 		// Rewrite PARTITION OF references to point to the stub name.
 		rewritten = rewritePartitionOfRef(rewritten, ref.Schema, ref.Table, stubName)
 	}
 
-	return stubs.String() + rewritten, nil
+	return stubs.String() + rewritten, parents, nil
+}
+
+// restorePartitionParents removes planning-only stubs from the desired IR and
+// restores each child's real cross-schema parent before comparison.
+func restorePartitionParents(schema *ir.Schema, parents map[string]postgres.QualifiedName) {
+	for _, table := range schema.Tables {
+		if table.PartitionOfSchema != schema.Name {
+			continue
+		}
+		if parent, ok := parents[table.PartitionOf]; ok {
+			if stub := schema.Tables[table.PartitionOf]; stub != nil {
+				table.PartitionParentColumns = stub.Columns
+			}
+			table.PartitionOfSchema = parent.Schema
+			table.PartitionOf = parent.Table
+		}
+	}
+	for stubName := range parents {
+		delete(schema.Tables, stubName)
+	}
 }
 
 // rewritePartitionOfRef rewrites "PARTITION OF schema.table" to

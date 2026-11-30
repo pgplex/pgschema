@@ -182,7 +182,18 @@ WHERE n.nspname = $1
   AND NOT a.attisdropped
 ORDER BY a.attnum`
 
-	rows, err := db.QueryContext(ctx, q, schema, table)
+	// format_type omits a type's schema when it is visible on search_path.
+	// Stubs are replayed in a different database, so use pg_dump's catalog-only
+	// lookup path. Keep the setting local to this connection and transaction.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin stub column inspection: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO pg_catalog"); err != nil {
+		return nil, fmt.Errorf("set stub column search_path: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, q, schema, table)
 	if err != nil {
 		return nil, fmt.Errorf("query columns for %s.%s: %w", schema, table, err)
 	}

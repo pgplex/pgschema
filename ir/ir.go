@@ -15,7 +15,8 @@ type IR struct {
 
 // Metadata contains information about the schema dump
 type Metadata struct {
-	DatabaseVersion string `json:"database_version"`
+	DatabaseVersion  string `json:"database_version"`
+	QuotedSchemaName string `json:"-"` // spelling used by PostgreSQL's deparsers
 	// ShadowedOperators lists the operator names in the inspected and managed
 	// schemas whose every overload duplicates a pg_catalog operator's name and
 	// operand types. pg_catalog is searched first, so an unqualified reference
@@ -237,23 +238,24 @@ type View struct {
 
 // Function represents a database function
 type Function struct {
-	Schema            string       `json:"schema"`
-	Name              string       `json:"name"`
-	Definition        string       `json:"definition"`
-	ReturnType        string       `json:"return_type"`
-	Language          string       `json:"language"`
-	Parameters        []*Parameter `json:"parameters,omitempty"`
-	IdentityArguments string       `json:"-"` // pg_get_function_identity_arguments form, qualified as privileges name functions; derived from Parameters, so kept out of JSON
-	Comment           string       `json:"comment,omitempty"`
-	Volatility        string       `json:"volatility,omitempty"`          // IMMUTABLE, STABLE, VOLATILE
-	IsStrict          bool         `json:"is_strict,omitempty"`           // STRICT or null behavior
-	IsSecurityDefiner bool         `json:"is_security_definer,omitempty"` // SECURITY DEFINER
-	IsLeakproof       bool         `json:"is_leakproof,omitempty"`        // LEAKPROOF
-	Parallel          string       `json:"parallel,omitempty"`            // SAFE, UNSAFE, RESTRICTED
-	Rows              string       `json:"rows,omitempty"`                // ROWS n planner estimate of a set-returning function; empty when default (1000) or not set-returning
-	SetConfig         []string     `json:"set_config,omitempty"`          // SET clauses from pg_proc.proconfig (e.g., "search_path=public", "TimeZone=UTC")
-	Dependencies      []string     `json:"dependencies,omitempty"`        // Function keys (name(args)) this function depends on
-	TypeDependencies  []string     `json:"-"`                             // schema.name of the types this function depends on per pg_depend (signature, SQL-standard body, defaults); ordering data, kept out of the fingerprint
+	Schema              string       `json:"schema"`
+	Name                string       `json:"name"`
+	Definition          string       `json:"definition"`
+	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
+	ReturnType          string       `json:"return_type"`
+	Language            string       `json:"language"`
+	Parameters          []*Parameter `json:"parameters,omitempty"`
+	IdentityArguments   string       `json:"-"` // pg_get_function_identity_arguments form, qualified as privileges name functions; derived from Parameters, so kept out of JSON
+	Comment             string       `json:"comment,omitempty"`
+	Volatility          string       `json:"volatility,omitempty"`          // IMMUTABLE, STABLE, VOLATILE
+	IsStrict            bool         `json:"is_strict,omitempty"`           // STRICT or null behavior
+	IsSecurityDefiner   bool         `json:"is_security_definer,omitempty"` // SECURITY DEFINER
+	IsLeakproof         bool         `json:"is_leakproof,omitempty"`        // LEAKPROOF
+	Parallel            string       `json:"parallel,omitempty"`            // SAFE, UNSAFE, RESTRICTED
+	Rows                string       `json:"rows,omitempty"`                // ROWS n planner estimate of a set-returning function; empty when default (1000) or not set-returning
+	SetConfig           []string     `json:"set_config,omitempty"`          // SET clauses from pg_proc.proconfig (e.g., "search_path=public", "TimeZone=UTC")
+	Dependencies        []string     `json:"dependencies,omitempty"`        // Function keys (name(args)) this function depends on
+	TypeDependencies    []string     `json:"-"`                             // schema.name of the types this function depends on per pg_depend (signature, SQL-standard body, defaults); ordering data, kept out of the fingerprint
 }
 
 // GetArguments returns the function arguments string (types only) for function identification.
@@ -598,12 +600,13 @@ type Aggregate struct {
 
 // Procedure represents a database procedure
 type Procedure struct {
-	Schema     string       `json:"schema"`
-	Name       string       `json:"name"`
-	Definition string       `json:"definition"`
-	Language   string       `json:"language"`
-	Parameters []*Parameter `json:"parameters,omitempty"`
-	Comment    string       `json:"comment,omitempty"`
+	Schema              string       `json:"schema"`
+	Name                string       `json:"name"`
+	Definition          string       `json:"definition"`
+	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
+	Language            string       `json:"language"`
+	Parameters          []*Parameter `json:"parameters,omitempty"`
+	Comment             string       `json:"comment,omitempty"`
 }
 
 // GetArguments returns the procedure arguments string (types only) for procedure identification.

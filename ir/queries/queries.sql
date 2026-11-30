@@ -141,9 +141,9 @@ WITH column_base AS (
                         c.udt_name::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                     WHEN dn.nspname = 'pg_catalog' THEN c.udt_name::text
                     WHEN dn.nspname = c.table_schema THEN
-                        dt.typname::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                        quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                     ELSE
-                        dn.nspname::text || '.' || dt.typname::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                        quote_ident(dn.nspname) || '.' || quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                 END
             WHEN dt.typtype IN ('r', 'm') THEN
                 -- Range and multirange types: built-in ones (int4range, int4multirange)
@@ -301,9 +301,9 @@ WITH column_base AS (
                         c.udt_name::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                     WHEN dn.nspname = 'pg_catalog' THEN c.udt_name::text
                     WHEN dn.nspname = c.table_schema THEN
-                        dt.typname::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                        quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                     ELSE
-                        dn.nspname::text || '.' || dt.typname::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                        quote_ident(dn.nspname) || '.' || quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
                 END
             WHEN dt.typtype IN ('r', 'm') THEN
                 -- Range and multirange types: built-in ones (int4range, int4multirange)
@@ -656,10 +656,12 @@ WITH index_base AS (
         ARRAY(
             SELECT CASE
                 WHEN opc.opcdefault THEN ''  -- Omit default operator classes
-                ELSE COALESCE(opc.opcname, '')
+                WHEN opn.nspname IN ('pg_catalog', n.nspname) THEN quote_ident(opc.opcname)
+                ELSE quote_ident(opn.nspname) || '.' || quote_ident(opc.opcname)
             END
             FROM generate_series(1, idx.indnkeyatts) k
             LEFT JOIN pg_opclass opc ON opc.oid = idx.indclass[k-1]
+            LEFT JOIN pg_namespace opn ON opn.oid = opc.opcnamespace
         ) as column_opclasses,
         ARRAY(
             SELECT pg_get_indexdef(idx.indexrelid, k::int, true)
@@ -1752,17 +1754,18 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        pg_get_function_sqlbody(p.oid),
+        pg_get_function_sqlbody(deparse.oid),
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
+    deparse.qualified_body::text AS qualified_routine_definition,
     r.routine_type,
-    COALESCE(pg_get_function_result(p.oid), r.data_type) AS data_type,
+    COALESCE(pg_get_function_result(deparse.oid), r.data_type) AS data_type,
     r.external_language,
     COALESCE(desc_func.description, '') AS function_comment,
-    oidvectortypes(p.proargtypes) AS function_arguments,
-    pg_get_function_arguments(p.oid) AS function_signature,
+    deparse.arguments AS function_arguments,
+    pg_get_function_arguments(deparse.oid) AS function_signature,
     -- Identity form of the arguments, as the privilege queries name a function
-    pg_get_function_identity_arguments(p.oid) AS function_identity_arguments,
+    pg_get_function_identity_arguments(deparse.oid) AS function_identity_arguments,
     CASE p.provolatile
         WHEN 'i' THEN 'IMMUTABLE'
         WHEN 's' THEN 'STABLE'
@@ -1782,6 +1785,21 @@ LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_func ON desc_func.objoid = p.oid AND desc_func.classoid = 'pg_proc'::regclass
+JOIN LATERAL (
+    -- Compare parsed bodies with user-defined objects fully qualified.
+    SELECT pg_get_function_sqlbody(
+        CASE WHEN p.prosqlbody IS NOT NULL
+              AND set_config('search_path', 'pg_catalog', true) IS NOT NULL
+             THEN p.oid END
+    ) AS definition
+    OFFSET 0
+) qualified ON true
+JOIN LATERAL (
+    -- Keep local objects visible in the emitted body so it can be replayed.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, qualified.definition AS qualified_body
+    WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
+    OFFSET 0
+) deparse ON true
 WHERE r.routine_schema = $1
     AND r.routine_type = 'FUNCTION'
     AND NOT EXISTS (
@@ -1811,19 +1829,35 @@ SELECT
     -- Use pg_get_function_sqlbody for RETURN clause syntax (PG14+)
     -- Fall back to prosrc for traditional AS $$ ... $$ syntax
     COALESCE(
-        pg_get_function_sqlbody(p.oid),
+        pg_get_function_sqlbody(deparse.oid),
         CASE WHEN p.prosrc ~ E'\n$' THEN p.prosrc ELSE p.prosrc || E'\n' END
     ) AS routine_definition,
+    deparse.qualified_body::text AS qualified_routine_definition,
     r.routine_type,
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
-    oidvectortypes(p.proargtypes) AS procedure_arguments,
-    pg_get_function_arguments(p.oid) AS procedure_signature
+    deparse.arguments AS procedure_arguments,
+    pg_get_function_arguments(deparse.oid) AS procedure_signature
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
 LEFT JOIN pg_description desc_proc ON desc_proc.objoid = p.oid AND desc_proc.classoid = 'pg_proc'::regclass
+JOIN LATERAL (
+    -- Compare parsed bodies with user-defined objects fully qualified.
+    SELECT pg_get_function_sqlbody(
+        CASE WHEN p.prosqlbody IS NOT NULL
+              AND set_config('search_path', 'pg_catalog', true) IS NOT NULL
+             THEN p.oid END
+    ) AS definition
+    OFFSET 0
+) qualified ON true
+JOIN LATERAL (
+    -- Keep local objects visible in the emitted body so it can be replayed.
+    SELECT p.oid, oidvectortypes(p.proargtypes) AS arguments, qualified.definition AS qualified_body
+    WHERE set_config('search_path', quote_ident(r.routine_schema), true) IS NOT NULL
+    OFFSET 0
+) deparse ON true
 WHERE r.routine_schema = $1
     AND r.routine_type = 'PROCEDURE'
     AND NOT EXISTS (
@@ -2424,7 +2458,9 @@ WITH acl_data AS (
     -- Functions
     SELECT
         n.nspname AS schema_name,
-        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS object_name,
+        p.proname || '(' || pg_get_function_identity_arguments(
+            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
+        ) || ')' AS object_name,
         'FUNCTION' AS object_type,
         p.proacl AS acl,
         pg_get_userbyid(p.proowner) AS owner
@@ -2456,7 +2492,9 @@ WITH acl_data AS (
     -- Procedures
     SELECT
         n.nspname AS schema_name,
-        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS object_name,
+        p.proname || '(' || pg_get_function_identity_arguments(
+            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
+        ) || ')' AS object_name,
         'PROCEDURE' AS object_type,
         p.proacl AS acl,
         pg_get_userbyid(p.proowner) AS owner
@@ -2546,7 +2584,9 @@ ORDER BY e.object_type, e.object_name, e.grantee, e.privilege_type;
 WITH objects_with_acl AS (
     -- Functions (ACL may be NULL for default permissions; filtering happens in public_grants CTE)
     SELECT
-        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS object_name,
+        p.proname || '(' || pg_get_function_identity_arguments(
+            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
+        ) || ')' AS object_name,
         'FUNCTION' AS object_type,
         p.proacl AS acl
     FROM pg_proc p
@@ -2575,7 +2615,9 @@ WITH objects_with_acl AS (
 
     -- Procedures
     SELECT
-        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS object_name,
+        p.proname || '(' || pg_get_function_identity_arguments(
+            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
+        ) || ')' AS object_name,
         'PROCEDURE' AS object_type,
         p.proacl AS acl
     FROM pg_proc p
@@ -2703,7 +2745,9 @@ ORDER BY e.table_name, e.column_name, e.grantee, e.privilege_type;
 SELECT
     fn.nspname AS function_schema,
     p.proname AS function_name,
-    oidvectortypes(p.proargtypes) AS function_args,
+    oidvectortypes(CASE
+        WHEN set_config('search_path', quote_ident(fn.nspname), true) IS NOT NULL THEN p.proargtypes
+    END) AS function_args,
     tn.nspname AS type_schema,
     t.typname AS type_name
 FROM pg_depend d
@@ -2724,10 +2768,14 @@ WHERE d.classid = 'pg_proc'::regclass
 SELECT
     dependent_ns.nspname AS dependent_schema,
     dependent_proc.proname AS dependent_name,
-    oidvectortypes(dependent_proc.proargtypes) AS dependent_args,
+    oidvectortypes(CASE
+        WHEN set_config('search_path', quote_ident(dependent_ns.nspname), true) IS NOT NULL THEN dependent_proc.proargtypes
+    END) AS dependent_args,
     referenced_ns.nspname AS referenced_schema,
     referenced_proc.proname AS referenced_name,
-    oidvectortypes(referenced_proc.proargtypes) AS referenced_args
+    oidvectortypes(CASE
+        WHEN set_config('search_path', quote_ident(referenced_ns.nspname), true) IS NOT NULL THEN referenced_proc.proargtypes
+    END) AS referenced_args
 FROM pg_depend d
 JOIN pg_proc dependent_proc ON d.objid = dependent_proc.oid
 JOIN pg_namespace dependent_ns ON dependent_proc.pronamespace = dependent_ns.oid

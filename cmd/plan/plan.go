@@ -326,7 +326,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Stub cross-schema partition parents so PARTITION OF references resolve
 	// in the plan database (issue #552).
-	desiredState, err = prependPartitionParentStubs(ctx, targetConnCfg, config.Schema, desiredState)
+	desiredState, partitionParents, err := prependPartitionParentStubs(ctx, targetConnCfg, config.Schema, desiredState)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stub cross-schema partition parents: %w", err)
 	}
@@ -379,7 +379,10 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	// schema name (e.g., "public") so that generated DDL references the correct schema.
 	// Without this normalization, DDL would reference non-existent temporary schemas and fail.
 	if schemaToInspect != config.Schema {
-		normalizeSchemaNames(desiredStateIR, schemaToInspect, config.Schema)
+		normalizeSchemaNames(desiredStateIR, schemaToInspect, config.Schema, currentStateIR.Metadata.QuotedSchemaName)
+	}
+	if desiredSchema, ok := desiredStateIR.GetSchema(config.Schema); ok {
+		restorePartitionParents(desiredSchema, partitionParents)
 	}
 
 	// Extract the target database's major version (e.g. "PostgreSQL 18.1" -> 18)
@@ -506,8 +509,12 @@ func processOutput(migrationPlan *plan.Plan, output outputSpec, cmd *cobra.Comma
 //
 // Without this normalization, generated DDL would reference non-existent temporary schemas
 // and fail when applied to the target database.
-func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
+func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema string) {
 	replaceString := newSchemaStringReplacer(fromSchema, toSchema)
+	quotedFromSchema := irData.Metadata.QuotedSchemaName
+	if quotedFromSchema == "" {
+		quotedFromSchema = ir.QuoteIdentifier(fromSchema)
+	}
 	// stripQualifiers removes same-schema function/type qualifiers from expressions.
 	// After replaceString converts temp schema references to toSchema, expressions may
 	// contain "toSchema.func_name(" or "::toSchema.type" which are redundant same-schema
@@ -621,8 +628,9 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 					}
 				}
 				index.Where = stripQualifiers(replaceString(index.Where))
-				if index.IsExpression {
-					for _, col := range index.Columns {
+				for _, col := range index.Columns {
+					col.Operator = ir.StripSchemaQualifiers(replaceString(col.Operator), toSchema)
+					if index.IsExpression {
 						col.Name = stripQualifiers(replaceString(col.Name))
 					}
 				}
@@ -658,8 +666,9 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 					index.Schema = toSchema
 				}
 				index.Where = stripQualifiers(replaceString(index.Where))
-				if index.IsExpression {
-					for _, col := range index.Columns {
+				for _, col := range index.Columns {
+					col.Operator = ir.StripSchemaQualifiers(replaceString(col.Operator), toSchema)
+					if index.IsExpression {
 						col.Name = stripQualifiers(replaceString(col.Name))
 					}
 				}
@@ -680,7 +689,14 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 			fn.Schema = toSchema
 			fn.IdentityArguments = replaceString(fn.IdentityArguments)
 			fn.ReturnType = replaceString(fn.ReturnType)
-			fn.Definition = replaceString(fn.Definition)
+			fn.QualifiedDefinition = remapParsedRoutineBody(fn.QualifiedDefinition, quotedFromSchema, quotedToSchema)
+			// Migrations already know the target schema. Keep bound references
+			// explicit so they resolve regardless of the apply search path.
+			if fn.QualifiedDefinition != "" {
+				fn.Definition = fn.QualifiedDefinition
+			} else {
+				fn.Definition = replaceString(fn.Definition)
+			}
 			for i := range fn.SetConfig {
 				fn.SetConfig[i] = replaceString(fn.SetConfig[i])
 			}
@@ -704,7 +720,12 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema string) {
 		// Procedures
 		for _, proc := range schema.Procedures {
 			proc.Schema = toSchema
-			proc.Definition = replaceString(proc.Definition)
+			proc.QualifiedDefinition = remapParsedRoutineBody(proc.QualifiedDefinition, quotedFromSchema, quotedToSchema)
+			if proc.QualifiedDefinition != "" {
+				proc.Definition = proc.QualifiedDefinition
+			} else {
+				proc.Definition = replaceString(proc.Definition)
+			}
 			for _, param := range proc.Parameters {
 				param.DataType = replaceString(param.DataType)
 				if param.DefaultValue != nil {
@@ -882,6 +903,45 @@ func newSchemaStringReplacer(fromSchema, toSchema string) func(string) string {
 		}
 		return replacer.Replace(input)
 	}
+}
+
+// PostgreSQL deparses parsed SQL bodies without comments and uses doubled
+// quotes for identifiers and string constants.
+var parsedRoutineToken = regexp.MustCompile(`'(?:[^']|'')*'|"(?:[^"]|"")*"|[a-z_][a-z_0-9$]*`)
+var routineObjectIDCast = regexp.MustCompile(`^::(?:regclass|regcollation|regconfig|regdictionary|regoper|regoperator|regproc|regprocedure|regtype)(?:[^a-z_0-9$]|$)`)
+
+// remapParsedRoutineBody rewrites qualified identifiers and scalar object
+// references such as 'tmp.seq'::regclass. String constants have their own
+// quoting rules, and ordinary text literals must keep their original values.
+func remapParsedRoutineBody(body, quotedFrom, quotedTo string) string {
+	if body == "" || quotedFrom == "" || quotedFrom == quotedTo {
+		return body
+	}
+	escapeLiteral := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
+	literalPrefix := "'" + escapeLiteral(quotedFrom) + "."
+	if !strings.Contains(body, quotedFrom+".") && !strings.Contains(body, literalPrefix) {
+		return body
+	}
+	literalReplacement := "'" + escapeLiteral(quotedTo) + "."
+	var result strings.Builder
+	start := 0
+	for _, loc := range parsedRoutineToken.FindAllStringIndex(body, -1) {
+		token := body[loc[0]:loc[1]]
+		rest := body[loc[1]:]
+		switch {
+		case token == quotedFrom && strings.HasPrefix(rest, "."):
+			token = quotedTo
+		case strings.HasPrefix(token, literalPrefix) && routineObjectIDCast.MatchString(rest):
+			token = literalReplacement + strings.TrimPrefix(token, literalPrefix)
+		default:
+			continue
+		}
+		result.WriteString(body[start:loc[0]])
+		result.WriteString(token)
+		start = loc[1]
+	}
+	result.WriteString(body[start:])
+	return result.String()
 }
 
 // newSameSchemaQualifierStripper creates a function that strips redundant same-schema

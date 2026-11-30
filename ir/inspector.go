@@ -124,7 +124,9 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 		return nil, fmt.Errorf("failed to build metadata: %w", err)
 	}
 
-	if err := traced(ctx, "validate schema", func(ctx context.Context) error { return i.validateSchemaExists(ctx, targetSchema) }); err != nil {
+	if err := traced(ctx, "validate schema", func(ctx context.Context) error {
+		return i.validateSchema(ctx, targetSchema, &schema.Metadata.QuotedSchemaName)
+	}); err != nil {
 		return nil, err
 	}
 
@@ -1380,21 +1382,22 @@ func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema
 		setConfig := fn.SetConfig
 
 		function := &Function{
-			Schema:            schemaName,
-			Name:              functionName,
-			Definition:        definition,
-			ReturnType:        i.stripSameSchemaPrefixFromReturnType(i.safeInterfaceToString(fn.DataType), schemaName),
-			Language:          i.safeInterfaceToString(fn.ExternalLanguage),
-			Comment:           comment,
-			Parameters:        parameters,
-			IdentityArguments: identityArguments,
-			Volatility:        volatility,
-			IsStrict:          isStrict,
-			IsSecurityDefiner: isSecurityDefiner,
-			IsLeakproof:       isLeakproof,
-			Parallel:          parallelMode,
-			Rows:              rows,
-			SetConfig:         setConfig,
+			Schema:              schemaName,
+			Name:                functionName,
+			Definition:          definition,
+			QualifiedDefinition: fn.QualifiedRoutineDefinition.String,
+			ReturnType:          i.stripSameSchemaPrefixFromReturnType(i.safeInterfaceToString(fn.DataType), schemaName),
+			Language:            i.safeInterfaceToString(fn.ExternalLanguage),
+			Comment:             comment,
+			Parameters:          parameters,
+			IdentityArguments:   identityArguments,
+			Volatility:          volatility,
+			IsStrict:            isStrict,
+			IsSecurityDefiner:   isSecurityDefiner,
+			IsLeakproof:         isLeakproof,
+			Parallel:            parallelMode,
+			Rows:                rows,
+			SetConfig:           setConfig,
 		}
 
 		// Use name(arguments) as key to support function overloading
@@ -1960,12 +1963,13 @@ func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchem
 		parameters := i.parseParametersFromSignature(signature, schemaName)
 
 		procedure := &Procedure{
-			Schema:     schemaName,
-			Name:       procedureName,
-			Definition: definition,
-			Language:   i.safeInterfaceToString(proc.ExternalLanguage),
-			Comment:    comment,
-			Parameters: parameters,
+			Schema:              schemaName,
+			Name:                procedureName,
+			Definition:          definition,
+			QualifiedDefinition: proc.QualifiedRoutineDefinition.String,
+			Language:            i.safeInterfaceToString(proc.ExternalLanguage),
+			Comment:             comment,
+			Parameters:          parameters,
 		}
 
 		// Use name(arguments) as key to support procedure overloading
@@ -2770,18 +2774,17 @@ func (i *Inspector) shouldAddPgCatalogPrefix(funcCall string) bool {
 	return pgCatalogTriggerFunctions[funcName]
 }
 
-// validateSchemaExists checks if a schema exists in the database
-func (i *Inspector) validateSchemaExists(ctx context.Context, schemaName string) error {
+// validateSchema checks that the schema exists and records its quoted name.
+func (i *Inspector) validateSchema(ctx context.Context, schemaName string, quotedName *string) error {
 	query := `
-		SELECT 1 
+		SELECT pg_catalog.quote_ident(schema_name)
 		FROM information_schema.schemata 
 		WHERE schema_name = $1
 		  AND schema_name NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
 		  AND schema_name NOT LIKE 'pg_temp_%'
 		  AND schema_name NOT LIKE 'pg_toast_temp_%'`
 
-	var exists int
-	err := i.db.QueryRowContext(ctx, query, schemaName).Scan(&exists)
+	err := i.db.QueryRowContext(ctx, query, schemaName).Scan(quotedName)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("schema '%s' does not exist in the database", schemaName)
 	}
@@ -2945,6 +2948,10 @@ func (i *Inspector) buildRevokedDefaultPrivileges(ctx context.Context, targetSch
 	for _, row := range rows {
 		objectName := row.ObjectName.String
 		objectType := row.ObjectType.String
+
+		if objectType == "FUNCTION" || objectType == "PROCEDURE" {
+			objectName = i.stripSameSchemaPrefixFromList(objectName, targetSchema)
+		}
 
 		// Skip revoked default privileges for ignored objects
 		if i.ignoreConfig != nil && i.ignoreConfig.ShouldIgnorePrivilegeByObjectType(objectName, objectType) {
