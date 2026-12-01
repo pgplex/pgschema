@@ -13,6 +13,12 @@
           "type": "function",
           "operation": "create",
           "path": "public.create_hello"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION demo_fn()\nRETURNS integer\nLANGUAGE plpgsql\nVOLATILE\nSECURITY DEFINER\nSET search_path = '', public, extensions\nAS $$\nBEGIN\n    RETURN 1;\nEND;\n$$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.demo_fn"
         }
       ]
     }

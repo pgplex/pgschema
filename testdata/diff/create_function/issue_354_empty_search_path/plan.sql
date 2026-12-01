@@ -10,3 +10,15 @@ BEGIN
   INSERT INTO public.test (title) VALUES (p_title);
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION demo_fn()
+RETURNS integer
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = '', public, extensions
+AS $$
+BEGIN
+    RETURN 1;
+END;
+$$;
