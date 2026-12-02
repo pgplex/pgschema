@@ -3077,7 +3077,7 @@ SELECT
         WHEN 'h' THEN 'HASH'
         ELSE 'UNKNOWN'
     END AS partition_strategy,
-    STRING_AGG(a.attname, ', ' ORDER BY a.attnum) AS partition_key
+    STRING_AGG(quote_ident(a.attname), ', ' ORDER BY array_position(pt.partattrs::int2[], a.attnum)) AS partition_key
 FROM pg_partitioned_table pt
 JOIN pg_class c ON pt.partrelid = c.oid
 JOIN pg_namespace n ON c.relnamespace = n.oid
