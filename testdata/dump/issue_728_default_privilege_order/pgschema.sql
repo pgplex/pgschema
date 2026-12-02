@@ -53,6 +53,16 @@ SELECT 1;
 $$;
 
 --
+-- Name: Private (Sum)(integer); Type: AGGREGATE; Schema: -; Owner: -
+--
+
+CREATE AGGREGATE "Private (Sum)"(integer) (
+    SFUNC = pg_catalog.int4pl,
+    STYPE = integer,
+    INITCOND = '0'
+);
+
+--
 -- Name: ordered_sum(ORDER BY integer); Type: AGGREGATE; Schema: -; Owner: -
 --
 
@@ -62,16 +72,6 @@ CREATE AGGREGATE ordered_sum(ORDER BY integer) (
     FINALFUNC_MODIFY = READ_WRITE,
     INITCOND = '0',
     MFINALFUNC_MODIFY = READ_WRITE
-);
-
---
--- Name: private_sum(integer); Type: AGGREGATE; Schema: -; Owner: -
---
-
-CREATE AGGREGATE private_sum(integer) (
-    SFUNC = pg_catalog.int4pl,
-    STYPE = integer,
-    INITCOND = '0'
 );
 
 --
@@ -101,22 +101,28 @@ CREATE AGGREGATE visible_sum(integer) (
 REVOKE SELECT ON TABLE private_data FROM anon;
 
 --
+-- Name: "Private (Sum)"(integer); Type: REVOKED_DEFAULT_PRIVILEGE; Schema: revoked_default; Owner: -
+--
+
+REVOKE EXECUTE ON FUNCTION "Private (Sum)"(integer) FROM PUBLIC;
+
+--
 -- Name: is_root_user(); Type: REVOKED_DEFAULT_PRIVILEGE; Schema: revoked_default; Owner: -
 --
 
 REVOKE EXECUTE ON FUNCTION is_root_user() FROM PUBLIC;
 
 --
--- Name: private_sum(integer); Type: REVOKED_DEFAULT_PRIVILEGE; Schema: revoked_default; Owner: -
---
-
-REVOKE EXECUTE ON FUNCTION private_sum(integer) FROM PUBLIC;
-
---
 -- Name: restricted_action(); Type: REVOKED_DEFAULT_PRIVILEGE; Schema: revoked_default; Owner: -
 --
 
 REVOKE EXECUTE ON PROCEDURE restricted_action() FROM PUBLIC;
+
+--
+-- Name: "Private (Sum)"(integer); Type: PRIVILEGE; Schema: privileges; Owner: -
+--
+
+GRANT EXECUTE ON FUNCTION "Private (Sum)"(integer) TO authenticated;
 
 --
 -- Name: is_root_user(); Type: PRIVILEGE; Schema: privileges; Owner: -
@@ -135,12 +141,6 @@ GRANT EXECUTE ON FUNCTION is_visible() TO anon;
 --
 
 GRANT EXECUTE ON FUNCTION ordered_sum(integer) TO anon;
-
---
--- Name: private_sum(integer); Type: PRIVILEGE; Schema: privileges; Owner: -
---
-
-GRANT EXECUTE ON FUNCTION private_sum(integer) TO authenticated;
 
 --
 -- Name: visible_count(); Type: PRIVILEGE; Schema: privileges; Owner: -

@@ -17,9 +17,9 @@ $$;
 REVOKE EXECUTE ON PROCEDURE restricted_action() FROM PUBLIC, anon;
 GRANT EXECUTE ON PROCEDURE restricted_action() TO authenticated;
 
-CREATE AGGREGATE private_sum(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
-REVOKE EXECUTE ON FUNCTION private_sum(integer) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION private_sum(integer) TO authenticated;
+CREATE AGGREGATE "Private (Sum)"(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
+REVOKE EXECUTE ON FUNCTION "Private (Sum)"(integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION "Private (Sum)"(integer) TO authenticated;
 
 CREATE AGGREGATE visible_sum(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
 GRANT EXECUTE ON FUNCTION visible_sum(integer) TO anon WITH GRANT OPTION;

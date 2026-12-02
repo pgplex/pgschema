@@ -2458,7 +2458,7 @@ WITH acl_data AS (
     -- Functions and aggregates (aggregate ACLs use FUNCTION syntax, as in pg_dump)
     SELECT
         n.nspname AS schema_name,
-        p.proname || '(' || CASE
+        CASE WHEN p.prokind = 'a' THEN quote_ident(p.proname) ELSE p.proname::text END || '(' || CASE
             WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN
                 CASE WHEN p.prokind = 'a' THEN oidvectortypes(p.proargtypes)
                      ELSE pg_get_function_identity_arguments(p.oid) END
@@ -2586,7 +2586,7 @@ ORDER BY e.object_type, e.object_name, e.grantee, e.privilege_type;
 WITH objects_with_acl AS (
     -- Functions and aggregates (ACL may be NULL for default permissions)
     SELECT
-        p.proname || '(' || CASE
+        CASE WHEN p.prokind = 'a' THEN quote_ident(p.proname) ELSE p.proname::text END || '(' || CASE
             WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN
                 CASE WHEN p.prokind = 'a' THEN oidvectortypes(p.proargtypes)
                      ELSE pg_get_function_identity_arguments(p.oid) END
