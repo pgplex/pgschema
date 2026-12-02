@@ -644,6 +644,7 @@ func (d *DefaultPrivilege) GetObjectName() string {
 type PrivilegeObjectType string
 
 const (
+	PrivilegeObjectTypeAggregate PrivilegeObjectType = "AGGREGATE"
 	PrivilegeObjectTypeTable     PrivilegeObjectType = "TABLE"
 	PrivilegeObjectTypeView      PrivilegeObjectType = "VIEW"
 	PrivilegeObjectTypeSequence  PrivilegeObjectType = "SEQUENCE"
@@ -654,7 +655,7 @@ const (
 
 // Privilege represents an explicit privilege grant on a schema object
 type Privilege struct {
-	ObjectType      PrivilegeObjectType `json:"object_type"`       // TABLE, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TYPE
+	ObjectType      PrivilegeObjectType `json:"object_type"`
 	ObjectName      string              `json:"object_name"`       // table name or function signature
 	Grantee         string              `json:"grantee"`           // role name or "PUBLIC"
 	Privileges      []string            `json:"privileges"`        // [SELECT, INSERT, UPDATE, ...] or [EXECUTE] or [USAGE]
@@ -687,7 +688,7 @@ func (p *Privilege) GetObjectName() string {
 // RevokedDefaultPrivilege represents an explicit revoke of a default PUBLIC privilege
 // This is used to track when default PUBLIC grants (e.g., EXECUTE on functions) are revoked
 type RevokedDefaultPrivilege struct {
-	ObjectType PrivilegeObjectType `json:"object_type"` // FUNCTION, PROCEDURE, TYPE
+	ObjectType PrivilegeObjectType `json:"object_type"`
 	ObjectName string              `json:"object_name"` // function signature or type name
 	Privileges []string            `json:"privileges"`  // [EXECUTE] or [USAGE]
 }

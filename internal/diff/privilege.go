@@ -246,7 +246,7 @@ func formatObjectReference(objType ir.PrivilegeObjectType, objName string) strin
 		return "TABLE " + ir.QuoteIdentifier(objName) // Views use TABLE keyword in GRANT
 	case ir.PrivilegeObjectTypeSequence:
 		return "SEQUENCE " + ir.QuoteIdentifier(objName)
-	case ir.PrivilegeObjectTypeFunction:
+	case ir.PrivilegeObjectTypeFunction, ir.PrivilegeObjectTypeAggregate:
 		return "FUNCTION " + objName // Function signature already includes parentheses
 	case ir.PrivilegeObjectTypeProcedure:
 		return "PROCEDURE " + objName // Procedure signature already includes parentheses

@@ -2890,8 +2890,10 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 			objType = PrivilegeObjectTypeView
 		case "SEQUENCE":
 			objType = PrivilegeObjectTypeSequence
-		case "FUNCTION", "AGGREGATE":
+		case "FUNCTION":
 			objType = PrivilegeObjectTypeFunction
+		case "AGGREGATE":
+			objType = PrivilegeObjectTypeAggregate
 		case "PROCEDURE":
 			objType = PrivilegeObjectTypeProcedure
 		case "TYPE":
@@ -2961,10 +2963,7 @@ func (i *Inspector) buildRevokedDefaultPrivileges(ctx context.Context, targetSch
 		var objType PrivilegeObjectType
 		var privs []string
 		switch objectType {
-		case "AGGREGATE":
-			objType = PrivilegeObjectTypeFunction
-			privs = []string{"EXECUTE"}
-		case "FUNCTION", "PROCEDURE":
+		case "FUNCTION", "PROCEDURE", "AGGREGATE":
 			objType = PrivilegeObjectType(objectType)
 			privs = []string{"EXECUTE"}
 		case "TYPE":

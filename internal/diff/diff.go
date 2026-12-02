@@ -1625,11 +1625,19 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	// Compare explicit object privileges across all schemas
 	// Use GetFullKey() to avoid overwrites when same (object, grantee) has different grant options
+	// Aggregate ACLs are exported by dump. Managing them in migrations also
+	// requires scheduling them around aggregate drops and recreations.
+	includePrivilege := func(objectType ir.PrivilegeObjectType) bool {
+		return dump || objectType != ir.PrivilegeObjectTypeAggregate
+	}
 	oldPrivs := make(map[string]*ir.Privilege)
 	newPrivs := make(map[string]*ir.Privilege)
 
 	for _, dbSchema := range oldIR.Schemas {
 		for _, p := range dbSchema.Privileges {
+			if !includePrivilege(p.ObjectType) {
+				continue
+			}
 			// A grant on a view that is dropped and created again by this
 			// migration does not survive; leaving it out of the old state
 			// makes the desired grant come back as an addition, emitted after
@@ -1650,6 +1658,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	for _, dbSchema := range newIR.Schemas {
 		for _, p := range dbSchema.Privileges {
+			if !includePrivilege(p.ObjectType) {
+				continue
+			}
 			key := p.GetFullKey()
 			newPrivs[key] = p
 		}
@@ -1792,6 +1803,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	for _, dbSchema := range oldIR.Schemas {
 		for _, r := range dbSchema.RevokedDefaultPrivileges {
+			if !includePrivilege(r.ObjectType) {
+				continue
+			}
 			// A revoke on a function dropped and created again around a view
 			// recreation is lost with the function; leaving it out of the old
 			// state makes the desired revoke come back as an addition (#687).
@@ -1805,6 +1819,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	for _, dbSchema := range newIR.Schemas {
 		for _, r := range dbSchema.RevokedDefaultPrivileges {
+			if !includePrivilege(r.ObjectType) {
+				continue
+			}
 			key := r.GetObjectKey()
 			newRevokedPrivs[key] = r
 		}

@@ -125,18 +125,6 @@ REVOKE EXECUTE ON PROCEDURE restricted_action() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION "Private (Sum)"(integer) TO authenticated;
 
 --
--- Name: is_root_user(); Type: PRIVILEGE; Schema: privileges; Owner: -
---
-
-GRANT EXECUTE ON FUNCTION is_root_user() TO authenticated;
-
---
--- Name: is_visible(); Type: PRIVILEGE; Schema: privileges; Owner: -
---
-
-GRANT EXECUTE ON FUNCTION is_visible() TO anon;
-
---
 -- Name: ordered_sum(integer); Type: PRIVILEGE; Schema: privileges; Owner: -
 --
 
@@ -153,6 +141,18 @@ GRANT EXECUTE ON FUNCTION visible_count() TO anon;
 --
 
 GRANT EXECUTE ON FUNCTION visible_sum(integer) TO anon WITH GRANT OPTION;
+
+--
+-- Name: is_root_user(); Type: PRIVILEGE; Schema: privileges; Owner: -
+--
+
+GRANT EXECUTE ON FUNCTION is_root_user() TO authenticated;
+
+--
+-- Name: is_visible(); Type: PRIVILEGE; Schema: privileges; Owner: -
+--
+
+GRANT EXECUTE ON FUNCTION is_visible() TO anon;
 
 --
 -- Name: restricted_action(); Type: PRIVILEGE; Schema: privileges; Owner: -
