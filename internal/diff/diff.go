@@ -643,12 +643,24 @@ func GenerateMigrationWithOptions(oldIR, newIR *ir.IR, targetSchema string, qual
 }
 
 // GenerateDump creates an empty-to-target export while preserving partitioned
-// index identities. Migrations use the same schedule for complete new hierarchies.
+// index identities and applying default privileges after all existing objects.
 func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Diff, error) {
 	if err := validatePartitionIndexDependencies(schema); err != nil {
 		return nil, err
 	}
-	return generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true), nil
+	diffs := generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true)
+	var defaults []Diff
+	objects := make([]Diff, 0, len(diffs))
+	for _, step := range diffs {
+		if step.Type == DiffTypeDefaultPrivilege {
+			defaults = append(defaults, step)
+		} else {
+			objects = append(objects, step)
+		}
+	}
+	// Object grants are explicit in a dump. Restoring defaults earlier would
+	// grant access that individual objects may have revoked (issue #728).
+	return append(objects, defaults...), nil
 }
 
 func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) []Diff {
