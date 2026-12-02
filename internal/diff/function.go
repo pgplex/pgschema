@@ -305,15 +305,16 @@ func generateFunctionSQL(function *ir.Function, targetSchema string, qualifySche
 			key := cfg[:eqIdx]
 			value := cfg[eqIdx+1:]
 
-			// search_path has special rendering: unquoted for multi-schema paths,
-			// single-quoted empty string for the empty-search_path case.
+			// search_path is a list of identifiers. PostgreSQL stores empty entries
+			// as "", which must be rendered as SQL string literals instead.
 			if key == "search_path" {
-				// PostgreSQL stores SET search_path = '' as search_path="" in proconfig.
-				if value == `""` {
-					stmt.WriteString("\nSET search_path = ''")
-				} else {
-					stmt.WriteString(fmt.Sprintf("\nSET search_path = %s", value))
+				entries := splitTopLevelCommas(value)
+				for i, entry := range entries {
+					if strings.TrimSpace(entry) == `""` {
+						entries[i] = strings.Replace(entry, `""`, "''", 1)
+					}
 				}
+				stmt.WriteString(fmt.Sprintf("\nSET search_path = %s", strings.Join(entries, ",")))
 			} else {
 				// Non-search_path settings are string literals: the proconfig
 				// array stores values without quotes, but valid migration SQL

@@ -15,3 +15,15 @@ BEGIN
   INSERT INTO public.test (title) VALUES (p_title);
 END;
 $$;
+
+-- Issue #726: empty entries alongside schemas must remain valid SQL.
+CREATE OR REPLACE FUNCTION public.demo_fn()
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = '', public, extensions
+AS $$
+BEGIN
+    RETURN 1;
+END;
+$$;

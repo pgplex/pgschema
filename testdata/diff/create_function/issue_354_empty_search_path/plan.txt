@@ -1,10 +1,11 @@
-Plan: 1 to add.
+Plan: 2 to add.
 
 Summary by type:
-  functions: 1 to add
+  functions: 2 to add
 
 Functions:
   + create_hello
+  + demo_fn
 
 DDL to be executed:
 --------------------------------------------------
@@ -19,5 +20,17 @@ SET search_path = ''
 AS $$
 BEGIN
   INSERT INTO public.test (title) VALUES (p_title);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION demo_fn()
+RETURNS integer
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = '', public, extensions
+AS $$
+BEGIN
+    RETURN 1;
 END;
 $$;
