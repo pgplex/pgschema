@@ -648,7 +648,13 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 	if err := validatePartitionIndexDependencies(schema); err != nil {
 		return nil, err
 	}
-	return generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true), nil
+	diffs := generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true)
+	// Restore defaults after objects and their explicit ACLs, so defaults cannot
+	// re-grant privileges withheld on existing objects (issue #728).
+	sort.SliceStable(diffs, func(i, j int) bool {
+		return diffs[i].Type != DiffTypeDefaultPrivilege && diffs[j].Type == DiffTypeDefaultPrivilege
+	})
+	return diffs, nil
 }
 
 func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) []Diff {

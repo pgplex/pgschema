@@ -56,4 +56,15 @@ func TestDumpKeepsExplicitGrantsAndWithheldDefaults(t *testing.T) {
 	if strings.Contains(sql, "REVOKE SELECT ON TABLE accounts") {
 		t.Errorf("dump revokes the explicitly granted privilege:\n%s", sql)
 	}
+	for i, d := range diffs {
+		if d.Type == DiffTypeDefaultPrivilege && i != len(diffs)-1 {
+			t.Errorf("dump default privileges must follow all objects and grants:\n%s", sql)
+		}
+	}
+
+	// Migration defaults still precede new objects, unlike dump defaults.
+	migration := GenerateMigration(ir.NewIR(), schema, "public")
+	if migration[0].Type != DiffTypeDefaultPrivilege {
+		t.Errorf("migration default privileges must precede new tables: %v", migration)
+	}
 }
