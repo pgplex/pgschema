@@ -53,6 +53,48 @@ SELECT 1;
 $$;
 
 --
+-- Name: ordered_sum(ORDER BY integer); Type: AGGREGATE; Schema: -; Owner: -
+--
+
+CREATE AGGREGATE ordered_sum(ORDER BY integer) (
+    SFUNC = pg_catalog.int4pl,
+    STYPE = integer,
+    FINALFUNC_MODIFY = READ_WRITE,
+    INITCOND = '0',
+    MFINALFUNC_MODIFY = READ_WRITE
+);
+
+--
+-- Name: private_sum(integer); Type: AGGREGATE; Schema: -; Owner: -
+--
+
+CREATE AGGREGATE private_sum(integer) (
+    SFUNC = pg_catalog.int4pl,
+    STYPE = integer,
+    INITCOND = '0'
+);
+
+--
+-- Name: visible_count(*); Type: AGGREGATE; Schema: -; Owner: -
+--
+
+CREATE AGGREGATE visible_count(*) (
+    SFUNC = pg_catalog.int8inc,
+    STYPE = bigint,
+    INITCOND = '0'
+);
+
+--
+-- Name: visible_sum(integer); Type: AGGREGATE; Schema: -; Owner: -
+--
+
+CREATE AGGREGATE visible_sum(integer) (
+    SFUNC = pg_catalog.int4pl,
+    STYPE = integer,
+    INITCOND = '0'
+);
+
+--
 -- Name: private_data; Type: PRIVILEGE; Schema: privileges; Owner: -
 --
 
@@ -63,6 +105,12 @@ REVOKE SELECT ON TABLE private_data FROM anon;
 --
 
 REVOKE EXECUTE ON FUNCTION is_root_user() FROM PUBLIC;
+
+--
+-- Name: private_sum(integer); Type: REVOKED_DEFAULT_PRIVILEGE; Schema: revoked_default; Owner: -
+--
+
+REVOKE EXECUTE ON FUNCTION private_sum(integer) FROM PUBLIC;
 
 --
 -- Name: restricted_action(); Type: REVOKED_DEFAULT_PRIVILEGE; Schema: revoked_default; Owner: -
@@ -81,6 +129,30 @@ GRANT EXECUTE ON FUNCTION is_root_user() TO authenticated;
 --
 
 GRANT EXECUTE ON FUNCTION is_visible() TO anon;
+
+--
+-- Name: ordered_sum(integer); Type: PRIVILEGE; Schema: privileges; Owner: -
+--
+
+GRANT EXECUTE ON FUNCTION ordered_sum(integer) TO anon;
+
+--
+-- Name: private_sum(integer); Type: PRIVILEGE; Schema: privileges; Owner: -
+--
+
+GRANT EXECUTE ON FUNCTION private_sum(integer) TO authenticated;
+
+--
+-- Name: visible_count(); Type: PRIVILEGE; Schema: privileges; Owner: -
+--
+
+GRANT EXECUTE ON FUNCTION visible_count() TO anon;
+
+--
+-- Name: visible_sum(integer); Type: PRIVILEGE; Schema: privileges; Owner: -
+--
+
+GRANT EXECUTE ON FUNCTION visible_sum(integer) TO anon WITH GRANT OPTION;
 
 --
 -- Name: restricted_action(); Type: PRIVILEGE; Schema: privileges; Owner: -

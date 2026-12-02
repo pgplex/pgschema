@@ -17,6 +17,16 @@ $$;
 REVOKE EXECUTE ON PROCEDURE restricted_action() FROM PUBLIC, anon;
 GRANT EXECUTE ON PROCEDURE restricted_action() TO authenticated;
 
+CREATE AGGREGATE private_sum(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
+REVOKE EXECUTE ON FUNCTION private_sum(integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private_sum(integer) TO authenticated;
+
+CREATE AGGREGATE visible_sum(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
+GRANT EXECUTE ON FUNCTION visible_sum(integer) TO anon WITH GRANT OPTION;
+
+CREATE AGGREGATE visible_count(*) (SFUNC = int8inc, STYPE = bigint, INITCOND = '0');
+CREATE AGGREGATE ordered_sum(ORDER BY integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
+
 CREATE TABLE private_data (id integer);
 REVOKE SELECT ON private_data FROM anon;
 GRANT SELECT ON private_data TO authenticated;

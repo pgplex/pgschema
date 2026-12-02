@@ -160,6 +160,8 @@ func (c *IgnoreConfig) ShouldIgnorePrivilegeByObjectType(objectName string, obje
 		return c.shouldIgnore(objectName, c.Views)
 	case "FUNCTION":
 		return c.shouldIgnore(stripFunctionArgs(objectName), c.Functions)
+	case "AGGREGATE":
+		return c.shouldIgnore(stripFunctionArgs(objectName), c.Aggregates)
 	case "PROCEDURE":
 		return c.shouldIgnore(stripFunctionArgs(objectName), c.Procedures)
 	case "SEQUENCE":

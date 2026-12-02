@@ -1764,6 +1764,9 @@ CREATE AGGREGATE agg_debug_concat(text) (
     SFUNC = _concat_step,
     STYPE = text
 );
+CREATE ROLE aggregate_reader;
+REVOKE EXECUTE ON FUNCTION agg_debug_concat(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION agg_debug_concat(text) TO aggregate_reader;
 `
 	if _, err := conn.Exec(setupSQL); err != nil {
 		t.Fatalf("Failed to create test schema: %v", err)

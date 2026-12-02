@@ -3181,13 +3181,15 @@ WITH acl_data AS (
 
     UNION ALL
 
-    -- Functions
+    -- Functions and aggregates (aggregate ACLs use FUNCTION syntax, as in pg_dump)
     SELECT
         n.nspname AS schema_name,
-        p.proname || '(' || pg_get_function_identity_arguments(
-            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
-        ) || ')' AS object_name,
-        'FUNCTION' AS object_type,
+        p.proname || '(' || CASE
+            WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN
+                CASE WHEN p.prokind = 'a' THEN oidvectortypes(p.proargtypes)
+                     ELSE pg_get_function_identity_arguments(p.oid) END
+        END || ')' AS object_name,
+        CASE WHEN p.prokind = 'a' THEN 'AGGREGATE' ELSE 'FUNCTION' END AS object_type,
         p.proacl AS acl,
         pg_get_userbyid(p.proowner) AS owner
     FROM pg_proc p
@@ -3210,7 +3212,7 @@ WITH acl_data AS (
                 AND dep.objid = p.oid
                 AND dep.deptype = 'i'
         )
-        AND p.prokind = 'f'
+        AND p.prokind IN ('f', 'a')
         AND p.proacl IS NOT NULL
 
     UNION ALL
@@ -3979,12 +3981,14 @@ func (q *Queries) GetRangeTypesForSchema(ctx context.Context, dollar_1 sql.NullS
 
 const getRevokedDefaultPrivilegesForSchema = `-- name: GetRevokedDefaultPrivilegesForSchema :many
 WITH objects_with_acl AS (
-    -- Functions (ACL may be NULL for default permissions; filtering happens in public_grants CTE)
+    -- Functions and aggregates (ACL may be NULL for default permissions)
     SELECT
-        p.proname || '(' || pg_get_function_identity_arguments(
-            CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
-        ) || ')' AS object_name,
-        'FUNCTION' AS object_type,
+        p.proname || '(' || CASE
+            WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN
+                CASE WHEN p.prokind = 'a' THEN oidvectortypes(p.proargtypes)
+                     ELSE pg_get_function_identity_arguments(p.oid) END
+        END || ')' AS object_name,
+        CASE WHEN p.prokind = 'a' THEN 'AGGREGATE' ELSE 'FUNCTION' END AS object_type,
         p.proacl AS acl
     FROM pg_proc p
     JOIN pg_namespace n ON p.pronamespace = n.oid
@@ -4006,7 +4010,7 @@ WITH objects_with_acl AS (
                 AND dep.objid = p.oid
                 AND dep.deptype = 'i'
         )
-        AND p.prokind = 'f'
+        AND p.prokind IN ('f', 'a')
 
     UNION ALL
 
