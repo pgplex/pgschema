@@ -1,11 +1,17 @@
 CREATE TABLE public.events (
     id bigint NOT NULL,
     payload text,
+    ingest_id integer,
     created_at date NOT NULL
 ) PARTITION BY RANGE (created_at);
 
+CREATE SEQUENCE public.events_2026_01_ingest_id_seq AS integer;
+
 CREATE TABLE public.events_2026_01 PARTITION OF public.events
+    (ingest_id DEFAULT nextval('events_2026_01_ingest_id_seq'))
     FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+
+ALTER SEQUENCE public.events_2026_01_ingest_id_seq OWNED BY public.events_2026_01.ingest_id;
 
 CREATE TABLE public.archive PARTITION OF public.events (
     payload DEFAULT 'archive' NOT NULL
