@@ -2570,33 +2570,6 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 		}
 		typesWithFunctionDepsOnly = keep
 	}
-	// Combined lookup for all deferred domains (used by table classification
-	// to detect ANY deferred domain dependency).
-	deferredDomainLookup := make(map[string]struct{}, len(functionDomainLookup)+len(tableDomainLookup))
-	for k, v := range functionDomainLookup {
-		deferredDomainLookup[k] = v
-	}
-	for k, v := range tableDomainLookup {
-		deferredDomainLookup[k] = v
-	}
-
-	// Create types WITHOUT function or table dependencies (enum, composite, and simple domains)
-	generateCreateTypesSQL(typesWithoutDeps, replaced, targetSchema, collector)
-
-	// Add and alter the attributes of modified composite types now that the
-	// types they may use exist, and before the tables, views and functions
-	// created below can refer to them (issue #625). An attribute typed on a
-	// deferred domain waits for that domain's batch below.
-	attributeUsesDeferredType := func(typeObj *ir.Type, attr *ir.TypeColumn, lookup map[string]struct{}) bool {
-		return len(lookup) > 0 && typeMatchesLookup(extractBaseTypeName(attr.DataType), typeObj.Schema, lookup)
-	}
-	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, func(typeObj *ir.Type, attr *ir.TypeColumn) bool {
-		return !attributeUsesDeferredType(typeObj, attr, deferredDomainLookup)
-	})
-
-	// Create sequences
-	generateCreateSequencesSQL(d.addedSequences, d.deferredSequenceOwners, targetSchema, collector)
-
 	// Build map of existing tables (tables being modified, so they already exist)
 	existingTables := make(map[string]bool, len(d.modifiedTables))
 	for _, tableDiff := range d.modifiedTables {
@@ -2619,9 +2592,6 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 		}
 	}
 
-	// Create default privileges BEFORE tables so auto-grants apply to new tables
-	generateCreateDefaultPrivilegesSQL(d.addedDefaultPrivileges, targetSchema, collector)
-
 	// Separate tables into three buckets based on their dependencies:
 	// 1. No deps → created first (functions may reference these)
 	// 2. Depends on new functions or function-dep-only domains → created after
@@ -2632,30 +2602,8 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 	tablesWithDeps := []*ir.Table{}
 	tablesAfterTableDomains := []*ir.Table{}
 
-	// The attributes of modified composite types whose ALTER TYPE waits for
-	// the function-dependent or the table-dependent domain batch, and the new
-	// SQL functions reading one of the latter, with the SQL functions calling
-	// those: a table whose default or CHECK calls such a function goes in the
-	// last batch too (issue #625).
-	afterFunctionBatch := deferredCompositeAttributes(d.modifiedTypes, func(typeObj *ir.Type, attr *ir.TypeColumn) bool {
-		return attributeUsesDeferredType(typeObj, attr, functionDomainLookup) && !attributeUsesDeferredType(typeObj, attr, tableDomainLookup)
-	})
-	afterTableBatch := deferredCompositeAttributes(d.modifiedTypes, func(typeObj *ir.Type, attr *ir.TypeColumn) bool {
-		return attributeUsesDeferredType(typeObj, attr, tableDomainLookup)
-	})
-	var tableBatchReaders, otherFunctions []*ir.Function
-	for _, fn := range d.addedFunctions {
-		if functionReadsCompositeAttribute(fn, afterTableBatch) {
-			tableBatchReaders = append(tableBatchReaders, fn)
-		} else {
-			otherFunctions = append(otherFunctions, fn)
-		}
-	}
-	_, tableBatchReaders = holdBackCallers(otherFunctions, tableBatchReaders)
-	tableBatchReaderLookup := buildFunctionLookup(tableBatchReaders)
-
 	tableBatch := func(table *ir.Table) int {
-		if tableUsesDeferredDomain(table, tableDomainLookup) || tableReferencesNewFunction(table, tableBatchReaderLookup) {
+		if tableUsesDeferredDomain(table, tableDomainLookup) {
 			return 2
 		}
 		if tableReferencesNewFunction(table, newFunctionLookup) || tableUsesDeferredDomain(table, functionDomainLookup) {
@@ -2664,18 +2612,79 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 		return 0
 	}
 	batches := make(map[string]int, len(d.addedTables))
+	newTableRows := make(map[string]*ir.Table, len(d.addedTables))
 	for _, table := range d.addedTables {
 		batches[table.Schema+"."+table.Name] = tableBatch(table)
+		newTableRows[typeGraphKey(table.Schema, table.Name)] = table
 	}
-	// An inheritance child cannot precede its parent: it goes in the
-	// parent's batch when that is later than its own. addedTables lists
-	// parents before children, so one pass reaches every level.
-	for _, table := range d.addedTables {
-		key := table.Schema + "." + table.Name
-		for _, parent := range table.Inherits {
-			if batch, ok := batches[parent.Schema+"."+parent.Name]; ok && batch > batches[key] {
-				batches[key] = batch
+	attributeStage := func(typ *ir.Type, attr *ir.TypeColumn) compositeAttributeStage {
+		// The inspector schema-qualifies user-defined types, so an unqualified
+		// built-in cannot match the row type of a table with the same name.
+		if table := newTableRows[extractTypeName(attr.DataType, "")]; table != nil {
+			return [3]compositeAttributeStage{afterFirstTables, afterSecondTables, afterThirdTables}[batches[table.Schema+"."+table.Name]]
+		}
+		name := extractBaseTypeName(attr.DataType)
+		switch {
+		case typeMatchesLookup(name, typ.Schema, tableDomainLookup):
+			return afterTableTypes
+		case typeMatchesLookup(name, typ.Schema, functionDomainLookup):
+			return afterFunctionTypes
+		default:
+			return afterEarlyTypes
+		}
+	}
+	var attributeStages map[*ir.TypeColumn]compositeAttributeStage
+	attributesAt := func(stage compositeAttributeStage) func(*ir.Type, *ir.TypeColumn) bool {
+		return func(_ *ir.Type, attr *ir.TypeColumn) bool { return attributeStages[attr] == stage }
+	}
+	for {
+		// An inheritance child cannot precede its parent. addedTables lists
+		// parents before children, so one pass reaches every level.
+		for _, table := range d.addedTables {
+			key := table.Schema + "." + table.Name
+			for _, parent := range table.Inherits {
+				batches[key] = max(batches[key], batches[parent.Schema+"."+parent.Name])
 			}
+		}
+		var storageBatches map[string]int
+		attributeStages, storageBatches = planCompositeAttributeStages(d.modifiedTypes, attributeStage)
+		// A new table whose default or CHECK calls a function reading one of
+		// these attributes must wait for that function and its callees.
+		lateAttributes := deferredCompositeAttributes(d.modifiedTypes, func(_ *ir.Type, attr *ir.TypeColumn) bool {
+			return attributeStages[attr] == afterSecondTables || attributeStages[attr] == afterTableTypes
+		})
+		if len(lateAttributes) == 0 && len(storageBatches) == 0 {
+			break
+		}
+		var readers, otherFunctions []*ir.Function
+		for _, fn := range d.addedFunctions {
+			if functionReadsCompositeAttribute(fn, lateAttributes) {
+				readers = append(readers, fn)
+			} else {
+				otherFunctions = append(otherFunctions, fn)
+			}
+		}
+		_, readers = holdBackCallers(otherFunctions, readers)
+		readerLookup := buildFunctionLookup(readers)
+		promoted := false
+		for _, table := range d.addedTables {
+			key := table.Schema + "." + table.Name
+			batch := batches[key]
+			if batch < 2 && tableReferencesNewFunction(table, readerLookup) {
+				batch = 2
+			}
+			if len(storageBatches) > 0 {
+				for _, col := range table.Columns {
+					batch = max(batch, storageBatches[extractTypeName(col.DataType, "")])
+				}
+			}
+			if batch > batches[key] {
+				batches[key] = batch
+				promoted = true
+			}
+		}
+		if !promoted {
+			break
 		}
 	}
 	for _, table := range d.addedTables {
@@ -2690,9 +2699,17 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 		}
 	}
 
+	// Create types and attributes whose prerequisites already exist (#625, #705).
+	generateCreateTypesSQL(typesWithoutDeps, replaced, targetSchema, collector)
+	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, attributesAt(afterEarlyTypes))
+	generateCreateSequencesSQL(d.addedSequences, d.deferredSequenceOwners, targetSchema, collector)
+	// Create default privileges BEFORE tables so auto-grants apply to new tables.
+	generateCreateDefaultPrivilegesSQL(d.addedDefaultPrivileges, targetSchema, collector)
+
 	// Create tables WITHOUT function/domain dependencies first (functions may reference these)
 	parentAddedColumns := addedParentColumns(d.modifiedTables)
 	deferredPolicies1, deferredConstraints1 := generateCreateTablesSQL(tablesWithoutDeps, targetSchema, collector, existingTables, shouldDeferPolicy, d.suppressedInlineFKs, d.allNewTables, d.partitionIndexes, parentAddedColumns)
+	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, attributesAt(afterFirstTables))
 
 	// Build view lookup - needed for detecting functions that depend on views
 	newViewLookup := buildViewLookup(d.addedViews)
@@ -2792,18 +2809,21 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 	// Readers of a composite attribute altered after a deferred domain batch,
 	// created right after that alteration (issue #625)
 	var readersAfterFunctionBatch, readersAfterTableBatch []*ir.Function
-	if len(tablesWithDeps) > 0 || len(tablesAfterTableDomains) > 0 || len(deferredDomainLookup) > 0 {
+	if len(tablesWithDeps) > 0 || len(tablesAfterTableDomains) > 0 || len(functionDomainLookup) > 0 || len(tableDomainLookup) > 0 {
 		tablesWithDepsLookup := buildTableLookup(tablesWithDeps)
 		lastBatchLookup := buildTableLookup(tablesAfterTableDomains)
+		afterSecondTableAttributes := deferredCompositeAttributes(d.modifiedTypes, attributesAt(afterSecondTables))
+		afterThirdTableAttributes := deferredCompositeAttributes(d.modifiedTypes, attributesAt(afterThirdTables))
 		functionsWithoutTableDeps = nil
 		for _, fn := range functionsWithoutViewDeps {
 			// A function whose signature uses a deferred type (a domain or
 			// range created after the first functions, or after all tables)
-			// cannot be created before that type exists.
+			// waits for that type. SQL functions reading a row-typed
+			// composite attribute also wait for its ALTER TYPE.
 			switch {
-			case functionReferencesNewTable(fn, lastBatchLookup) || functionSignatureReferencesRelation(fn, tableDomainLookup):
+			case functionReferencesNewTable(fn, lastBatchLookup) || functionSignatureReferencesRelation(fn, tableDomainLookup) || functionReadsCompositeAttribute(fn, afterThirdTableAttributes):
 				functionsAfterAllTables = append(functionsAfterAllTables, fn)
-			case functionReferencesNewTable(fn, tablesWithDepsLookup) || functionSignatureReferencesRelation(fn, functionDomainLookup):
+			case functionReferencesNewTable(fn, tablesWithDepsLookup) || functionSignatureReferencesRelation(fn, functionDomainLookup) || functionReadsCompositeAttribute(fn, afterSecondTableAttributes):
 				functionsWithTableDeps = append(functionsWithTableDeps, fn)
 			default:
 				functionsWithoutTableDeps = append(functionsWithoutTableDeps, fn)
@@ -2819,6 +2839,8 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 		// against it at creation, so it is created right after that
 		// alteration, before the tables of that batch that may need it
 		// (issue #625).
+		afterFunctionBatch := deferredCompositeAttributes(d.modifiedTypes, attributesAt(afterFunctionTypes))
+		afterTableBatch := deferredCompositeAttributes(d.modifiedTypes, attributesAt(afterTableTypes))
 		if len(afterFunctionBatch) > 0 || len(afterTableBatch) > 0 {
 			deferredDomains := append(append([]*ir.Type{}, typesWithFunctionDepsOnly...), domainsWithTableDeps...)
 			functionsWithoutTableDeps, readersAfterFunctionBatch, functionsWithTableDeps, readersAfterTableBatch = holdBackDeferredAttributeReaders(functionsWithoutTableDeps, functionsWithTableDeps, afterFunctionBatch, afterTableBatch, deferredDomains)
@@ -2840,9 +2862,7 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 
 	// Composite attributes typed on a domain of that batch, then the SQL
 	// functions reading them (issue #625)
-	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, func(typeObj *ir.Type, attr *ir.TypeColumn) bool {
-		return attributeUsesDeferredType(typeObj, attr, functionDomainLookup) && !attributeUsesDeferredType(typeObj, attr, tableDomainLookup)
-	})
+	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, attributesAt(afterFunctionTypes))
 	generateCreateFunctionsSQL(readersAfterFunctionBatch, targetSchema, collector)
 
 	// Create procedures (procedures may depend on tables and domains)
@@ -2874,6 +2894,7 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 
 	// Create tables WITH function/domain dependencies (now that functions and deferred domains exist)
 	deferredPolicies2, deferredConstraints2 := generateCreateTablesSQL(tablesWithDeps, targetSchema, collector, existingTables, shouldDeferPolicy, d.suppressedInlineFKs, d.allNewTables, d.partitionIndexes, parentAddedColumns)
+	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, attributesAt(afterSecondTables))
 
 	// Create functions WITHOUT view deps that reference new tables (now that all tables exist)
 	// These functions query tables that were created in tablesWithDeps above (issue #530)
@@ -2887,13 +2908,12 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 
 	// Composite attributes typed on a domain of that batch, then the SQL
 	// functions reading them (issue #625)
-	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, func(typeObj *ir.Type, attr *ir.TypeColumn) bool {
-		return attributeUsesDeferredType(typeObj, attr, tableDomainLookup)
-	})
+	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, attributesAt(afterTableTypes))
 	generateCreateFunctionsSQL(readersAfterTableBatch, targetSchema, collector)
 
 	// Create tables that use table-dep domains as column types (now that those domains exist).
 	deferredPolicies3, deferredConstraints3 := generateCreateTablesSQL(tablesAfterTableDomains, targetSchema, collector, existingTables, shouldDeferPolicy, d.suppressedInlineFKs, d.allNewTables, d.partitionIndexes, parentAddedColumns)
+	generateModifyCompositesSQL(d.modifiedTypes, targetSchema, collector, attributesAt(afterThirdTables))
 
 	// Create functions that reference tables in the last table batch above.
 	generateCreateFunctionsSQL(functionsAfterAllTables, targetSchema, collector)
