@@ -86,13 +86,48 @@ func generateDropCompositeAttributesSQL(diffs []*typeDiff, targetSchema string, 
 	}
 }
 
+type compositeAttributeStage int
+
+const (
+	afterEarlyTypes compositeAttributeStage = iota
+	afterFirstTables
+	afterFunctionTypes
+	afterSecondTables
+	afterTableTypes
+	afterThirdTables
+)
+
+// planCompositeAttributeStages schedules each attribute after its type exists.
+// PostgreSQL appends new attributes, so each addition also waits for any
+// previous additions to the same composite.
+func planCompositeAttributeStages(diffs []*typeDiff, earliest func(*ir.Type, *ir.TypeColumn) compositeAttributeStage) map[*ir.TypeColumn]compositeAttributeStage {
+	stages := make(map[*ir.TypeColumn]compositeAttributeStage)
+	for _, diff := range diffs {
+		if diff.Old.Kind != ir.TypeKindComposite || diff.New.Kind != ir.TypeKindComposite {
+			continue
+		}
+		oldAttrs := make(map[string]bool, len(diff.Old.Columns))
+		for _, attr := range diff.Old.Columns {
+			oldAttrs[attr.Name] = true
+		}
+		lastAddition := afterEarlyTypes
+		for _, attr := range diff.New.Columns {
+			stage := earliest(diff.New, attr)
+			if !oldAttrs[attr.Name] {
+				lastAddition = max(stage, lastAddition)
+				stage = lastAddition
+			}
+			stages[attr] = stage
+		}
+	}
+	return stages
+}
+
 // generateModifyCompositesSQL generates the ALTER TYPE ... ADD ATTRIBUTE and
 // ALTER ATTRIBUTE ... TYPE statements of the modified composite types for the
-// attributes include accepts (issue #625). The create phase calls it once per
-// batch of new types: right after the first batch for every attribute whose
-// type exists by then, so the tables, views and functions created later in
-// the phase can use the attribute, and again after each deferred batch for
-// the attributes typed on a domain it creates. PostgreSQL refuses ALTER
+// attributes include accepts. The create phase calls it after the batches
+// that create their prerequisite types and table row types (#625, #705).
+// PostgreSQL refuses ALTER
 // ATTRIBUTE ... TYPE while a table column uses the composite; as for a
 // replaced range, its error is the honest outcome, and the user changes that
 // column in the same file to proceed.

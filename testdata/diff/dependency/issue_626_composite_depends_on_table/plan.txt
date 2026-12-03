@@ -1,18 +1,24 @@
-Plan: 8 to add.
+Plan: 12 to add, 4 to modify.
 
 Summary by type:
-  types: 2 to add
-  functions: 2 to add
+  types: 2 to add, 4 to modify
+  functions: 4 to add
   procedures: 1 to add
-  tables: 3 to add
+  tables: 5 to add
 
 Types:
+  ~ archive_result
   + example_result
+  ~ holder_result
   + payload
+  ~ replay_result
+  ~ replay_result
 
 Functions:
   + check_payload
   + collect_examples
+  + has_archive
+  + has_holder
 
 Procedures:
   + consume_examples
@@ -20,6 +26,8 @@ Procedures:
 Tables:
   + example
   + holder
+  + holder_audit
+  + archive
   + text
 
 DDL to be executed:
@@ -36,6 +44,10 @@ CREATE TABLE IF NOT EXISTS text (
     id integer
 );
 
+ALTER TYPE replay_result ADD ATTRIBUTE rows example[];
+
+ALTER TYPE replay_result ADD ATTRIBUTE label text;
+
 CREATE OR REPLACE FUNCTION check_payload(
     p payload
 )
@@ -50,7 +62,27 @@ CREATE TABLE IF NOT EXISTS holder (
     CONSTRAINT holder_p_check CHECK (check_payload(p))
 );
 
+ALTER TYPE holder_result ADD ATTRIBUTE row_data holder;
+
+CREATE OR REPLACE FUNCTION has_holder(
+    r holder_result
+)
+RETURNS boolean
+LANGUAGE sql
+VOLATILE
+RETURN ((r).row_data IS NOT NULL);
+
 CREATE TYPE example_result AS (rows example[]);
+
+CREATE TABLE IF NOT EXISTS holder_audit (
+    present boolean DEFAULT has_holder(NULL)
+);
+
+CREATE TABLE IF NOT EXISTS "replay.archive" (
+    result example_result
+);
+
+ALTER TYPE archive_result ALTER ATTRIBUTE row_data TYPE "replay.archive";
 
 CREATE OR REPLACE FUNCTION collect_examples()
 RETURNS example_result
@@ -58,6 +90,14 @@ LANGUAGE sql
 STABLE
 AS $$ SELECT ARRAY(SELECT e FROM example e)
 $$;
+
+CREATE OR REPLACE FUNCTION has_archive(
+    r archive_result
+)
+RETURNS boolean
+LANGUAGE sql
+VOLATILE
+RETURN ((r).row_data.result IS NOT NULL);
 
 CREATE OR REPLACE PROCEDURE consume_examples(
     IN r example_result

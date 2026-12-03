@@ -9,6 +9,12 @@ CREATE TYPE example_result AS (
     rows example[]
 );
 
+-- Issue #705: an existing composite gains an attribute of the new row type.
+CREATE TYPE replay_result AS (
+    rows example[],
+    label text
+);
+
 -- A function returning the composite waits for it as well.
 CREATE FUNCTION collect_examples() RETURNS example_result
     LANGUAGE sql STABLE
@@ -37,3 +43,27 @@ CREATE FUNCTION check_payload(p payload) RETURNS boolean
 CREATE TABLE holder (
     p payload CHECK (check_payload(p))
 );
+
+-- The holder row type is created in the second table batch. The reader needs
+-- the new attribute before it can be used by the new table's default.
+CREATE TYPE holder_result AS (row_data holder);
+
+CREATE FUNCTION has_holder(r holder_result) RETURNS boolean
+    LANGUAGE sql
+    RETURN (r).row_data IS NOT NULL;
+
+CREATE TABLE holder_audit (
+    present boolean DEFAULT has_holder(NULL::holder_result)
+);
+
+-- This table waits for example_result. Its row type is available only after
+-- the third table batch, and the attribute changes type in place.
+CREATE TABLE "replay.archive" (
+    result example_result
+);
+
+CREATE TYPE archive_result AS (row_data "replay.archive");
+
+CREATE FUNCTION has_archive(r archive_result) RETURNS boolean
+    LANGUAGE sql
+    RETURN ((r).row_data).result IS NOT NULL;
