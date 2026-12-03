@@ -55,7 +55,11 @@ func TestGeneratedExpressionChange_VersionGate(t *testing.T) {
 	newIR := generatedColumnIR("(a * 2)")
 
 	for _, version := range []int{0, 17, 18} {
-		got := migrationSQL(GenerateMigrationForTarget(oldIR, newIR, "public", version))
+		diffs, err := GenerateMigrationForTarget(oldIR, newIR, "public", version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := migrationSQL(diffs)
 		want := "ALTER TABLE metrics ALTER COLUMN doubled SET EXPRESSION AS ((a * 2));\n"
 		if got != want {
 			t.Errorf("version %d: got\n%s\nwant\n%s", version, got, want)
@@ -63,7 +67,11 @@ func TestGeneratedExpressionChange_VersionGate(t *testing.T) {
 	}
 
 	for _, version := range []int{14, 16} {
-		got := migrationSQL(GenerateMigrationForTarget(oldIR, newIR, "public", version))
+		diffs, err := GenerateMigrationForTarget(oldIR, newIR, "public", version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := migrationSQL(diffs)
 		want := strings.Join([]string{
 			"ALTER TABLE metrics DROP COLUMN doubled;",
 			"ALTER TABLE metrics ADD COLUMN doubled integer GENERATED ALWAYS AS ((a * 2)) STORED;",
@@ -74,5 +82,50 @@ func TestGeneratedExpressionChange_VersionGate(t *testing.T) {
 		if got != want {
 			t.Errorf("version %d: got\n%s\nwant\n%s", version, got, want)
 		}
+	}
+}
+
+func TestAddedPartitionGeneratedExpression_VersionGate(t *testing.T) {
+	withPartition := func(expr string, hasGeneratedColumn bool) *ir.IR {
+		schema := generatedColumnIR("(a * 2)")
+		tables := schema.Schemas["public"].Tables
+		parent := tables["metrics"]
+		parent.IsPartitioned = true
+		child := generatedColumnIR(expr).Schemas["public"].Tables["metrics"]
+		child.Name = "metrics_low"
+		child.PartitionOf = "metrics"
+		child.PartitionBound = "FOR VALUES FROM (0) TO (100)"
+		tables[child.Name] = child
+		for _, table := range tables {
+			table.Indexes = nil
+			if !hasGeneratedColumn {
+				table.Columns = table.Columns[:1]
+			}
+		}
+		return schema
+	}
+
+	oldIR := withPartition("(a * 2)", false)
+	newIR := withPartition("(a * 3)", true)
+	if _, err := GenerateMigrationForTarget(oldIR, newIR, "public", 16); err == nil || !strings.Contains(err.Error(), "public.metrics_low.doubled") {
+		t.Fatalf("expected a PostgreSQL 16 error for metrics_low.doubled, got %v", err)
+	}
+	diffs, err := GenerateMigrationForTarget(oldIR, newIR, "public", 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ALTER TABLE metrics ADD COLUMN doubled integer GENERATED ALWAYS AS ((a * 2)) STORED;\n" +
+		"ALTER TABLE ONLY metrics_low ALTER COLUMN doubled SET EXPRESSION AS ((a * 3));\n"
+	if got := migrationSQL(diffs); got != want {
+		t.Errorf("PostgreSQL 17: got\n%s\nwant\n%s", got, want)
+	}
+
+	diffs, err = GenerateMigrationForTarget(oldIR, withPartition("(a * 2)", true), "public", 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "ALTER TABLE metrics ADD COLUMN doubled integer GENERATED ALWAYS AS ((a * 2)) STORED;\n"
+	if got := migrationSQL(diffs); got != want {
+		t.Errorf("PostgreSQL 16 with the parent's expression: got\n%s\nwant\n%s", got, want)
 	}
 }

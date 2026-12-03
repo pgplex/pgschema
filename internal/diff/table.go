@@ -237,19 +237,51 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 	}
 
 	// Find added columns
+	partitionSource := partitionColumnSource(oldTable, newTable, oldTables, newTables)
+	partitionParent := newTables[partitionParentKey(newTable)]
 	for name, column := range newColumns {
-		if _, exists := oldColumns[name]; !exists {
-			if fromRetainedParent(newTables, newTable, column) {
-				// The parent adds it; only a comment is the child's own, and
-				// the parent's diff re-applies the DEFAULT and NOT NULL
-				if column.Comment != "" {
-					arrived := *column
-					arrived.Comment = ""
-					diff.ModifiedColumns = append(diff.ModifiedColumns, &ColumnDiff{Old: &arrived, New: column, Inherited: true})
-				}
-				continue
+		if _, exists := oldColumns[name]; exists {
+			continue
+		}
+		if fromRetainedParent(newTables, newTable, column) {
+			// The parent adds it; only a comment is the child's own, and
+			// the parent's diff re-applies the DEFAULT and NOT NULL
+			if column.Comment != "" {
+				arrived := *column
+				arrived.Comment = ""
+				diff.ModifiedColumns = append(diff.ModifiedColumns, &ColumnDiff{Old: &arrived, New: column, Inherited: true})
 			}
-			diff.AddedColumns = append(diff.AddedColumns, column)
+			continue
+		}
+
+		diff.AddedColumns = append(diff.AddedColumns, column)
+		if partitionSource == nil {
+			continue
+		}
+		sourceColumn := findColumn(partitionSource, name)
+		if sourceColumn == nil {
+			continue
+		}
+		if diff.PartitionAddedColumns == nil {
+			diff.PartitionAddedColumns = make(map[string]bool)
+		}
+		diff.PartitionAddedColumns[name] = true
+
+		arrived := *sourceColumn
+		// NOT NULL changes recurse from intermediate parents too. Defaults
+		// are local, so compare against the column as added by the source.
+		if parentColumn := findColumn(partitionParent, name); parentColumn != nil {
+			arrived.IsNullable = parentColumn.IsNullable
+		}
+		// The added-column pass emits the partition's comment.
+		arrived.Comment = column.Comment
+		if inheritedColumnChanged(&arrived, column) {
+			diff.ModifiedColumns = append(diff.ModifiedColumns, &ColumnDiff{
+				Old:                    &arrived,
+				New:                    column,
+				Inherited:              true,
+				AddedByPartitionParent: true,
+			})
 		}
 	}
 
@@ -1559,6 +1591,10 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 
 	// Add new columns - already sorted by the Diff operation
 	for _, column := range td.AddedColumns {
+		if td.PartitionAddedColumns[column.Name] {
+			continue
+		}
+
 		// Check if column is part of any primary key constraint for NOT NULL handling
 		isPartOfAnyPK := false
 		for _, constraint := range td.AddedConstraints {

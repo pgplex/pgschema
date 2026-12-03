@@ -92,7 +92,10 @@ func generateRewrite(d diff.Diff, newlyCreatedTables map[string]bool, newlyCreat
 				// Check if this is a NOT NULL addition AND this specific statement is for SET NOT NULL
 				// Multiple statements can be generated from the same ColumnDiff (e.g., SET NOT NULL + SET DEFAULT),
 				// so we must only rewrite the statement that actually contains SET NOT NULL
-				if columnDiff.Old.IsNullable && !columnDiff.New.IsNullable {
+				// Keep a new partition column and its overrides together. An
+				// isolated validation could commit ADD COLUMN or a DETACH
+				// earlier in the same group before the override succeeds.
+				if !columnDiff.AddedByPartitionParent && columnDiff.Old.IsNullable && !columnDiff.New.IsNullable {
 					// Verify this diff's SQL actually contains SET NOT NULL
 					for _, stmt := range d.Statements {
 						if strings.Contains(stmt.SQL, "SET NOT NULL") {

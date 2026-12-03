@@ -663,6 +663,7 @@ func topologicallySortFunctions(functions []*ir.Function) []*ir.Function {
 // Tables with added UNIQUE/PK constraints that are referenced by other tables' added FKs
 // will come before those tables
 //
+// Changes to a partition gaining a column also follow the parent.
 // tables keys every table of the desired state by schema.name; it resolves an
 // inheritance child's nearest modified ancestors through parents that have no
 // changes of their own (see inherit.go).
@@ -685,9 +686,8 @@ func topologicallySortModifiedTables(tableDiffs []*tableDiff, tables map[string]
 		insertionOrder = append(insertionOrder, key)
 	}
 
-	// Build dependency graph based on added constraints. Inheritance edges
-	// are hard: a cycle through a foreign key is broken by postponing the
-	// foreign key, never by moving a child's changes before its parent's.
+	// Parent-child edges are hard: a cycle through a foreign key is broken
+	// by postponing the foreign key, so the parent still changes first.
 	inDegree := make(map[string]int)
 	hardInDegree := make(map[string]int)
 	adjList := make(map[string][]string)
@@ -705,9 +705,14 @@ func topologicallySortModifiedTables(tableDiffs []*tableDiff, tables map[string]
 
 	// Build edges: if tableA adds a FK to tableB's newly-added UNIQUE/PK, add edge tableB -> tableA
 	for keyA, tdA := range tableDiffMap {
-		// An inheritance child's changes follow its ancestors': a child-local
-		// object may need a column an ancestor is adding (see inherit.go)
-		for _, keyB := range nearestModifiedAncestors(tdA.Table, tableDiffMap, tables) {
+		// A child-local object may need a column an ancestor is adding.
+		ancestors := nearestModifiedAncestors(tdA.Table, tableDiffMap, tables)
+		if len(tdA.PartitionAddedColumns) > 0 {
+			if parentKey := partitionParentKey(tdA.Table); tableDiffMap[parentKey] != nil {
+				ancestors = append(ancestors, parentKey)
+			}
+		}
+		for _, keyB := range ancestors {
 			if keyA != keyB {
 				adjList[keyB] = append(adjList[keyB], keyA)
 				inDegree[keyA]++

@@ -524,6 +524,9 @@ type tableDiff struct {
 	AddedConstraints    []*ir.Constraint
 	DroppedConstraints  []*ir.Constraint
 	ModifiedConstraints []*ConstraintDiff
+	// PartitionAddedColumns identifies additions propagated from a parent.
+	// Keep them in AddedColumns so dependent objects wait for them to exist.
+	PartitionAddedColumns map[string]bool
 	// ConstraintCommentChanges lists constraints whose only change is their
 	// comment; they keep their definition and get COMMENT ON CONSTRAINT (#674).
 	ConstraintCommentChanges []*ConstraintDiff
@@ -576,10 +579,12 @@ type tableDiff struct {
 type ColumnDiff struct {
 	Old *ir.Column
 	New *ir.Column
-	// Inherited is set when the column comes from an inheritance parent the
-	// child keeps: only its DEFAULT, NOT NULL and generation expression are
-	// changed, the default with ALTER TABLE ONLY (see inherit.go).
+	// Inherited marks columns supplied by a retained ancestor. The child can
+	// change the DEFAULT, NOT NULL, or generation expression.
 	Inherited bool
+	// AddedByPartitionParent marks overrides on a column added by a partition's
+	// ancestor during the same migration.
+	AddedByPartitionParent bool
 }
 
 // ConstraintDiff represents changes to a constraint
@@ -622,11 +627,19 @@ func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
 
 // GenerateMigrationForTarget is GenerateMigration for a target database whose
 // PostgreSQL major version is known (0 if unknown, treated as a current
-// server). The version gates DDL that only newer servers accept, such as
-// ALTER COLUMN ... SET EXPRESSION AS (PostgreSQL 17+); older targets get a
-// version-portable equivalent instead (issue #591).
-func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, targetMajorVersion int) []Diff {
-	return generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+// server). It uses portable DDL when available and reports unsupported
+// changes such as partition generation-expression overrides before PG17.
+func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, targetMajorVersion int) ([]Diff, error) {
+	diffs := generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+	if targetMajorVersion > 0 && targetMajorVersion < 17 {
+		for _, d := range diffs {
+			column, ok := d.Source.(*ColumnDiff)
+			if ok && column.AddedByPartitionParent && generatedExpr(column.Old) != generatedExpr(column.New) {
+				return nil, fmt.Errorf("cannot set the generation expression of newly added partition column %s on PostgreSQL %d: SET EXPRESSION AS requires PostgreSQL 17 or later", d.Path, targetMajorVersion)
+			}
+		}
+	}
+	return diffs, nil
 }
 
 // GenerateMigrationWithOptions is like GenerateMigration, but when qualifySchema is
@@ -800,6 +813,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	}
 
 	// Find modified tables
+	partitionAddedColumns := make(map[string]map[string]bool)
 	for key, newTable := range newTables {
 		if oldTable, exists := oldTables[key]; exists {
 			// Skip table structure changes for external tables, but still process triggers
@@ -826,6 +840,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 					}
 					if tableDiff.InheritsChanged {
 						tableDiff.reconcileConstraintsForInherit(oldTable, newTables)
+					}
+					if len(tableDiff.PartitionAddedColumns) > 0 {
+						partitionAddedColumns[key] = tableDiff.PartitionAddedColumns
 					}
 					diff.modifiedTables = append(diff.modifiedTables, tableDiff)
 				}
@@ -1457,12 +1474,13 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	for _, key := range seqKeys {
 		seq := newSequences[key]
 		if _, exists := oldSequences[key]; !exists {
-			// Skip sequences created implicitly by a new SERIAL column
-			// (CREATE TABLE ... SERIAL). If the column already exists, we need
-			// to create the sequence explicitly for ALTER COLUMN to use.
-			if isSerialSequence(newTables, seq) && !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
-				// Sequence is created implicitly by CREATE TABLE (SERIAL). Emit its
-				// comment separately after all tables are created.
+			// A partition column supplied by an ancestor only gets a local
+			// DEFAULT, so its sequence must be created explicitly. An existing
+			// owner column also needs an explicit sequence for ALTER COLUMN.
+			suppliedByParent := partitionAddedColumns[seq.Schema+"."+seq.OwnedByTable][seq.OwnedByColumn]
+			if !suppliedByParent && isSerialSequence(newTables, seq) && !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
+				// The new SERIAL column creates the sequence. Emit its comment
+				// separately after the column exists.
 				if seq.Comment != "" {
 					diff.addedSerialSeqComments = append(diff.addedSerialSeqComments, seq)
 				}
