@@ -26,6 +26,24 @@ ALTER TABLE orders ALTER COLUMN total TYPE numeric(12,2);
 
 ALTER TABLE orders ALTER COLUMN note TYPE varchar(100);
 
+DROP VIEW IF EXISTS customer_ids RESTRICT;
+
+DROP VIEW IF EXISTS customer_names RESTRICT;
+
+DROP VIEW IF EXISTS customer_count RESTRICT;
+
+DROP MATERIALIZED VIEW IF EXISTS customer_count_mv RESTRICT;
+
+CREATE OR REPLACE VIEW customer_count AS
+ SELECT 0::bigint AS n;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS customer_count_mv AS
+ SELECT count(name) AS n
+   FROM customers;
+
+CREATE OR REPLACE VIEW customer_ids AS
+ SELECT 0::bigint AS id;
+
 CREATE OR REPLACE VIEW invoice_line_amounts AS
  SELECT amount
    FROM invoice_lines;
@@ -56,6 +74,11 @@ CREATE OR REPLACE VIEW order_totals_label AS
 CREATE MATERIALIZED VIEW IF NOT EXISTS order_totals_mv AS
  SELECT sum(total) AS total
    FROM orders;
+
+CREATE OR REPLACE VIEW customer_names AS
+ SELECT c.name
+   FROM customers c
+     CROSS JOIN customer_ids;
 
 CREATE OR REPLACE VIEW order_notes_upper AS
  SELECT id,

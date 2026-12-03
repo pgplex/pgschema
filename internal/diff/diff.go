@@ -3286,6 +3286,12 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 		generateModifyFunctionsSQL(functionsUnderViews, targetSchema, collector)
 	}
 
+	// A recreated view that a kept view reads only in its live definition is
+	// dropped below with the dependents its desired definition has, which
+	// misses that view and makes the RESTRICT drop fail. Drop such views here
+	// with everything that reads them in the database instead (#707).
+	d.preDropViewsWithDependents(d.recreatedViewsWithLiveOnlyReaders(dependentViewsCtx, preDroppedViews), targetSchema, collector, preDroppedViews)
+
 	// Modify views - pass preDroppedViews to skip DROP for already-dropped views
 	generateModifyViewsSQL(d.modifiedViews, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
 
@@ -3586,6 +3592,36 @@ func collectRecreatedViewKeys(allNewViews, allOldViews map[string]*ir.View, modi
 		}
 	}
 	return keys
+}
+
+// recreatedViewsWithLiveOnlyReaders returns the old definitions of the views
+// marked RequiresRecreate, and not dropped yet, that a kept view not dropped
+// yet reads in its live definition without being among their dependents in
+// dependentViewsCtx.
+func (d *ddlDiff) recreatedViewsWithLiveOnlyReaders(dependentViewsCtx *dependentViewsContext, preDropped map[string]bool) []*ir.View {
+	var roots []*ir.View
+	oldViewKeys := sortedKeys(d.allOldViews)
+	for _, vd := range d.modifiedViews {
+		rootKey := vd.Old.Schema + "." + vd.Old.Name
+		if !vd.RequiresRecreate || preDropped[rootKey] {
+			continue
+		}
+		dependents := make(map[string]bool)
+		for _, view := range dependentViewsCtx.GetDependents(vd.New.Schema + "." + vd.New.Name) {
+			dependents[view.Schema+"."+view.Name] = true
+		}
+		for _, key := range oldViewKeys {
+			if key == rootKey || dependents[key] || preDropped[key] || d.allNewViews[key] == nil {
+				continue
+			}
+			reader := d.allOldViews[key]
+			if viewDependsOnView(reader, vd.Old.Name) || viewDependsOnView(reader, rootKey) {
+				roots = append(roots, vd.Old)
+				break
+			}
+		}
+	}
+	return roots
 }
 
 // holdViewsReadingRecreatedViews moves the new views that read a view this

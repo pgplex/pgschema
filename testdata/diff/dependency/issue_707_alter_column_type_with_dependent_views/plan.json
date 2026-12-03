@@ -3,7 +3,7 @@
   "pgschema_version": "2.0.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
-    "hash": "89425a1507f5ec41e3ca75e0518110bd073ae1dcb00eeb707585d49406aaa3f1"
+    "hash": "761ff5695de3ca629a7ca92942d52193f8da0ef90c6c1ba2765068e08400ec26"
   },
   "groups": [
     {
@@ -93,6 +93,48 @@
           "path": "public.orders.note"
         },
         {
+          "sql": "DROP VIEW IF EXISTS customer_ids RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.customer_ids"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS customer_names RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.customer_names"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS customer_count RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.customer_count"
+        },
+        {
+          "sql": "DROP MATERIALIZED VIEW IF EXISTS customer_count_mv RESTRICT;",
+          "type": "materialized_view",
+          "operation": "recreate",
+          "path": "public.customer_count_mv"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW customer_count AS\n SELECT 0::bigint AS n;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.customer_count"
+        },
+        {
+          "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS customer_count_mv AS\n SELECT count(name) AS n\n   FROM customers;",
+          "type": "materialized_view",
+          "operation": "create",
+          "path": "public.customer_count_mv"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW customer_ids AS\n SELECT 0::bigint AS id;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.customer_ids"
+        },
+        {
           "sql": "CREATE OR REPLACE VIEW invoice_line_amounts AS\n SELECT amount\n   FROM invoice_lines;",
           "type": "view",
           "operation": "create",
@@ -139,6 +181,12 @@
           "type": "materialized_view",
           "operation": "create",
           "path": "public.order_totals_mv"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW customer_names AS\n SELECT c.name\n   FROM customers c\n     CROSS JOIN customer_ids;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.customer_names"
         },
         {
           "sql": "CREATE OR REPLACE VIEW order_notes_upper AS\n SELECT id,\n    upper(note::text) AS note\n   FROM order_notes;",

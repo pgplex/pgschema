@@ -45,3 +45,11 @@ CREATE TABLE invoice_lines (
 ) INHERITS (invoices);
 
 CREATE VIEW invoice_line_amounts AS SELECT amount FROM invoice_lines;
+
+CREATE VIEW customer_ids AS SELECT 0::bigint AS id;
+
+CREATE VIEW customer_names AS SELECT c.name FROM customers c CROSS JOIN customer_ids;
+
+CREATE MATERIALIZED VIEW customer_count_mv AS SELECT count(name) AS n FROM customers;
+
+CREATE VIEW customer_count AS SELECT 0::bigint AS n;
