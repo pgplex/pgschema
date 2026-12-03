@@ -1760,10 +1760,13 @@ CREATE AGGREGATE group_concat(text) (
     STYPE = text
 );
 
-CREATE AGGREGATE agg_debug_concat(text) (
+CREATE AGGREGATE "agg_debug_Concat (text)"(text) (
     SFUNC = _concat_step,
     STYPE = text
 );
+CREATE ROLE aggregate_reader;
+REVOKE EXECUTE ON FUNCTION "agg_debug_Concat (text)"(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION "agg_debug_Concat (text)"(text) TO aggregate_reader;
 `
 	if _, err := conn.Exec(setupSQL); err != nil {
 		t.Fatalf("Failed to create test schema: %v", err)
@@ -1798,15 +1801,14 @@ aggregates = ["agg_debug_*"]
 		if !strings.Contains(output, "CREATE AGGREGATE group_concat") {
 			t.Error("Dump should include group_concat (not ignored)")
 		}
-		if strings.Contains(output, "agg_debug_concat") {
-			t.Error("Dump should not include agg_debug_concat (ignored by [ignore] aggregates patterns)")
+		if strings.Contains(output, "agg_debug_Concat") {
+			t.Error("Dump should not include the ignored aggregate or its ACLs")
 		}
 	})
 
 	t.Run("plan", func(t *testing.T) {
 		// Desired schema declares only the managed aggregate and its function.
-		// Without the ignore, the plan would emit DROP AGGREGATE agg_debug_concat;
-		// with the ignore it should not reference it.
+		// The plan should omit the ignored aggregate.
 		schemaSQL := `
 CREATE FUNCTION _concat_step(text, text) RETURNS text
     LANGUAGE sql IMMUTABLE
@@ -1825,8 +1827,8 @@ CREATE AGGREGATE group_concat(text) (
 
 		output := executeIgnorePlanCommand(t, containerInfo, schemaFile)
 
-		if strings.Contains(output, "agg_debug_concat") {
-			t.Errorf("Plan should not reference agg_debug_concat (ignored); got: %s", output)
+		if strings.Contains(output, "agg_debug_Concat") {
+			t.Errorf("Plan should omit the ignored aggregate, got: %s", output)
 		}
 	})
 }

@@ -2817,15 +2817,15 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 		objectType := row.ObjectType.String
 		privilegeType := row.PrivilegeType.String
 
-		// FUNCTION/PROCEDURE object_name is rendered by pg_get_function_identity_arguments
-		// directly in SQL (see GetPrivilegesForSchema), so it never goes through
+		// Routine privilege signatures are rendered directly in SQL (see
+		// GetPrivilegesForSchema), so they never go through
 		// stripSameSchemaPrefix the way parseParametersFromSignature does. Strip it
 		// here too: routine's own schema always, plus managedSchema's extension-member
 		// types specifically (stripExtensionMemberTypeQualifiers is itself scoped to
 		// managedSchema - see its comment and stripSameSchemaPrefix's for why a
 		// genuinely cross-schema or non-member privilege signature must keep its
 		// qualifier).
-		if objectType == "FUNCTION" || objectType == "PROCEDURE" {
+		if objectType == "FUNCTION" || objectType == "PROCEDURE" || objectType == "AGGREGATE" {
 			objectName = stripSchemaQualifiersKeeping(objectName, targetSchema, i.shadowedTypes)
 			objectName = i.stripExtensionMemberTypeQualifiers(objectName)
 		}
@@ -2856,8 +2856,8 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 
 		// Check for default PUBLIC grants that should be excluded
 		if grantee == "PUBLIC" {
-			if (objectType == "FUNCTION" || objectType == "PROCEDURE") && privilegeType == "EXECUTE" {
-				// Default PUBLIC EXECUTE on functions/procedures - skip
+			if (objectType == "FUNCTION" || objectType == "PROCEDURE" || objectType == "AGGREGATE") && privilegeType == "EXECUTE" {
+				// Skip default PUBLIC EXECUTE on routines.
 				continue
 			}
 			if objectType == "TYPE" && privilegeType == "USAGE" {
@@ -2892,6 +2892,8 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 			objType = PrivilegeObjectTypeSequence
 		case "FUNCTION":
 			objType = PrivilegeObjectTypeFunction
+		case "AGGREGATE":
+			objType = PrivilegeObjectTypeAggregate
 		case "PROCEDURE":
 			objType = PrivilegeObjectTypeProcedure
 		case "TYPE":
@@ -2921,7 +2923,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 		return privileges[i].Grantee < privileges[j].Grantee
 	})
 
-	// Now check for revoked default privileges (functions/procedures/types where PUBLIC has no access)
+	// Now check for revoked default privileges (routines/types where PUBLIC has no access)
 	revokedDefaults, err := i.buildRevokedDefaultPrivileges(ctx, targetSchema)
 	if err != nil {
 		return fmt.Errorf("failed to build revoked default privileges: %w", err)
@@ -2949,7 +2951,7 @@ func (i *Inspector) buildRevokedDefaultPrivileges(ctx context.Context, targetSch
 		objectName := row.ObjectName.String
 		objectType := row.ObjectType.String
 
-		if objectType == "FUNCTION" || objectType == "PROCEDURE" {
+		if objectType == "FUNCTION" || objectType == "PROCEDURE" || objectType == "AGGREGATE" {
 			objectName = i.stripSameSchemaPrefixFromList(objectName, targetSchema)
 		}
 
@@ -2961,7 +2963,7 @@ func (i *Inspector) buildRevokedDefaultPrivileges(ctx context.Context, targetSch
 		var objType PrivilegeObjectType
 		var privs []string
 		switch objectType {
-		case "FUNCTION", "PROCEDURE":
+		case "FUNCTION", "PROCEDURE", "AGGREGATE":
 			objType = PrivilegeObjectType(objectType)
 			privs = []string{"EXECUTE"}
 		case "TYPE":

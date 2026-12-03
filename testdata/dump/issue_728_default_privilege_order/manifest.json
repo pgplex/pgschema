@@ -1,0 +1,9 @@
+{
+  "name": "issue_728_default_privilege_order",
+  "description": "Default privileges must follow object creation and explicit privileges",
+  "source": "https://github.com/pgplex/pgschema/issues/728",
+  "notes": [
+    "Schema defaults grant privileges to anon, while individual objects withhold them",
+    "Dump replay must preserve both withheld privileges and retained default grants"
+  ]
+}
