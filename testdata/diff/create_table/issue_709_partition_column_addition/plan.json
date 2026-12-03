@@ -1,0 +1,82 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "012afc211485c7b733c97268e499d868635aca3eeb49ddeb38a385fc76d41d37"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE events DETACH PARTITION events_2026_03;",
+          "type": "table.partition",
+          "operation": "detach",
+          "path": "public.events_2026_03"
+        },
+        {
+          "sql": "ALTER TABLE events ADD COLUMN payload text;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.events.payload"
+        },
+        {
+          "sql": "ALTER TABLE archive ADD CONSTRAINT archive_payload_not_null NOT NULL payload NOT VALID;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.archive.payload"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE archive VALIDATE CONSTRAINT archive_payload_not_null;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.archive.payload"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE ONLY archive ALTER COLUMN payload SET DEFAULT 'archive';",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.archive.payload"
+        },
+        {
+          "sql": "COMMENT ON COLUMN archive_early.payload IS 'Archived event payload';",
+          "type": "table.column.comment",
+          "operation": "create",
+          "path": "public.archive_early.payload"
+        },
+        {
+          "sql": "ALTER TABLE ONLY archive_early ALTER COLUMN payload SET DEFAULT 'archive';",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.archive_early.payload"
+        },
+        {
+          "sql": "ALTER TABLE events_2026_03 ADD COLUMN payload text;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.events_2026_03.payload"
+        },
+        {
+          "sql": "ALTER TABLE events ATTACH PARTITION events_2026_03 FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');",
+          "type": "table.partition",
+          "operation": "attach",
+          "path": "public.events_2026_03"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW archived_payloads AS\n SELECT payload\n   FROM archive_early;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.archived_payloads"
+        }
+      ]
+    }
+  ]
+}

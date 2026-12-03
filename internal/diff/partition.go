@@ -75,6 +75,23 @@ func partitionChanged(oldTable, newTable *ir.Table) bool {
 		oldTable.PartitionBound != newTable.PartitionBound
 }
 
+// partitionColumnSource returns the ancestor that supplies newly added columns
+// to a partition. Follow only links that remain attached during ALTER TABLE.
+// If a partition is detached to change its parent or bound, it adds its own
+// columns before ATTACH, which also supplies them to any children it keeps.
+func partitionColumnSource(oldTable, newTable *ir.Table, oldTables, newTables map[string]*ir.Table) *ir.Table {
+	var source *ir.Table
+	for oldTable.PartitionOf != "" && !partitionChanged(oldTable, newTable) {
+		parentKey := partitionParentKey(newTable)
+		oldTable, newTable = oldTables[parentKey], newTables[parentKey]
+		if oldTable == nil || newTable == nil || oldTable.IsExternal || newTable.IsExternal {
+			return nil
+		}
+		source = newTable
+	}
+	return source
+}
+
 // diffPartition records a changed partition parent or bound on the diff.
 func diffPartition(diff *tableDiff, oldTable, newTable *ir.Table) {
 	if !partitionChanged(oldTable, newTable) {

@@ -1,0 +1,49 @@
+Plan: 1 to add, 4 to modify.
+
+Summary by type:
+  tables: 4 to modify
+  views: 1 to add
+
+Tables:
+  ~ archive
+    ~ payload (column)
+  ~ archive_early
+    ~ payload (column)
+    + payload (column.comment)
+  ~ events
+    + payload (column)
+  ~ events_2026_03
+    + payload (column)
+    ~ events_2026_03 (detach partition)
+    ~ events_2026_03 (attach partition)
+
+Views:
+  + archived_payloads
+
+DDL to be executed:
+--------------------------------------------------
+
+-- Transaction Group #1
+ALTER TABLE events DETACH PARTITION events_2026_03;
+
+ALTER TABLE events ADD COLUMN payload text;
+
+ALTER TABLE archive ADD CONSTRAINT archive_payload_not_null NOT NULL payload NOT VALID;
+
+-- Transaction Group #2
+ALTER TABLE archive VALIDATE CONSTRAINT archive_payload_not_null;
+
+-- Transaction Group #3
+ALTER TABLE ONLY archive ALTER COLUMN payload SET DEFAULT 'archive';
+
+COMMENT ON COLUMN archive_early.payload IS 'Archived event payload';
+
+ALTER TABLE ONLY archive_early ALTER COLUMN payload SET DEFAULT 'archive';
+
+ALTER TABLE events_2026_03 ADD COLUMN payload text;
+
+ALTER TABLE events ATTACH PARTITION events_2026_03 FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
+
+CREATE OR REPLACE VIEW archived_payloads AS
+ SELECT payload
+   FROM archive_early;

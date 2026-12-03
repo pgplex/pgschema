@@ -524,6 +524,9 @@ type tableDiff struct {
 	AddedConstraints    []*ir.Constraint
 	DroppedConstraints  []*ir.Constraint
 	ModifiedConstraints []*ConstraintDiff
+	// PartitionAddedColumns identifies additions propagated from a parent.
+	// Keep them in AddedColumns so dependent objects wait for them to exist.
+	PartitionAddedColumns map[string]bool
 	// ConstraintCommentChanges lists constraints whose only change is their
 	// comment; they keep their definition and get COMMENT ON CONSTRAINT (#674).
 	ConstraintCommentChanges []*ConstraintDiff
