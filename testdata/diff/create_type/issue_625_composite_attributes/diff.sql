@@ -36,10 +36,6 @@ $$;
 CREATE DOMAIN positive_int AS integer
   CONSTRAINT positive_int_check CHECK (is_positive(VALUE));
 
-CREATE DOMAIN region_row AS region;
-
-ALTER TYPE example_input ADD ATTRIBUTE region region_row;
-
 ALTER TYPE example_input ADD ATTRIBUTE quantity positive_int;
 
 CREATE OR REPLACE FUNCTION get_quantity(
@@ -49,6 +45,10 @@ RETURNS integer
 LANGUAGE sql
 VOLATILE
 RETURN (p).quantity;
+
+CREATE DOMAIN region_row AS region;
+
+ALTER TYPE example_input ADD ATTRIBUTE region region_row;
 
 CREATE OR REPLACE FUNCTION has_region(
     p example_input

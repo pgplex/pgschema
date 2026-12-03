@@ -81,18 +81,6 @@
           "path": "public.positive_int"
         },
         {
-          "sql": "CREATE DOMAIN region_row AS region;",
-          "type": "domain",
-          "operation": "create",
-          "path": "public.region_row"
-        },
-        {
-          "sql": "ALTER TYPE example_input ADD ATTRIBUTE region region_row;",
-          "type": "type",
-          "operation": "alter",
-          "path": "public.example_input"
-        },
-        {
           "sql": "ALTER TYPE example_input ADD ATTRIBUTE quantity positive_int;",
           "type": "type",
           "operation": "alter",
@@ -103,6 +91,18 @@
           "type": "function",
           "operation": "create",
           "path": "public.get_quantity"
+        },
+        {
+          "sql": "CREATE DOMAIN region_row AS region;",
+          "type": "domain",
+          "operation": "create",
+          "path": "public.region_row"
+        },
+        {
+          "sql": "ALTER TYPE example_input ADD ATTRIBUTE region region_row;",
+          "type": "type",
+          "operation": "alter",
+          "path": "public.example_input"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION has_region(\n    p example_input\n)\nRETURNS boolean\nLANGUAGE sql\nVOLATILE\nRETURN ((p).region IS NOT NULL);",

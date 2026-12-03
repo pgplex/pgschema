@@ -98,8 +98,8 @@ const (
 )
 
 // planCompositeAttributeStages schedules each attribute after its type exists.
-// PostgreSQL appends new attributes, so each addition also waits for any
-// previous additions to the same composite.
+// PostgreSQL appends new attributes, so moving a row-typed addition keeps it
+// behind preceding additions and moves any that follow it along with it.
 func planCompositeAttributeStages(diffs []*typeDiff, earliest func(*ir.Type, *ir.TypeColumn) compositeAttributeStage) map[*ir.TypeColumn]compositeAttributeStage {
 	stages := make(map[*ir.TypeColumn]compositeAttributeStage)
 	for _, diff := range diffs {
@@ -111,11 +111,15 @@ func planCompositeAttributeStages(diffs []*typeDiff, earliest func(*ir.Type, *ir
 			oldAttrs[attr.Name] = true
 		}
 		lastAddition := afterEarlyTypes
+		rowTypeAdded := false
 		for _, attr := range diff.New.Columns {
 			stage := earliest(diff.New, attr)
 			if !oldAttrs[attr.Name] {
+				rowTypeAdded = rowTypeAdded || stage == afterFirstTables || stage == afterSecondTables || stage == afterThirdTables
 				lastAddition = max(stage, lastAddition)
-				stage = lastAddition
+				if rowTypeAdded {
+					stage = lastAddition
+				}
 			}
 			stages[attr] = stage
 		}
