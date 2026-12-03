@@ -580,9 +580,11 @@ type ColumnDiff struct {
 	Old *ir.Column
 	New *ir.Column
 	// Inherited is set when the column comes from an inheritance parent the
-	// child keeps: only its DEFAULT, NOT NULL and generation expression are
-	// changed, the default with ALTER TABLE ONLY (see inherit.go).
+	// child keeps: alter only the DEFAULT, NOT NULL and generation expression.
 	Inherited bool
+	// AddedByPartitionParent marks overrides on a column added by a partition's
+	// ancestor during the same migration.
+	AddedByPartitionParent bool
 }
 
 // ConstraintDiff represents changes to a constraint

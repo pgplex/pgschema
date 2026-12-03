@@ -2,9 +2,7 @@ ALTER TABLE events DETACH PARTITION events_2026_03;
 
 ALTER TABLE events ADD COLUMN payload text;
 
-ALTER TABLE archive ADD CONSTRAINT archive_payload_not_null NOT NULL payload NOT VALID;
-
-ALTER TABLE archive VALIDATE CONSTRAINT archive_payload_not_null;
+ALTER TABLE archive ALTER COLUMN payload SET NOT NULL;
 
 ALTER TABLE ONLY archive ALTER COLUMN payload SET DEFAULT 'archive';
 

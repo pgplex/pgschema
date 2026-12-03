@@ -23,17 +23,12 @@ Views:
 DDL to be executed:
 --------------------------------------------------
 
--- Transaction Group #1
 ALTER TABLE events DETACH PARTITION events_2026_03;
 
 ALTER TABLE events ADD COLUMN payload text;
 
-ALTER TABLE archive ADD CONSTRAINT archive_payload_not_null NOT NULL payload NOT VALID;
+ALTER TABLE archive ALTER COLUMN payload SET NOT NULL;
 
--- Transaction Group #2
-ALTER TABLE archive VALIDATE CONSTRAINT archive_payload_not_null;
-
--- Transaction Group #3
 ALTER TABLE ONLY archive ALTER COLUMN payload SET DEFAULT 'archive';
 
 COMMENT ON COLUMN archive_early.payload IS 'Archived event payload';

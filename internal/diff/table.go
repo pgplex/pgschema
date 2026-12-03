@@ -276,7 +276,12 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 		// The added-column pass emits the partition's comment.
 		arrived.Comment = column.Comment
 		if inheritedColumnChanged(&arrived, column) {
-			diff.ModifiedColumns = append(diff.ModifiedColumns, &ColumnDiff{Old: &arrived, New: column, Inherited: true})
+			diff.ModifiedColumns = append(diff.ModifiedColumns, &ColumnDiff{
+				Old:                    &arrived,
+				New:                    column,
+				Inherited:              true,
+				AddedByPartitionParent: true,
+			})
 		}
 	}
 
