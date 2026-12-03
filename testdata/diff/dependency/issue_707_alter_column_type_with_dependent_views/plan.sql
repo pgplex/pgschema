@@ -1,8 +1,12 @@
+DROP VIEW IF EXISTS order_totals_label RESTRICT;
+
 DROP VIEW IF EXISTS order_totals RESTRICT;
 
 DROP VIEW IF EXISTS order_notes_upper RESTRICT;
 
 DROP VIEW IF EXISTS order_notes RESTRICT;
+
+DROP VIEW IF EXISTS order_totals_mv_report RESTRICT;
 
 DROP MATERIALIZED VIEW order_totals_mv RESTRICT;
 
@@ -32,4 +36,17 @@ CREATE OR REPLACE VIEW order_notes_upper AS
     upper(note::text) AS note
    FROM order_notes;
 
+CREATE OR REPLACE VIEW order_totals_label AS
+ SELECT 0::numeric AS total;
+
+CREATE OR REPLACE VIEW order_totals_mv_report AS
+ SELECT total
+   FROM order_totals_mv;
+
+CREATE OR REPLACE VIEW order_totals_summary AS
+ SELECT total
+   FROM order_totals;
+
 GRANT SELECT ON TABLE order_totals TO PUBLIC;
+
+GRANT SELECT ON TABLE order_totals_label TO PUBLIC;

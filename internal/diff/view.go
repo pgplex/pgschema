@@ -1052,10 +1052,13 @@ func (ctx *dependentViewsContext) IsDependent(viewKey string) bool {
 // This includes transitive dependencies (views that depend on views that depend on the recreated view).
 // Handles both materialized views and regular views with RequiresRecreate (issue #308).
 // allViews contains all views from the new state (used for dependency analysis and recreation)
+// liveViews contains the views as they are in the database. A kept view whose
+// live definition reads a recreated view is a dependent even when its new one
+// no longer does: the live view blocks the RESTRICT drop all the same (#707).
 // modifiedViews contains the views being recreated
 // addedViews contains views that are newly added (not in old schema) - these should be excluded
 // because they will be created in the CREATE phase after recreated views
-func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedViews []*viewDiff, addedViews []*ir.View) *dependentViewsContext {
+func findDependentViewsForRecreatedViews(allViews, liveViews map[string]*ir.View, modifiedViews []*viewDiff, addedViews []*ir.View) *dependentViewsContext {
 	ctx := newDependentViewsContext()
 
 	// Build a set of added view keys to exclude from dependents
@@ -1083,15 +1086,14 @@ func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedV
 			if viewKey == recreatedViewKey {
 				continue
 			}
-			if viewDependsOnView(view, viewDiff.New.Name) ||
-				viewDependsOnView(view, viewDiff.New.Schema+"."+viewDiff.New.Name) {
+			if viewReadsView(view, liveViews, viewDiff.New) {
 				directDependents = append(directDependents, view)
 			}
 		}
 
 		// Find transitive dependencies (views that depend on the direct dependents)
 		// Also exclude added views from transitive search
-		allDependents := findTransitiveDependents(directDependents, allViews, addedViewKeys)
+		allDependents := findTransitiveDependents(directDependents, allViews, liveViews, addedViewKeys)
 
 		// Topologically sort the dependents so they can be dropped/recreated in correct order
 		sortedDependents := topologicallySortViews(allDependents)
@@ -1104,8 +1106,10 @@ func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedV
 
 // findTransitiveDependents finds all views that transitively depend on the given views.
 // Returns all dependents including the initial views, with no duplicates.
+// liveViews, when given, also counts a view as dependent when its live
+// definition reads the current one (see findDependentViewsForRecreatedViews).
 // excludeKeys contains view keys to exclude (e.g., newly added views)
-func findTransitiveDependents(initialViews []*ir.View, allViews map[string]*ir.View, excludeKeys map[string]bool) []*ir.View {
+func findTransitiveDependents(initialViews []*ir.View, allViews, liveViews map[string]*ir.View, excludeKeys map[string]bool) []*ir.View {
 	if len(initialViews) == 0 {
 		return nil
 	}
@@ -1144,8 +1148,7 @@ func findTransitiveDependents(initialViews []*ir.View, allViews map[string]*ir.V
 			}
 
 			// Check if this view depends on the current view (unqualified or schema-qualified)
-			if viewDependsOnView(view, current.Name) ||
-				viewDependsOnView(view, current.Schema+"."+current.Name) {
+			if viewReadsView(view, liveViews, current) {
 				visited[viewKey] = true
 				queue = append(queue, view)
 				result = append(result, view)
@@ -1154,6 +1157,16 @@ func findTransitiveDependents(initialViews []*ir.View, allViews map[string]*ir.V
 	}
 
 	return result
+}
+
+// viewReadsView reports whether view reads target, by name or schema-qualified
+// name, in its definition or in its live definition from liveViews (nil for
+// none).
+func viewReadsView(view *ir.View, liveViews map[string]*ir.View, target *ir.View) bool {
+	reads := func(v *ir.View) bool {
+		return v != nil && (viewDependsOnView(v, target.Name) || viewDependsOnView(v, target.Schema+"."+target.Name))
+	}
+	return reads(view) || reads(liveViews[view.Schema+"."+view.Name])
 }
 
 // sortModifiedViewsForProcessing sorts modifiedViews to ensure views

@@ -20,3 +20,11 @@ CREATE VIEW order_notes AS SELECT o.id, o.note, c.name FROM orders o JOIN custom
 CREATE VIEW order_notes_upper AS SELECT id, upper(note) AS note FROM order_notes;
 
 CREATE MATERIALIZED VIEW order_totals_mv AS SELECT sum(total) AS total FROM orders;
+
+CREATE VIEW order_totals_mv_report AS SELECT total FROM order_totals_mv;
+
+CREATE VIEW order_totals_label AS SELECT 0::numeric AS total;
+
+CREATE VIEW order_totals_summary AS SELECT total FROM order_totals;
+
+GRANT SELECT ON order_totals_label TO PUBLIC;

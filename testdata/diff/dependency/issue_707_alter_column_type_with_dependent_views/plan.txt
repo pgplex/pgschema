@@ -1,10 +1,10 @@
-Plan: 1 to add, 5 to modify.
+Plan: 3 to add, 7 to modify.
 
 Summary by type:
   tables: 1 to modify
-  views: 3 to modify
+  views: 1 to add, 5 to modify
   materialized views: 1 to modify
-  privileges: 1 to add
+  privileges: 2 to add
 
 Tables:
   ~ orders
@@ -16,21 +16,29 @@ Views:
   ~ order_notes_upper
   ~ order_totals
     + order_totals (comment)
+  ~ order_totals_label
+  ~ order_totals_mv_report
+  + order_totals_summary
 
 Materialized views:
   ~ order_totals_mv
 
 Privileges:
   + PUBLIC
+  + PUBLIC
 
 DDL to be executed:
 --------------------------------------------------
+
+DROP VIEW IF EXISTS order_totals_label RESTRICT;
 
 DROP VIEW IF EXISTS order_totals RESTRICT;
 
 DROP VIEW IF EXISTS order_notes_upper RESTRICT;
 
 DROP VIEW IF EXISTS order_notes RESTRICT;
+
+DROP VIEW IF EXISTS order_totals_mv_report RESTRICT;
 
 DROP MATERIALIZED VIEW order_totals_mv RESTRICT;
 
@@ -60,4 +68,17 @@ CREATE OR REPLACE VIEW order_notes_upper AS
     upper(note::text) AS note
    FROM order_notes;
 
+CREATE OR REPLACE VIEW order_totals_label AS
+ SELECT 0::numeric AS total;
+
+CREATE OR REPLACE VIEW order_totals_mv_report AS
+ SELECT total
+   FROM order_totals_mv;
+
+CREATE OR REPLACE VIEW order_totals_summary AS
+ SELECT total
+   FROM order_totals;
+
 GRANT SELECT ON TABLE order_totals TO PUBLIC;
+
+GRANT SELECT ON TABLE order_totals_label TO PUBLIC;
