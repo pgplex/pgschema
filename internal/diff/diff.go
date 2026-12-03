@@ -579,8 +579,8 @@ type tableDiff struct {
 type ColumnDiff struct {
 	Old *ir.Column
 	New *ir.Column
-	// Inherited is set when the column comes from an inheritance parent the
-	// child keeps: alter only the DEFAULT, NOT NULL and generation expression.
+	// Inherited marks columns supplied by a retained ancestor. The child can
+	// change the DEFAULT, NOT NULL, or generation expression.
 	Inherited bool
 	// AddedByPartitionParent marks overrides on a column added by a partition's
 	// ancestor during the same migration.
@@ -627,11 +627,19 @@ func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
 
 // GenerateMigrationForTarget is GenerateMigration for a target database whose
 // PostgreSQL major version is known (0 if unknown, treated as a current
-// server). The version gates DDL that only newer servers accept, such as
-// ALTER COLUMN ... SET EXPRESSION AS (PostgreSQL 17+); older targets get a
-// version-portable equivalent instead (issue #591).
-func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, targetMajorVersion int) []Diff {
-	return generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+// server). It uses portable DDL when available and reports unsupported
+// changes such as partition generation-expression overrides before PG17.
+func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, targetMajorVersion int) ([]Diff, error) {
+	diffs := generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+	if targetMajorVersion > 0 && targetMajorVersion < 17 {
+		for _, d := range diffs {
+			column, ok := d.Source.(*ColumnDiff)
+			if ok && column.AddedByPartitionParent && generatedExpr(column.Old) != generatedExpr(column.New) {
+				return nil, fmt.Errorf("cannot set the generation expression of newly added partition column %s on PostgreSQL %d: SET EXPRESSION AS requires PostgreSQL 17 or later", d.Path, targetMajorVersion)
+			}
+		}
+	}
+	return diffs, nil
 }
 
 // GenerateMigrationWithOptions is like GenerateMigration, but when qualifySchema is
