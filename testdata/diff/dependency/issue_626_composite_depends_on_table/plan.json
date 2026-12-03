@@ -3,7 +3,7 @@
   "pgschema_version": "2.0.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
-    "hash": "911457b78089dedc42cbc8e80d439ea5458b1447c23d4bd9689f7fd757e967d4"
+    "hash": "45c596d24f65f556b83f435ce434ff707604c95a880f7b148f6d2353cd9e4cc0"
   },
   "groups": [
     {
@@ -39,6 +39,12 @@
           "path": "public.replay_result"
         },
         {
+          "sql": "ALTER TYPE stored_result ALTER ATTRIBUTE row_data TYPE example;",
+          "type": "type",
+          "operation": "alter",
+          "path": "public.stored_result"
+        },
+        {
           "sql": "CREATE OR REPLACE FUNCTION check_payload(\n    p payload\n)\nRETURNS boolean\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT p.value IS NOT NULL\n$$;",
           "type": "function",
           "operation": "create",
@@ -49,6 +55,12 @@
           "type": "table",
           "operation": "create",
           "path": "public.holder"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS stored_results (\n    result stored_result\n);",
+          "type": "table",
+          "operation": "create",
+          "path": "public.stored_results"
         },
         {
           "sql": "ALTER TYPE holder_result ADD ATTRIBUTE row_data holder;",

@@ -100,31 +100,44 @@ const (
 // planCompositeAttributeStages schedules each attribute after its type exists.
 // PostgreSQL appends new attributes, so moving a row-typed addition keeps it
 // behind preceding additions and moves any that follow it along with it.
-func planCompositeAttributeStages(diffs []*typeDiff, earliest func(*ir.Type, *ir.TypeColumn) compositeAttributeStage) map[*ir.TypeColumn]compositeAttributeStage {
+// The second result gives the earliest table batch that can store each
+// composite whose attribute type changes after the first or second batch.
+func planCompositeAttributeStages(diffs []*typeDiff, earliest func(*ir.Type, *ir.TypeColumn) compositeAttributeStage) (map[*ir.TypeColumn]compositeAttributeStage, map[string]int) {
 	stages := make(map[*ir.TypeColumn]compositeAttributeStage)
+	storageBatches := make(map[string]int)
 	for _, diff := range diffs {
 		if diff.Old.Kind != ir.TypeKindComposite || diff.New.Kind != ir.TypeKindComposite {
 			continue
 		}
-		oldAttrs := make(map[string]bool, len(diff.Old.Columns))
+		oldAttrs := make(map[string]string, len(diff.Old.Columns))
 		for _, attr := range diff.Old.Columns {
-			oldAttrs[attr.Name] = true
+			oldAttrs[attr.Name] = attr.DataType
 		}
+		typeKey := typeGraphKey(diff.New.Schema, diff.New.Name)
 		lastAddition := afterEarlyTypes
 		rowTypeAdded := false
 		for _, attr := range diff.New.Columns {
 			stage := earliest(diff.New, attr)
-			if !oldAttrs[attr.Name] {
+			if oldType, exists := oldAttrs[attr.Name]; !exists {
 				rowTypeAdded = rowTypeAdded || stage == afterFirstTables || stage == afterSecondTables || stage == afterThirdTables
 				lastAddition = max(stage, lastAddition)
 				if rowTypeAdded {
 					stage = lastAddition
 				}
+			} else if oldType != attr.DataType {
+				// PostgreSQL rejects a type change once a table column
+				// stores the composite.
+				switch stage {
+				case afterFirstTables:
+					storageBatches[typeKey] = max(storageBatches[typeKey], 1)
+				case afterSecondTables:
+					storageBatches[typeKey] = 2
+				}
 			}
 			stages[attr] = stage
 		}
 	}
-	return stages
+	return stages, storageBatches
 }
 
 // generateModifyCompositesSQL generates the ALTER TYPE ... ADD ATTRIBUTE and

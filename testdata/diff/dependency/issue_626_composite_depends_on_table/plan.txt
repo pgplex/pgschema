@@ -1,10 +1,10 @@
-Plan: 12 to add, 4 to modify.
+Plan: 13 to add, 5 to modify.
 
 Summary by type:
-  types: 2 to add, 4 to modify
+  types: 2 to add, 5 to modify
   functions: 4 to add
   procedures: 1 to add
-  tables: 5 to add
+  tables: 6 to add
 
 Types:
   ~ archive_result
@@ -13,6 +13,7 @@ Types:
   + payload
   ~ replay_result
   ~ replay_result
+  ~ stored_result
 
 Functions:
   + check_payload
@@ -28,6 +29,7 @@ Tables:
   + holder
   + holder_audit
   + archive
+  + stored_results
   + text
 
 DDL to be executed:
@@ -48,6 +50,8 @@ ALTER TYPE replay_result ADD ATTRIBUTE rows example[];
 
 ALTER TYPE replay_result ADD ATTRIBUTE label text;
 
+ALTER TYPE stored_result ALTER ATTRIBUTE row_data TYPE example;
+
 CREATE OR REPLACE FUNCTION check_payload(
     p payload
 )
@@ -60,6 +64,10 @@ $$;
 CREATE TABLE IF NOT EXISTS holder (
     p payload,
     CONSTRAINT holder_p_check CHECK (check_payload(p))
+);
+
+CREATE TABLE IF NOT EXISTS stored_results (
+    result stored_result
 );
 
 ALTER TYPE holder_result ADD ATTRIBUTE row_data holder;

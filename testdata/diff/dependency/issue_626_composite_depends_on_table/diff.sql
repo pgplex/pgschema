@@ -13,6 +13,8 @@ ALTER TYPE replay_result ADD ATTRIBUTE rows example[];
 
 ALTER TYPE replay_result ADD ATTRIBUTE label text;
 
+ALTER TYPE stored_result ALTER ATTRIBUTE row_data TYPE example;
+
 CREATE OR REPLACE FUNCTION check_payload(
     p payload
 )
@@ -25,6 +27,10 @@ $$;
 CREATE TABLE IF NOT EXISTS holder (
     p payload,
     CONSTRAINT holder_p_check CHECK (check_payload(p))
+);
+
+CREATE TABLE IF NOT EXISTS stored_results (
+    result stored_result
 );
 
 ALTER TYPE holder_result ADD ATTRIBUTE row_data holder;

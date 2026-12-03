@@ -2646,13 +2646,14 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 				batches[key] = max(batches[key], batches[parent.Schema+"."+parent.Name])
 			}
 		}
-		attributeStages = planCompositeAttributeStages(d.modifiedTypes, attributeStage)
+		var storageBatches map[string]int
+		attributeStages, storageBatches = planCompositeAttributeStages(d.modifiedTypes, attributeStage)
 		// A new table whose default or CHECK calls a function reading one of
 		// these attributes must wait for that function and its callees.
 		lateAttributes := deferredCompositeAttributes(d.modifiedTypes, func(_ *ir.Type, attr *ir.TypeColumn) bool {
 			return attributeStages[attr] == afterSecondTables || attributeStages[attr] == afterTableTypes
 		})
-		if len(lateAttributes) == 0 {
+		if len(lateAttributes) == 0 && len(storageBatches) == 0 {
 			break
 		}
 		var readers, otherFunctions []*ir.Function
@@ -2668,8 +2669,17 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 		promoted := false
 		for _, table := range d.addedTables {
 			key := table.Schema + "." + table.Name
-			if batches[key] < 2 && tableReferencesNewFunction(table, readerLookup) {
-				batches[key] = 2
+			batch := batches[key]
+			if batch < 2 && tableReferencesNewFunction(table, readerLookup) {
+				batch = 2
+			}
+			if len(storageBatches) > 0 {
+				for _, col := range table.Columns {
+					batch = max(batch, storageBatches[extractTypeName(col.DataType, "")])
+				}
+			}
+			if batch > batches[key] {
+				batches[key] = batch
 				promoted = true
 			}
 		}

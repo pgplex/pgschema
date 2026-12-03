@@ -15,6 +15,11 @@ CREATE TYPE replay_result AS (
     label text
 );
 
+-- PostgreSQL requires the attribute type change before the first table
+-- column that stores the composite.
+CREATE TYPE stored_result AS (row_data example);
+CREATE TABLE stored_results (result stored_result);
+
 -- A function returning the composite waits for it as well.
 CREATE FUNCTION collect_examples() RETURNS example_result
     LANGUAGE sql STABLE
