@@ -1,0 +1,26 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "d021245bf18d6e6f11e05800b266757663e10e06554d948a99b397ced1435e8d"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP DOMAIN IF EXISTS short_code RESTRICT;",
+          "type": "domain",
+          "operation": "drop",
+          "path": "public.short_code"
+        },
+        {
+          "sql": "CREATE DOMAIN short_code AS character varying(8) COLLATE \"C\"\n  DEFAULT 'xx'::character varying\n  NOT NULL\n  CONSTRAINT short_code_check CHECK (length(VALUE::text) > 1);",
+          "type": "domain",
+          "operation": "create",
+          "path": "public.short_code"
+        }
+      ]
+    }
+  ]
+}

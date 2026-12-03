@@ -2690,6 +2690,7 @@ func (i *Inspector) buildTypes(ctx context.Context, schema *IR, targetSchema str
 			Kind:        TypeKindDomain,
 			Comment:     comment,
 			BaseType:    baseType,
+			Collation:   i.safeInterfaceToString(d.DomainCollation),
 			NotNull:     notNull,
 			Default:     defaultValue,
 			Constraints: constraints,

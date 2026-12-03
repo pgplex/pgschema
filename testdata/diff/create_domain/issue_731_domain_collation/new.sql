@@ -1,0 +1,1 @@
+CREATE DOMAIN short_code AS varchar(8) COLLATE "C" DEFAULT 'xx' NOT NULL CHECK (length(VALUE) > 1);

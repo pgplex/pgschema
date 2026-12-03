@@ -272,6 +272,13 @@ func generateAlterDomainStatements(oldDomain, newDomain *ir.Type, targetSchema s
 	var statements []string
 	domainName := qualifyEntityName(newDomain.Schema, newDomain.Name, targetSchema)
 
+	// A collation change has no ALTER DOMAIN form: the domain is dropped
+	// and recreated (see replacedTypes), which carries the whole new
+	// definition, so no ALTER statements apply (issue #731).
+	if oldDomain.Collation != newDomain.Collation {
+		return nil
+	}
+
 	// Check if default value changed
 	if oldDomain.Default != newDomain.Default {
 		if newDomain.Default == "" {
@@ -382,6 +389,13 @@ func generateTypeSQL(typeObj *ir.Type, targetSchema string, qualifySchema bool) 
 		// stored bare by the inspector, so this cannot *add* a prefix to them.
 		baseType := stripSchemaPrefixMode(typeObj.BaseType, targetSchema, qualifySchema)
 
+		// COLLATE follows the base type, as in CREATE DOMAIN ... COLLATE.
+		// The inspector leaves it empty when the domain uses its base type's
+		// default collation (issue #731).
+		if typeObj.Collation != "" {
+			baseType += " COLLATE " + stripSchemaPrefixMode(typeObj.Collation, targetSchema, qualifySchema)
+		}
+
 		// Use multi-line format for better readability if there are constraints
 		hasConstraints := len(typeObj.Constraints) > 0 || typeObj.NotNull || typeObj.Default != ""
 
@@ -487,6 +501,12 @@ func replacedTypes(diffs []*typeDiff) map[string]*typeDiff {
 		if diff.Old.Kind == ir.TypeKindRange && diff.New.Kind == ir.TypeKindRange {
 			replaced[typeGraphKey(diff.New.Schema, diff.New.Name)] = diff
 		}
+		// PostgreSQL has no ALTER DOMAIN ... COLLATE, so a collation change
+		// is a drop and recreate, like a range change (issue #731).
+		if diff.Old.Kind == ir.TypeKindDomain && diff.New.Kind == ir.TypeKindDomain &&
+			diff.Old.Collation != diff.New.Collation {
+			replaced[typeGraphKey(diff.New.Schema, diff.New.Name)] = diff
+		}
 	}
 	return replaced
 }
@@ -536,6 +556,9 @@ func typesEqual(old, new *ir.Type) bool {
 	case ir.TypeKindDomain:
 		// For domain types, compare base type and constraints
 		if old.BaseType != new.BaseType {
+			return false
+		}
+		if old.Collation != new.Collation {
 			return false
 		}
 		if old.NotNull != new.NotNull {
