@@ -2376,11 +2376,34 @@ func FormatIdentityClause(column *ir.Column) string {
 	return fmt.Sprintf("%s (%s)", base, strings.Join(opts, " "))
 }
 
-func formatIdentitySequenceOptions(id *ir.Identity, dataType string) []string {
+// IdentitySequenceSpec holds the resolved sequence bounds and start value for
+// an identity column after applying PostgreSQL defaults for its type and direction.
+type IdentitySequenceSpec struct {
+	Increment      int64
+	Ascending      bool
+	TypeMin        int64
+	TypeMax        int64
+	DefaultMin     int64
+	DefaultMax     int64
+	EffectiveMin   int64
+	EffectiveMax   int64
+	DefaultStart   int64
+	EffectiveStart int64
+}
+
+// ResolveIdentitySequenceSpec computes the effective sequence bounds and start
+// value for an identity column.
+func ResolveIdentitySequenceSpec(column *ir.Column) IdentitySequenceSpec {
+	var dataType string
+	var id *ir.Identity
+	if column != nil {
+		dataType = column.DataType
+		id = column.Identity
+	}
 	typeMin, typeMax := identityTypeBounds(dataType)
 
 	increment := int64(1)
-	if id.Increment != nil {
+	if id != nil && id.Increment != nil {
 		increment = *id.Increment
 	}
 	ascending := increment > 0
@@ -2393,11 +2416,11 @@ func formatIdentitySequenceOptions(id *ir.Identity, dataType string) []string {
 	}
 
 	effectiveMin := defaultMin
-	if id.Minimum != nil {
+	if id != nil && id.Minimum != nil {
 		effectiveMin = *id.Minimum
 	}
 	effectiveMax := defaultMax
-	if id.Maximum != nil {
+	if id != nil && id.Maximum != nil {
 		effectiveMax = *id.Maximum
 	}
 
@@ -2405,19 +2428,40 @@ func formatIdentitySequenceOptions(id *ir.Identity, dataType string) []string {
 	if !ascending {
 		defaultStart = effectiveMax
 	}
+	effectiveStart := defaultStart
+	if id != nil && id.Start != nil {
+		effectiveStart = *id.Start
+	}
+
+	return IdentitySequenceSpec{
+		Increment:      increment,
+		Ascending:      ascending,
+		TypeMin:        typeMin,
+		TypeMax:        typeMax,
+		DefaultMin:     defaultMin,
+		DefaultMax:     defaultMax,
+		EffectiveMin:   effectiveMin,
+		EffectiveMax:   effectiveMax,
+		DefaultStart:   defaultStart,
+		EffectiveStart: effectiveStart,
+	}
+}
+
+func formatIdentitySequenceOptions(id *ir.Identity, dataType string) []string {
+	spec := ResolveIdentitySequenceSpec(&ir.Column{DataType: dataType, Identity: id})
 
 	var opts []string
-	if id.Start != nil && *id.Start != defaultStart {
+	if id.Start != nil && *id.Start != spec.DefaultStart {
 		opts = append(opts, fmt.Sprintf("START WITH %d", *id.Start))
 	}
-	if increment != 1 {
-		opts = append(opts, fmt.Sprintf("INCREMENT BY %d", increment))
+	if spec.Increment != 1 {
+		opts = append(opts, fmt.Sprintf("INCREMENT BY %d", spec.Increment))
 	}
-	if effectiveMin != defaultMin {
-		opts = append(opts, fmt.Sprintf("MINVALUE %d", effectiveMin))
+	if spec.EffectiveMin != spec.DefaultMin {
+		opts = append(opts, fmt.Sprintf("MINVALUE %d", spec.EffectiveMin))
 	}
-	if effectiveMax != defaultMax {
-		opts = append(opts, fmt.Sprintf("MAXVALUE %d", effectiveMax))
+	if spec.EffectiveMax != spec.DefaultMax {
+		opts = append(opts, fmt.Sprintf("MAXVALUE %d", spec.EffectiveMax))
 	}
 	if id.Cache != nil && *id.Cache != 1 {
 		opts = append(opts, fmt.Sprintf("CACHE %d", *id.Cache))
