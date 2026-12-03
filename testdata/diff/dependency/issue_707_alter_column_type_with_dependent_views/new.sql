@@ -28,3 +28,20 @@ CREATE VIEW order_totals_label AS SELECT 0::numeric AS total;
 CREATE VIEW order_totals_summary AS SELECT total FROM order_totals;
 
 GRANT SELECT ON order_totals_label TO PUBLIC;
+
+CREATE VIEW order_ranked_floor AS SELECT 0::numeric AS total;
+
+CREATE VIEW order_ranked AS SELECT o.total FROM orders o CROSS JOIN order_ranked_floor;
+
+CREATE MATERIALIZED VIEW order_max_mv AS SELECT max(total) AS total FROM orders;
+
+CREATE TABLE invoices (
+    id bigint,
+    amount numeric(12,2)
+);
+
+CREATE TABLE invoice_lines (
+    note text
+) INHERITS (invoices);
+
+CREATE VIEW invoice_line_amounts AS SELECT amount FROM invoice_lines;

@@ -310,6 +310,11 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 						Inherited: true,
 					})
 				}
+				// The parent's ALTER ... TYPE changes this column too, so a view
+				// reading it here blocks that ALTER all the same (#707).
+				if columnTypeChanged(oldColumn, newColumn, targetSchema) {
+					typeChangedColumns[name] = true
+				}
 				continue
 			}
 			if !columnsEqual(oldColumn, newColumn, targetSchema) {
@@ -541,8 +546,10 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 	diffPartition(diff, oldTable, newTable)
 
 	// Return nil if no changes
+	// A column retyped through its parent changes nothing here, but its views
+	// still have to be recreated around the parent's ALTER (#707).
 	if len(diff.AddedColumns) == 0 && len(diff.DroppedColumns) == 0 &&
-		len(diff.ModifiedColumns) == 0 && len(diff.AddedConstraints) == 0 &&
+		len(diff.ModifiedColumns) == 0 && len(diff.TypeChangedColumns) == 0 && len(diff.AddedConstraints) == 0 &&
 		len(diff.DroppedConstraints) == 0 && len(diff.ModifiedConstraints) == 0 &&
 		len(diff.ConstraintCommentChanges) == 0 &&
 		len(diff.AddedIndexes) == 0 && len(diff.DroppedIndexes) == 0 &&

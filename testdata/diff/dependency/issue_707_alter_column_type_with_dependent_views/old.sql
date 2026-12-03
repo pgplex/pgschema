@@ -26,3 +26,22 @@ CREATE VIEW order_totals_mv_report AS SELECT total FROM order_totals_mv;
 CREATE VIEW order_totals_label AS SELECT total FROM order_totals;
 
 GRANT SELECT ON order_totals_label TO PUBLIC;
+
+CREATE VIEW order_ranked AS SELECT total FROM orders;
+
+CREATE VIEW order_ranked_floor AS SELECT total FROM order_ranked;
+
+CREATE MATERIALIZED VIEW order_max_mv AS SELECT max(total) AS total FROM orders;
+
+CREATE VIEW order_max_report AS SELECT total FROM order_max_mv;
+
+CREATE TABLE invoices (
+    id bigint,
+    amount numeric(10,2)
+);
+
+CREATE TABLE invoice_lines (
+    note text
+) INHERITS (invoices);
+
+CREATE VIEW invoice_line_amounts AS SELECT amount FROM invoice_lines;
