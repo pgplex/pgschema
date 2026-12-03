@@ -9,6 +9,12 @@
     {
       "steps": [
         {
+          "sql": "CREATE TABLE IF NOT EXISTS \"EventLog\" (\n    \"Id\" integer NOT NULL,\n    \"LoggedAt\" timestamp NOT NULL,\n    \"Message\" text\n) PARTITION BY RANGE (\"LoggedAt\", \"Id\");",
+          "type": "table",
+          "operation": "create",
+          "path": "public.EventLog"
+        },
+        {
           "sql": "CREATE TABLE IF NOT EXISTS orders (\n    id integer NOT NULL,\n    order_date date NOT NULL,\n    customer_id integer\n) PARTITION BY RANGE (order_date);",
           "type": "table",
           "operation": "create",

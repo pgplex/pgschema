@@ -1,13 +1,20 @@
-Plan: 1 to add.
+Plan: 2 to add.
 
 Summary by type:
-  tables: 1 to add
+  tables: 2 to add
 
 Tables:
+  + EventLog
   + orders
 
 DDL to be executed:
 --------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS "EventLog" (
+    "Id" integer NOT NULL,
+    "LoggedAt" timestamp NOT NULL,
+    "Message" text
+) PARTITION BY RANGE ("LoggedAt", "Id");
 
 CREATE TABLE IF NOT EXISTS orders (
     id integer NOT NULL,
