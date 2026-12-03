@@ -473,8 +473,8 @@ func generateColumnIdentityRewrite(columnDiff *diff.ColumnDiff, path string) []R
 	tableName := getTableNameWithSchema(schema, table)
 
 	// Step 1: Add identity column
-	addIdentitySQL := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ADD GENERATED %s AS IDENTITY;",
-		tableName, ir.QuoteIdentifier(column), columnDiff.New.Identity.Generation)
+	addIdentitySQL := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ADD %s;",
+		tableName, ir.QuoteIdentifier(column), diff.FormatIdentityClause(columnDiff.New))
 
 	// Step 2: Sync sequence with existing data
 	setvalSQL := fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', '%s'), COALESCE(MAX(%s), 0) + 1) FROM %s;",
