@@ -699,13 +699,15 @@ func TestMarkSerialColumns(t *testing.T) {
 	schema := &Schema{
 		Name: "public",
 		Tables: map[string]*Table{
-			"users":  {Name: "users", Columns: []*Column{col("id", "integer", "nextval('users_id_seq'::regclass)")}},
-			"orders": {Name: "orders", Columns: []*Column{col("id", "integer", "nextval('shared_seq'::regclass)")}},
-			"widget": {Name: "widget", Columns: []*Column{col("id", "integer", "nextval('widget_custom_seq'::regclass)")}},
-			"notes":  {Name: "notes", Columns: []*Column{col("id", "text", "nextval('notes_id_seq'::regclass)")}},
+			"users":     {Name: "users", Columns: []*Column{col("id", "integer", "nextval('users_id_seq'::regclass)")}},
+			"users_low": {Name: "users_low", PartitionOf: "users", Columns: []*Column{col("id", "integer", "nextval('users_low_id_seq'::regclass)")}},
+			"orders":    {Name: "orders", Columns: []*Column{col("id", "integer", "nextval('shared_seq'::regclass)")}},
+			"widget":    {Name: "widget", Columns: []*Column{col("id", "integer", "nextval('widget_custom_seq'::regclass)")}},
+			"notes":     {Name: "notes", Columns: []*Column{col("id", "text", "nextval('notes_id_seq'::regclass)")}},
 		},
 		Sequences: map[string]*Sequence{
 			"users_id_seq":      {Name: "users_id_seq", OwnedByTable: "users", OwnedByColumn: "id"},
+			"users_low_id_seq":  {Name: "users_low_id_seq", OwnedByTable: "users_low", OwnedByColumn: "id"},
 			"shared_seq":        {Name: "shared_seq"},
 			"widget_custom_seq": {Name: "widget_custom_seq", OwnedByTable: "widget", OwnedByColumn: "id"},
 			"notes_id_seq":      {Name: "notes_id_seq", OwnedByTable: "notes", OwnedByColumn: "id"},
@@ -714,10 +716,11 @@ func TestMarkSerialColumns(t *testing.T) {
 	markSerialColumns(schema)
 
 	want := map[string]bool{
-		"users":  true,  // owned + default name + nextval default
-		"orders": false, // shared, unowned sequence (issue #573)
-		"widget": false, // owned but custom-named
-		"notes":  false, // non-integer column
+		"users":     true,  // owned + default name + nextval default
+		"users_low": true,  // the same rule applies to partition-owned sequences
+		"orders":    false, // shared, unowned sequence (issue #573)
+		"widget":    false, // owned but custom-named
+		"notes":     false, // non-integer column
 	}
 	for table, wantSerial := range want {
 		if got := schema.Tables[table].Columns[0].IsSerial; got != wantSerial {

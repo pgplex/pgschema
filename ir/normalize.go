@@ -109,15 +109,13 @@ func normalizeSchema(schema *Schema, shadowed, shadowedTypes map[string]bool) {
 // truncated to NAMEDATALEN-1). Anything else, such as a shared sequence used by
 // several tables or a custom-named owned sequence, must keep its explicit
 // DEFAULT and explicit CREATE SEQUENCE (issue #573).
-// Partitions get the column type from their parent and can only set a
-// default, so their owned sequences also need explicit DDL.
 func markSerialColumns(schema *Schema) {
 	for _, seq := range schema.Sequences {
 		if seq.OwnedByTable == "" || seq.OwnedByColumn == "" {
 			continue
 		}
 		table, ok := schema.Tables[seq.OwnedByTable]
-		if !ok || table.PartitionOf != "" {
+		if !ok {
 			continue
 		}
 		var column *Column

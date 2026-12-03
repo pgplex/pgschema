@@ -813,6 +813,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	}
 
 	// Find modified tables
+	partitionAddedColumns := make(map[string]map[string]bool)
 	for key, newTable := range newTables {
 		if oldTable, exists := oldTables[key]; exists {
 			// Skip table structure changes for external tables, but still process triggers
@@ -839,6 +840,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 					}
 					if tableDiff.InheritsChanged {
 						tableDiff.reconcileConstraintsForInherit(oldTable, newTables)
+					}
+					if len(tableDiff.PartitionAddedColumns) > 0 {
+						partitionAddedColumns[key] = tableDiff.PartitionAddedColumns
 					}
 					diff.modifiedTables = append(diff.modifiedTables, tableDiff)
 				}
@@ -1470,12 +1474,13 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	for _, key := range seqKeys {
 		seq := newSequences[key]
 		if _, exists := oldSequences[key]; !exists {
-			// Skip sequences created implicitly by a new SERIAL column
-			// (CREATE TABLE ... SERIAL). If the column already exists, we need
-			// to create the sequence explicitly for ALTER COLUMN to use.
-			if isSerialSequence(newTables, seq) && !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
-				// Sequence is created implicitly by CREATE TABLE (SERIAL). Emit its
-				// comment separately after all tables are created.
+			// A partition column supplied by an ancestor only gets a local
+			// DEFAULT, so its sequence must be created explicitly. An existing
+			// owner column also needs an explicit sequence for ALTER COLUMN.
+			suppliedByParent := partitionAddedColumns[seq.Schema+"."+seq.OwnedByTable][seq.OwnedByColumn]
+			if !suppliedByParent && isSerialSequence(newTables, seq) && !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
+				// The new SERIAL column creates the sequence. Emit its comment
+				// separately after the column exists.
 				if seq.Comment != "" {
 					diff.addedSerialSeqComments = append(diff.addedSerialSeqComments, seq)
 				}
