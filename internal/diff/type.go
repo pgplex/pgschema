@@ -44,7 +44,41 @@ func generateCreateTypesSQL(types []*ir.Type, replaced map[string]*typeDiff, tar
 		}
 
 		collector.collect(context, sql)
+
+		// A replaced type was dropped first, which discards its comment
+		// along with its ACL: re-emit the desired comment right after the
+		// recreation, so a collation change does not erase the domain's
+		// documentation (issue #731).
+		if _, ok := replaced[typeGraphKey(typeObj.Schema, typeObj.Name)]; ok && typeObj.Comment != "" {
+			generateTypeComment(typeObj, targetSchema, diffType, DiffOperationCreate, collector)
+		}
 	}
+}
+
+// generateTypeComment generates a COMMENT ON DOMAIN (for domains) or COMMENT
+// ON TYPE statement.
+func generateTypeComment(typeObj *ir.Type, targetSchema string, diffType DiffType, operation DiffOperation, collector *diffCollector) {
+	typeName := qualifyEntityNameMode(typeObj.Schema, typeObj.Name, targetSchema, collector.qualifySchema)
+
+	keyword := "TYPE"
+	if typeObj.Kind == ir.TypeKindDomain {
+		keyword = "DOMAIN"
+	}
+
+	var sql string
+	if typeObj.Comment == "" {
+		sql = fmt.Sprintf("COMMENT ON %s %s IS NULL;", keyword, typeName)
+	} else {
+		sql = fmt.Sprintf("COMMENT ON %s %s IS %s;", keyword, typeName, quoteString(typeObj.Comment))
+	}
+
+	collector.collect(&diffContext{
+		Type:                diffType,
+		Operation:           operation,
+		Path:                fmt.Sprintf("%s.%s", typeObj.Schema, typeObj.Name),
+		Source:              typeObj,
+		CanRunInTransaction: true,
+	}, sql)
 }
 
 // generateModifyEnumsSQL generates ALTER TYPE ... ADD VALUE statements

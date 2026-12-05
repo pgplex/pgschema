@@ -1630,6 +1630,15 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	includePrivilege := func(objectType ir.PrivilegeObjectType) bool {
 		return dump || objectType != ir.PrivilegeObjectTypeAggregate
 	}
+	// Types this migration drops and creates again (a domain whose collation
+	// changed, a range whose definition changed), keyed by schema.name like
+	// the privilege object keys below: DROP discards the type's ACL, so the
+	// desired grants and public revokes are re-issued after the recreation
+	// instead of being treated as unchanged (issue #731).
+	replacedTypeKeys := make(map[string]bool)
+	for _, td := range replacedTypes(diff.modifiedTypes) {
+		replacedTypeKeys[td.New.Schema+"."+td.New.Name] = true
+	}
 	oldPrivs := make(map[string]*ir.Privilege)
 	newPrivs := make(map[string]*ir.Privilege)
 
@@ -1649,6 +1658,13 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// Likewise for a function dropped and created again around a view
 			// recreation; its grants are re-issued after it (#687).
 			if p.ObjectType == ir.PrivilegeObjectTypeFunction && pinnedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName] {
+				continue
+			}
+			// Likewise for a type dropped and created again because its
+			// definition changed (a domain's collation, a range's subtype):
+			// DROP discards the type's ACL, so an unchanged grant must be
+			// re-issued after the recreation (#731).
+			if p.ObjectType == ir.PrivilegeObjectTypeType && replacedTypeKeys[dbSchema.Name+"."+p.ObjectName] {
 				continue
 			}
 			key := p.GetFullKey()
@@ -1810,6 +1826,12 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// recreation is lost with the function; leaving it out of the old
 			// state makes the desired revoke come back as an addition (#687).
 			if r.ObjectType == ir.PrivilegeObjectTypeFunction && pinnedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName] {
+				continue
+			}
+			// Likewise for a replaced type: the revoke is lost with the drop,
+			// so the desired revoke comes back as an addition, emitted right
+			// after the recreation (#731).
+			if r.ObjectType == ir.PrivilegeObjectTypeType && replacedTypeKeys[dbSchema.Name+"."+r.ObjectName] {
 				continue
 			}
 			key := r.GetObjectKey()
