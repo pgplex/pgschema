@@ -1660,7 +1660,22 @@ SELECT
     END AS base_type,
     t.typnotnull AS not_null,
     t.typdefault AS default_value,
-    COALESCE(d.description, '') AS domain_comment
+    COALESCE(d.description, '') AS domain_comment,
+    -- Explicit domain collation, only when it differs from the base type's
+    -- default collation (same rule as pg_dump and the column collation in
+    -- issue #593). Always schema-qualified unless the collation lives in
+    -- pg_catalog; like column types, the target-schema prefix is stripped
+    -- at comparison/render time (issue #731).
+    COALESCE(
+        CASE
+            WHEN t.typcollation <> 0 AND t.typcollation <> bt.typcollation THEN
+                CASE
+                    WHEN colln.nspname = 'pg_catalog' THEN quote_ident(coll.collname)
+                    ELSE quote_ident(colln.nspname) || '.' || quote_ident(coll.collname)
+                END
+        END,
+        ''
+    ) AS domain_collation
 FROM pg_type t
 JOIN pg_namespace n ON t.typnamespace = n.oid
 LEFT JOIN pg_type bt ON bt.oid = t.typbasetype
@@ -1668,6 +1683,8 @@ LEFT JOIN pg_namespace bn ON bt.typnamespace = bn.oid
 LEFT JOIN pg_type bet ON bt.typelem = bet.oid
 LEFT JOIN pg_namespace ben ON bet.typnamespace = ben.oid
 LEFT JOIN pg_description d ON d.objoid = t.oid AND d.classoid = 'pg_type'::regclass
+LEFT JOIN pg_collation coll ON coll.oid = t.typcollation
+LEFT JOIN pg_namespace colln ON coll.collnamespace = colln.oid
 WHERE t.typtype = 'd'  -- Domain types only
     AND n.nspname NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
     AND n.nspname NOT LIKE 'pg_temp_%'
@@ -1685,12 +1702,13 @@ ORDER BY n.nspname, t.typname
 `
 
 type GetDomainsRow struct {
-	DomainSchema  string         `db:"domain_schema" json:"domain_schema"`
-	DomainName    string         `db:"domain_name" json:"domain_name"`
-	BaseType      sql.NullString `db:"base_type" json:"base_type"`
-	NotNull       bool           `db:"not_null" json:"not_null"`
-	DefaultValue  sql.NullString `db:"default_value" json:"default_value"`
-	DomainComment sql.NullString `db:"domain_comment" json:"domain_comment"`
+	DomainSchema    string         `db:"domain_schema" json:"domain_schema"`
+	DomainName      string         `db:"domain_name" json:"domain_name"`
+	BaseType        sql.NullString `db:"base_type" json:"base_type"`
+	NotNull         bool           `db:"not_null" json:"not_null"`
+	DefaultValue    sql.NullString `db:"default_value" json:"default_value"`
+	DomainComment   sql.NullString `db:"domain_comment" json:"domain_comment"`
+	DomainCollation sql.NullString `db:"domain_collation" json:"domain_collation"`
 }
 
 // GetDomains retrieves all user-defined domains
@@ -1710,6 +1728,7 @@ func (q *Queries) GetDomains(ctx context.Context) ([]GetDomainsRow, error) {
 			&i.NotNull,
 			&i.DefaultValue,
 			&i.DomainComment,
+			&i.DomainCollation,
 		); err != nil {
 			return nil, err
 		}
@@ -1742,7 +1761,22 @@ SELECT
     END AS base_type,
     t.typnotnull AS not_null,
     t.typdefault AS default_value,
-    COALESCE(d.description, '') AS domain_comment
+    COALESCE(d.description, '') AS domain_comment,
+    -- Explicit domain collation, only when it differs from the base type's
+    -- default collation (same rule as pg_dump and the column collation in
+    -- issue #593). Always schema-qualified unless the collation lives in
+    -- pg_catalog; like column types, the target-schema prefix is stripped
+    -- at comparison/render time (issue #731).
+    COALESCE(
+        CASE
+            WHEN t.typcollation <> 0 AND t.typcollation <> bt.typcollation THEN
+                CASE
+                    WHEN colln.nspname = 'pg_catalog' THEN quote_ident(coll.collname)
+                    ELSE quote_ident(colln.nspname) || '.' || quote_ident(coll.collname)
+                END
+        END,
+        ''
+    ) AS domain_collation
 FROM pg_type t
 JOIN pg_namespace n ON t.typnamespace = n.oid
 LEFT JOIN pg_type bt ON bt.oid = t.typbasetype
@@ -1750,6 +1784,8 @@ LEFT JOIN pg_namespace bn ON bt.typnamespace = bn.oid
 LEFT JOIN pg_type bet ON bt.typelem = bet.oid
 LEFT JOIN pg_namespace ben ON bet.typnamespace = ben.oid
 LEFT JOIN pg_description d ON d.objoid = t.oid AND d.classoid = 'pg_type'::regclass
+LEFT JOIN pg_collation coll ON coll.oid = t.typcollation
+LEFT JOIN pg_namespace colln ON coll.collnamespace = colln.oid
 WHERE t.typtype = 'd'  -- Domain types only
     AND n.nspname = $1
     AND NOT EXISTS (
@@ -1765,12 +1801,13 @@ ORDER BY n.nspname, t.typname
 `
 
 type GetDomainsForSchemaRow struct {
-	DomainSchema  string         `db:"domain_schema" json:"domain_schema"`
-	DomainName    string         `db:"domain_name" json:"domain_name"`
-	BaseType      sql.NullString `db:"base_type" json:"base_type"`
-	NotNull       bool           `db:"not_null" json:"not_null"`
-	DefaultValue  sql.NullString `db:"default_value" json:"default_value"`
-	DomainComment sql.NullString `db:"domain_comment" json:"domain_comment"`
+	DomainSchema    string         `db:"domain_schema" json:"domain_schema"`
+	DomainName      string         `db:"domain_name" json:"domain_name"`
+	BaseType        sql.NullString `db:"base_type" json:"base_type"`
+	NotNull         bool           `db:"not_null" json:"not_null"`
+	DefaultValue    sql.NullString `db:"default_value" json:"default_value"`
+	DomainComment   sql.NullString `db:"domain_comment" json:"domain_comment"`
+	DomainCollation sql.NullString `db:"domain_collation" json:"domain_collation"`
 }
 
 // GetDomainsForSchema retrieves all user-defined domains for a specific schema
@@ -1790,6 +1827,7 @@ func (q *Queries) GetDomainsForSchema(ctx context.Context, dollar_1 sql.NullStri
 			&i.NotNull,
 			&i.DefaultValue,
 			&i.DomainComment,
+			&i.DomainCollation,
 		); err != nil {
 			return nil, err
 		}

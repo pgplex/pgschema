@@ -1305,7 +1305,22 @@ SELECT
     END AS base_type,
     t.typnotnull AS not_null,
     t.typdefault AS default_value,
-    COALESCE(d.description, '') AS domain_comment
+    COALESCE(d.description, '') AS domain_comment,
+    -- Explicit domain collation, only when it differs from the base type's
+    -- default collation (same rule as pg_dump and the column collation in
+    -- issue #593). Always schema-qualified unless the collation lives in
+    -- pg_catalog; like column types, the target-schema prefix is stripped
+    -- at comparison/render time (issue #731).
+    COALESCE(
+        CASE
+            WHEN t.typcollation <> 0 AND t.typcollation <> bt.typcollation THEN
+                CASE
+                    WHEN colln.nspname = 'pg_catalog' THEN quote_ident(coll.collname)
+                    ELSE quote_ident(colln.nspname) || '.' || quote_ident(coll.collname)
+                END
+        END,
+        ''
+    ) AS domain_collation
 FROM pg_type t
 JOIN pg_namespace n ON t.typnamespace = n.oid
 LEFT JOIN pg_type bt ON bt.oid = t.typbasetype
@@ -1313,6 +1328,8 @@ LEFT JOIN pg_namespace bn ON bt.typnamespace = bn.oid
 LEFT JOIN pg_type bet ON bt.typelem = bet.oid
 LEFT JOIN pg_namespace ben ON bet.typnamespace = ben.oid
 LEFT JOIN pg_description d ON d.objoid = t.oid AND d.classoid = 'pg_type'::regclass
+LEFT JOIN pg_collation coll ON coll.oid = t.typcollation
+LEFT JOIN pg_namespace colln ON coll.collnamespace = colln.oid
 WHERE t.typtype = 'd'  -- Domain types only
     AND n.nspname NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
     AND n.nspname NOT LIKE 'pg_temp_%'
@@ -2186,7 +2203,22 @@ SELECT
     END AS base_type,
     t.typnotnull AS not_null,
     t.typdefault AS default_value,
-    COALESCE(d.description, '') AS domain_comment
+    COALESCE(d.description, '') AS domain_comment,
+    -- Explicit domain collation, only when it differs from the base type's
+    -- default collation (same rule as pg_dump and the column collation in
+    -- issue #593). Always schema-qualified unless the collation lives in
+    -- pg_catalog; like column types, the target-schema prefix is stripped
+    -- at comparison/render time (issue #731).
+    COALESCE(
+        CASE
+            WHEN t.typcollation <> 0 AND t.typcollation <> bt.typcollation THEN
+                CASE
+                    WHEN colln.nspname = 'pg_catalog' THEN quote_ident(coll.collname)
+                    ELSE quote_ident(colln.nspname) || '.' || quote_ident(coll.collname)
+                END
+        END,
+        ''
+    ) AS domain_collation
 FROM pg_type t
 JOIN pg_namespace n ON t.typnamespace = n.oid
 LEFT JOIN pg_type bt ON bt.oid = t.typbasetype
@@ -2194,6 +2226,8 @@ LEFT JOIN pg_namespace bn ON bt.typnamespace = bn.oid
 LEFT JOIN pg_type bet ON bt.typelem = bet.oid
 LEFT JOIN pg_namespace ben ON bet.typnamespace = ben.oid
 LEFT JOIN pg_description d ON d.objoid = t.oid AND d.classoid = 'pg_type'::regclass
+LEFT JOIN pg_collation coll ON coll.oid = t.typcollation
+LEFT JOIN pg_namespace colln ON coll.collnamespace = colln.oid
 WHERE t.typtype = 'd'  -- Domain types only
     AND n.nspname = $1
     AND NOT EXISTS (

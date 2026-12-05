@@ -540,6 +540,11 @@ type Type struct {
 	// MultirangeTypeName is always populated by the inspector (bare when it lives
 	// in the range's schema); the renderer prints it only when it differs from
 	// the PostgreSQL default.
+	//
+	// For domains (Kind == TypeKindDomain), Collation is the domain's explicit
+	// collation, already quoted and schema-qualified unless it lives in
+	// pg_catalog. Empty when the domain uses its base type's default collation
+	// (issue #731), mirroring the column rule from issue #593.
 	Subtype            string `json:"subtype,omitempty"`
 	SubtypeOpclass     string `json:"subtype_opclass,omitempty"`
 	Collation          string `json:"collation,omitempty"`

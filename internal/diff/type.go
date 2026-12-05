@@ -44,7 +44,41 @@ func generateCreateTypesSQL(types []*ir.Type, replaced map[string]*typeDiff, tar
 		}
 
 		collector.collect(context, sql)
+
+		// A replaced type was dropped first, which discards its comment
+		// along with its ACL: re-emit the desired comment right after the
+		// recreation, so a collation change does not erase the domain's
+		// documentation (issue #731).
+		if _, ok := replaced[typeGraphKey(typeObj.Schema, typeObj.Name)]; ok && typeObj.Comment != "" {
+			generateTypeComment(typeObj, targetSchema, diffType, DiffOperationCreate, collector)
+		}
 	}
+}
+
+// generateTypeComment generates a COMMENT ON DOMAIN (for domains) or COMMENT
+// ON TYPE statement.
+func generateTypeComment(typeObj *ir.Type, targetSchema string, diffType DiffType, operation DiffOperation, collector *diffCollector) {
+	typeName := qualifyEntityNameMode(typeObj.Schema, typeObj.Name, targetSchema, collector.qualifySchema)
+
+	keyword := "TYPE"
+	if typeObj.Kind == ir.TypeKindDomain {
+		keyword = "DOMAIN"
+	}
+
+	var sql string
+	if typeObj.Comment == "" {
+		sql = fmt.Sprintf("COMMENT ON %s %s IS NULL;", keyword, typeName)
+	} else {
+		sql = fmt.Sprintf("COMMENT ON %s %s IS %s;", keyword, typeName, quoteString(typeObj.Comment))
+	}
+
+	collector.collect(&diffContext{
+		Type:                diffType,
+		Operation:           operation,
+		Path:                fmt.Sprintf("%s.%s", typeObj.Schema, typeObj.Name),
+		Source:              typeObj,
+		CanRunInTransaction: true,
+	}, sql)
 }
 
 // generateModifyEnumsSQL generates ALTER TYPE ... ADD VALUE statements
@@ -324,6 +358,13 @@ func generateAlterDomainStatements(oldDomain, newDomain *ir.Type, targetSchema s
 	var statements []string
 	domainName := qualifyEntityName(newDomain.Schema, newDomain.Name, targetSchema)
 
+	// A collation change has no ALTER DOMAIN form: the domain is dropped
+	// and recreated (see replacedTypes), which carries the whole new
+	// definition, so no ALTER statements apply (issue #731).
+	if oldDomain.Collation != newDomain.Collation {
+		return nil
+	}
+
 	// Check if default value changed
 	if oldDomain.Default != newDomain.Default {
 		if newDomain.Default == "" {
@@ -434,6 +475,13 @@ func generateTypeSQL(typeObj *ir.Type, targetSchema string, qualifySchema bool) 
 		// stored bare by the inspector, so this cannot *add* a prefix to them.
 		baseType := stripSchemaPrefixMode(typeObj.BaseType, targetSchema, qualifySchema)
 
+		// COLLATE follows the base type, as in CREATE DOMAIN ... COLLATE.
+		// The inspector leaves it empty when the domain uses its base type's
+		// default collation (issue #731).
+		if typeObj.Collation != "" {
+			baseType += " COLLATE " + stripSchemaPrefixMode(typeObj.Collation, targetSchema, qualifySchema)
+		}
+
 		// Use multi-line format for better readability if there are constraints
 		hasConstraints := len(typeObj.Constraints) > 0 || typeObj.NotNull || typeObj.Default != ""
 
@@ -539,6 +587,12 @@ func replacedTypes(diffs []*typeDiff) map[string]*typeDiff {
 		if diff.Old.Kind == ir.TypeKindRange && diff.New.Kind == ir.TypeKindRange {
 			replaced[typeGraphKey(diff.New.Schema, diff.New.Name)] = diff
 		}
+		// PostgreSQL has no ALTER DOMAIN ... COLLATE, so a collation change
+		// is a drop and recreate, like a range change (issue #731).
+		if diff.Old.Kind == ir.TypeKindDomain && diff.New.Kind == ir.TypeKindDomain &&
+			diff.Old.Collation != diff.New.Collation {
+			replaced[typeGraphKey(diff.New.Schema, diff.New.Name)] = diff
+		}
 	}
 	return replaced
 }
@@ -588,6 +642,9 @@ func typesEqual(old, new *ir.Type) bool {
 	case ir.TypeKindDomain:
 		// For domain types, compare base type and constraints
 		if old.BaseType != new.BaseType {
+			return false
+		}
+		if old.Collation != new.Collation {
 			return false
 		}
 		if old.NotNull != new.NotNull {
