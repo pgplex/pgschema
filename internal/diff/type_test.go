@@ -335,3 +335,32 @@ func TestTypesEqualComposite(t *testing.T) {
 		t.Error("renamed attribute not detected")
 	}
 }
+
+// Enum labels are emitted as SQL string literals, so embedded single quotes
+// must be doubled. Otherwise a label such as "it's" produces invalid SQL, and
+// a crafted label can terminate the literal and append arbitrary statements.
+func TestEnumLabelsAreQuotedAsLiterals(t *testing.T) {
+	oldType := &ir.Type{Schema: "public", Name: "mood", Kind: ir.TypeKindEnum, EnumValues: []string{"it's"}}
+	newType := &ir.Type{Schema: "public", Name: "mood", Kind: ir.TypeKindEnum, EnumValues: []string{"o'clock", "it's", "rock'n'roll", "end'"}}
+
+	gotCreate := generateTypeSQL(oldType, "public", false)
+	wantCreate := "CREATE TYPE mood AS ENUM (\n    'it''s'\n);"
+	if gotCreate != wantCreate {
+		t.Errorf("generateTypeSQL:\n got: %q\nwant: %q", gotCreate, wantCreate)
+	}
+
+	gotAlter := generateAlterTypeEnumStatements(oldType, newType, "public")
+	wantAlter := []string{
+		"ALTER TYPE mood ADD VALUE 'o''clock' BEFORE 'it''s';",
+		"ALTER TYPE mood ADD VALUE 'rock''n''roll' AFTER 'it''s';",
+		"ALTER TYPE mood ADD VALUE 'end''' AFTER 'rock''n''roll';",
+	}
+	if len(gotAlter) != len(wantAlter) {
+		t.Fatalf("generateAlterTypeEnumStatements: got %d statements %q, want %q", len(gotAlter), gotAlter, wantAlter)
+	}
+	for i := range wantAlter {
+		if gotAlter[i] != wantAlter[i] {
+			t.Errorf("statement %d:\n got: %q\nwant: %q", i, gotAlter[i], wantAlter[i])
+		}
+	}
+}

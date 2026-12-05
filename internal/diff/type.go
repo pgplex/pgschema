@@ -252,13 +252,13 @@ func generateAlterTypeEnumStatements(oldType, newType *ir.Type, targetSchema str
 			var stmt string
 			if i == 0 {
 				// Add at the beginning
-				stmt = fmt.Sprintf("ALTER TYPE %s ADD VALUE '%s' BEFORE '%s';", typeName, newValue, newType.EnumValues[1])
+				stmt = fmt.Sprintf("ALTER TYPE %s ADD VALUE %s BEFORE %s;", typeName, quoteString(newValue), quoteString(newType.EnumValues[1]))
 			} else if i == len(newType.EnumValues)-1 {
 				// Add at the end
-				stmt = fmt.Sprintf("ALTER TYPE %s ADD VALUE '%s' AFTER '%s';", typeName, newValue, newType.EnumValues[i-1])
+				stmt = fmt.Sprintf("ALTER TYPE %s ADD VALUE %s AFTER %s;", typeName, quoteString(newValue), quoteString(newType.EnumValues[i-1]))
 			} else {
 				// Add in the middle
-				stmt = fmt.Sprintf("ALTER TYPE %s ADD VALUE '%s' AFTER '%s';", typeName, newValue, newType.EnumValues[i-1])
+				stmt = fmt.Sprintf("ALTER TYPE %s ADD VALUE %s AFTER %s;", typeName, quoteString(newValue), quoteString(newType.EnumValues[i-1]))
 			}
 			statements = append(statements, stmt)
 		}
@@ -411,10 +411,10 @@ func generateTypeSQL(typeObj *ir.Type, targetSchema string, qualifySchema bool) 
 		for i, value := range typeObj.EnumValues {
 			if i == len(typeObj.EnumValues)-1 {
 				// Last value, no comma
-				lines = append(lines, fmt.Sprintf("    '%s'", value))
+				lines = append(lines, fmt.Sprintf("    %s", quoteString(value)))
 			} else {
 				// Not last value, add comma
-				lines = append(lines, fmt.Sprintf("    '%s',", value))
+				lines = append(lines, fmt.Sprintf("    %s,", quoteString(value)))
 			}
 		}
 		lines = append(lines, ");")
