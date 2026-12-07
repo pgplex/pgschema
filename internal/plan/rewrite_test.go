@@ -357,7 +357,21 @@ func TestGenerateColumnIdentityRewrite(t *testing.T) {
 				},
 			},
 			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (START WITH 10 INCREMENT BY 2 MINVALUE 5 MAXVALUE 100);`,
-			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), LEAST(MAX(id), 100), true) FROM items HAVING MAX(id) >= 10;`,
+			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MAX(id), true) FROM items WHERE id <= 100 HAVING MAX(id) >= 10;`,
+		},
+		{
+			name: "ascending with minvalue and start only",
+			col: &ir.Column{
+				Name:     "id",
+				DataType: "integer",
+				Identity: &ir.Identity{
+					Generation: "ALWAYS",
+					Minimum:    int64Ptr(5),
+					Start:      int64Ptr(10),
+				},
+			},
+			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (START WITH 10 MINVALUE 5);`,
+			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MAX(id), true) FROM items HAVING MAX(id) >= 10;`,
 		},
 		{
 			name: "default descending",
@@ -386,7 +400,22 @@ func TestGenerateColumnIdentityRewrite(t *testing.T) {
 				},
 			},
 			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (START WITH 25 INCREMENT BY -5 MINVALUE -100 MAXVALUE 50);`,
-			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), GREATEST(MIN(id), -100), true) FROM items HAVING MIN(id) <= 25;`,
+			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MIN(id), true) FROM items WHERE id >= -100 HAVING MIN(id) <= 25;`,
+		},
+		{
+			name: "descending with maxvalue and start only",
+			col: &ir.Column{
+				Name:     "id",
+				DataType: "integer",
+				Identity: &ir.Identity{
+					Generation: "ALWAYS",
+					Increment:  int64Ptr(-1),
+					Maximum:    int64Ptr(50),
+					Start:      int64Ptr(25),
+				},
+			},
+			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (START WITH 25 INCREMENT BY -1 MAXVALUE 50);`,
+			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MIN(id), true) FROM items HAVING MIN(id) <= 25;`,
 		},
 	}
 
@@ -412,11 +441,10 @@ func TestGenerateColumnIdentityRewritePostgres(t *testing.T) {
 	ctx := context.Background()
 
 	tests := []struct {
-		name          string
-		col           *ir.Column
-		existingIDs   []int64
-		wantNextID    int64
-		skipInsertChk bool
+		name        string
+		col         *ir.Column
+		existingIDs []int64
+		wantNextID  int64
 	}{
 		{
 			name: "empty table with minvalue and start",
@@ -476,7 +504,7 @@ func TestGenerateColumnIdentityRewritePostgres(t *testing.T) {
 			wantNextID:  22,
 		},
 		{
-			name: "ascending existing rows above maxvalue clamp without failing migration",
+			name: "ascending existing rows above maxvalue leave configured start unchanged",
 			col: &ir.Column{
 				Name:     "id",
 				DataType: "integer",
@@ -487,8 +515,23 @@ func TestGenerateColumnIdentityRewritePostgres(t *testing.T) {
 					Start:      int64Ptr(10),
 				},
 			},
-			existingIDs:   []int64{200},
-			skipInsertChk: true,
+			existingIDs: []int64{200},
+			wantNextID:  10,
+		},
+		{
+			name: "ascending existing rows in range ignore rows above maxvalue",
+			col: &ir.Column{
+				Name:     "id",
+				DataType: "integer",
+				Identity: &ir.Identity{
+					Generation: "ALWAYS",
+					Minimum:    int64Ptr(5),
+					Maximum:    int64Ptr(100),
+					Start:      int64Ptr(10),
+				},
+			},
+			existingIDs: []int64{50, 200},
+			wantNextID:  51,
 		},
 		{
 			name: "descending existing rows above start keep configured start",
@@ -523,20 +566,34 @@ func TestGenerateColumnIdentityRewritePostgres(t *testing.T) {
 			wantNextID:  10,
 		},
 		{
-			name: "descending existing rows below minvalue clamp without failing migration",
+			name: "descending existing rows below minvalue leave configured start unchanged",
 			col: &ir.Column{
 				Name:     "id",
 				DataType: "integer",
 				Identity: &ir.Identity{
 					Generation: "ALWAYS",
-					Increment:  int64Ptr(-5),
+					Increment:  int64Ptr(-1),
 					Minimum:    int64Ptr(-100),
-					Maximum:    int64Ptr(50),
-					Start:      int64Ptr(25),
+					Start:      int64Ptr(-10),
 				},
 			},
-			existingIDs:   []int64{-200},
-			skipInsertChk: true,
+			existingIDs: []int64{-200},
+			wantNextID:  -10,
+		},
+		{
+			name: "descending existing rows in range ignore rows below minvalue",
+			col: &ir.Column{
+				Name:     "id",
+				DataType: "integer",
+				Identity: &ir.Identity{
+					Generation: "ALWAYS",
+					Increment:  int64Ptr(-1),
+					Minimum:    int64Ptr(-100),
+					Start:      int64Ptr(-10),
+				},
+			},
+			existingIDs: []int64{-50, -200},
+			wantNextID:  -51,
 		},
 	}
 
@@ -559,10 +616,6 @@ func TestGenerateColumnIdentityRewritePostgres(t *testing.T) {
 				if _, err := conn.ExecContext(ctx, step.SQL); err != nil {
 					t.Fatalf("execute %q: %v", step.SQL, err)
 				}
-			}
-
-			if tt.skipInsertChk {
-				return
 			}
 
 			var gotID int64

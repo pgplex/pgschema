@@ -478,24 +478,25 @@ func generateColumnIdentityRewrite(columnDiff *diff.ColumnDiff, path string) []R
 	addIdentitySQL := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ADD %s;",
 		tableName, quotedColumn, diff.FormatIdentityClause(columnDiff.New))
 
-	// Step 2: Sync sequence with existing rows while leaving empty tables at
-	// their configured START WITH and respecting direction and bounds.
+	// Step 2: Sync sequence with existing in-range rows while leaving empty
+	// tables (or tables with only out-of-range rows) at their configured
+	// START WITH and respecting direction and bounds.
 	spec := diff.ResolveIdentitySequenceSpec(columnDiff.New)
 	var setvalSQL string
 	if spec.Ascending {
-		targetExpr := fmt.Sprintf("MAX(%s)", quotedColumn)
+		whereClause := ""
 		if spec.EffectiveMax < spec.TypeMax {
-			targetExpr = fmt.Sprintf("LEAST(%s, %d)", targetExpr, spec.EffectiveMax)
+			whereClause = fmt.Sprintf(" WHERE %s <= %d", quotedColumn, spec.EffectiveMax)
 		}
-		setvalSQL = fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', '%s'), %s, true) FROM %s HAVING MAX(%s) >= %d;",
-			tableName, column, targetExpr, tableName, quotedColumn, spec.EffectiveStart)
+		setvalSQL = fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', '%s'), MAX(%s), true) FROM %s%s HAVING MAX(%s) >= %d;",
+			tableName, column, quotedColumn, tableName, whereClause, quotedColumn, spec.EffectiveStart)
 	} else {
-		targetExpr := fmt.Sprintf("MIN(%s)", quotedColumn)
+		whereClause := ""
 		if spec.EffectiveMin > spec.TypeMin {
-			targetExpr = fmt.Sprintf("GREATEST(%s, %d)", targetExpr, spec.EffectiveMin)
+			whereClause = fmt.Sprintf(" WHERE %s >= %d", quotedColumn, spec.EffectiveMin)
 		}
-		setvalSQL = fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', '%s'), %s, true) FROM %s HAVING MIN(%s) <= %d;",
-			tableName, column, targetExpr, tableName, quotedColumn, spec.EffectiveStart)
+		setvalSQL = fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', '%s'), MIN(%s), true) FROM %s%s HAVING MIN(%s) <= %d;",
+			tableName, column, quotedColumn, tableName, whereClause, quotedColumn, spec.EffectiveStart)
 	}
 
 	return []RewriteStep{
