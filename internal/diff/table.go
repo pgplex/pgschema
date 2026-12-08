@@ -299,6 +299,7 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 	// ALTER in place is applied as DROP COLUMN + ADD COLUMN instead (issue #591);
 	// recreatedColumns drives the re-creation of their dependent objects below.
 	recreatedColumns := make(map[string]bool)
+	typeChangedColumns := make(map[string]bool)
 	for name, newColumn := range newColumns {
 		if oldColumn, exists := oldColumns[name]; exists {
 			if oldColumn.IsInherited && fromRetainedParent(newTables, newTable, newColumn) {
@@ -309,6 +310,11 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 						Inherited: true,
 					})
 				}
+				// The parent's ALTER ... TYPE changes this column too, so a view
+				// reading it here blocks that ALTER all the same (#707).
+				if columnTypeChanged(oldColumn, newColumn, targetSchema) {
+					typeChangedColumns[name] = true
+				}
 				continue
 			}
 			if !columnsEqual(oldColumn, newColumn, targetSchema) {
@@ -317,6 +323,9 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 					diff.AddedColumns = append(diff.AddedColumns, newColumn)
 					recreatedColumns[name] = true
 					continue
+				}
+				if columnTypeChanged(oldColumn, newColumn, targetSchema) {
+					typeChangedColumns[name] = true
 				}
 				diff.ModifiedColumns = append(diff.ModifiedColumns, &ColumnDiff{
 					Old: oldColumn,
@@ -328,6 +337,9 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 
 	if len(recreatedColumns) > 0 {
 		diff.RecreatedColumns = recreatedColumns
+	}
+	if len(typeChangedColumns) > 0 {
+		diff.TypeChangedColumns = typeChangedColumns
 	}
 
 	// Compare constraints
@@ -534,8 +546,10 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 	diffPartition(diff, oldTable, newTable)
 
 	// Return nil if no changes
+	// A column retyped through its parent changes nothing here, but its views
+	// still have to be recreated around the parent's ALTER (#707).
 	if len(diff.AddedColumns) == 0 && len(diff.DroppedColumns) == 0 &&
-		len(diff.ModifiedColumns) == 0 && len(diff.AddedConstraints) == 0 &&
+		len(diff.ModifiedColumns) == 0 && len(diff.TypeChangedColumns) == 0 && len(diff.AddedConstraints) == 0 &&
 		len(diff.DroppedConstraints) == 0 && len(diff.ModifiedConstraints) == 0 &&
 		len(diff.ConstraintCommentChanges) == 0 &&
 		len(diff.AddedIndexes) == 0 && len(diff.DroppedIndexes) == 0 &&

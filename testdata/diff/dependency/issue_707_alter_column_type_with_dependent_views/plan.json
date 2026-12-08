@@ -1,0 +1,230 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "761ff5695de3ca629a7ca92942d52193f8da0ef90c6c1ba2765068e08400ec26"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP VIEW IF EXISTS order_totals_label RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_totals_label"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS order_totals RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_totals"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS order_ranked_floor RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_ranked_floor"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS order_ranked RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_ranked"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS order_notes_upper RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_notes_upper"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS order_notes RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_notes"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS invoice_line_amounts RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.invoice_line_amounts"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS order_max_report RESTRICT;",
+          "type": "view",
+          "operation": "drop",
+          "path": "public.order_max_report"
+        },
+        {
+          "sql": "DROP MATERIALIZED VIEW order_max_mv RESTRICT;",
+          "type": "materialized_view",
+          "operation": "recreate",
+          "path": "public.order_max_mv"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS order_totals_mv_report RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_totals_mv_report"
+        },
+        {
+          "sql": "DROP MATERIALIZED VIEW order_totals_mv RESTRICT;",
+          "type": "materialized_view",
+          "operation": "recreate",
+          "path": "public.order_totals_mv"
+        },
+        {
+          "sql": "ALTER TABLE invoices ALTER COLUMN amount TYPE numeric(12,2);",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.invoices.amount"
+        },
+        {
+          "sql": "ALTER TABLE orders ALTER COLUMN total TYPE numeric(12,2);",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.orders.total"
+        },
+        {
+          "sql": "ALTER TABLE orders ALTER COLUMN note TYPE varchar(100);",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.orders.note"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS customer_ids RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.customer_ids"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS customer_names RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.customer_names"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS customer_count RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.customer_count"
+        },
+        {
+          "sql": "DROP MATERIALIZED VIEW IF EXISTS customer_count_mv RESTRICT;",
+          "type": "materialized_view",
+          "operation": "recreate",
+          "path": "public.customer_count_mv"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW customer_count AS\n SELECT 0::bigint AS n;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.customer_count"
+        },
+        {
+          "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS customer_count_mv AS\n SELECT count(name) AS n\n   FROM customers;",
+          "type": "materialized_view",
+          "operation": "create",
+          "path": "public.customer_count_mv"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW customer_ids AS\n SELECT 0::bigint AS id;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.customer_ids"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW invoice_line_amounts AS\n SELECT amount\n   FROM invoice_lines;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.invoice_line_amounts"
+        },
+        {
+          "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS order_max_mv AS\n SELECT max(total) AS total\n   FROM orders;",
+          "type": "materialized_view",
+          "operation": "create",
+          "path": "public.order_max_mv"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW order_notes AS\n SELECT o.id,\n    o.note,\n    c.name\n   FROM orders o\n     JOIN customers c ON c.id = o.id;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.order_notes"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW order_ranked_floor AS\n SELECT 0::numeric AS total;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.order_ranked_floor"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW order_totals AS\n SELECT sum(total) AS total\n   FROM orders;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.order_totals"
+        },
+        {
+          "sql": "COMMENT ON VIEW order_totals IS 'sum of all orders';",
+          "type": "view.comment",
+          "operation": "create",
+          "path": "public.order_totals"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW order_totals_label AS\n SELECT 0::numeric AS total;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.order_totals_label"
+        },
+        {
+          "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS order_totals_mv AS\n SELECT sum(total) AS total\n   FROM orders;",
+          "type": "materialized_view",
+          "operation": "create",
+          "path": "public.order_totals_mv"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW customer_names AS\n SELECT c.name\n   FROM customers c\n     CROSS JOIN customer_ids;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.customer_names"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW order_notes_upper AS\n SELECT id,\n    upper(note::text) AS note\n   FROM order_notes;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_notes_upper"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW order_ranked AS\n SELECT o.total\n   FROM orders o\n     CROSS JOIN order_ranked_floor;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_ranked"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW order_totals_mv_report AS\n SELECT total\n   FROM order_totals_mv;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.order_totals_mv_report"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW order_totals_summary AS\n SELECT total\n   FROM order_totals;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.order_totals_summary"
+        },
+        {
+          "sql": "GRANT SELECT ON TABLE order_totals TO PUBLIC;",
+          "type": "privilege",
+          "operation": "create",
+          "path": "privileges.VIEW.order_totals.PUBLIC"
+        },
+        {
+          "sql": "GRANT SELECT ON TABLE order_totals_label TO PUBLIC;",
+          "type": "privilege",
+          "operation": "create",
+          "path": "privileges.VIEW.order_totals_label.PUBLIC"
+        }
+      ]
+    }
+  ]
+}

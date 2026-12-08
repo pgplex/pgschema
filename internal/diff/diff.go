@@ -342,6 +342,7 @@ type ddlDiff struct {
 	droppedViews              []*ir.View
 	modifiedViews             []*viewDiff
 	allNewViews               map[string]*ir.View // All views from new state (for dependent view handling)
+	allOldViews               map[string]*ir.View // All views as they are in the database (for dependent view handling)
 	addedFunctions            []*ir.Function
 	droppedFunctions          []*ir.Function
 	modifiedFunctions         []*functionDiff
@@ -541,7 +542,11 @@ type tableDiff struct {
 	// They appear in both DroppedColumns and AddedColumns; dependent objects
 	// outside the table (views, column grants, FKs bound to a unique index)
 	// are re-created from this set.
-	RecreatedColumns   map[string]bool
+	RecreatedColumns map[string]bool
+	// TypeChangedColumns names columns altered with ALTER COLUMN ... TYPE.
+	// PostgreSQL refuses that while a view reads the column (SQLSTATE 0A000),
+	// so those views are dropped first and created again (issue #707).
+	TypeChangedColumns map[string]bool
 	AddedPolicies      []*ir.RLSPolicy
 	DroppedPolicies    []*ir.RLSPolicy
 	ModifiedPolicies   []*policyDiff
@@ -1276,11 +1281,12 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	// Store all new views for dependent view handling (issue #268)
 	diff.allNewViews = newViews
+	diff.allOldViews = oldViews
 
 	// Views this migration drops and creates again (root recreations and
 	// their transitive dependents), keyed by schema.name. DROP VIEW discards
 	// the view's ACL, so their grants are re-issued below (#591).
-	recreatedViewKeys := collectRecreatedViewKeys(diff.allNewViews, diff.modifiedViews, diff.addedViews)
+	recreatedViewKeys := collectRecreatedViewKeys(diff.allNewViews, diff.allOldViews, diff.modifiedViews, diff.addedViews)
 
 	// Functions already in the database whose signature is typed on a view
 	// being recreated pin its row type and would block the view's RESTRICT
@@ -2146,6 +2152,15 @@ func (d *ddlDiff) generatePreDropMaterializedViewsSQL(targetSchema string, colle
 		// Check if this view depends on any affected table
 		for _, table := range affectedTables {
 			if viewDependsOnTable(viewDiff.Old, table.Schema, table.Name) {
+				// Views that read it are dropped first, or its RESTRICT drop
+				// fails; the modify-views phase creates the kept ones again (#707).
+				views, droppedViews := d.viewsToDropAhead([]*ir.View{viewDiff.Old})
+				for _, view := range views {
+					if view.Schema+"."+view.Name != viewKey {
+						d.dropViewAhead(view, droppedViews, targetSchema, collector, preDropped)
+					}
+				}
+
 				// Pre-drop this materialized view (it will be recreated later)
 				viewName := qualifyEntityName(viewDiff.Old.Schema, viewDiff.Old.Name, targetSchema)
 				sql := fmt.Sprintf("DROP MATERIALIZED VIEW %s RESTRICT;", viewName)
@@ -2214,7 +2229,7 @@ func (d *ddlDiff) generatePreDropRecreatedRegularViewsSQL(targetSchema string, c
 	destructiveTables := []*ir.Table{}
 	destructiveTables = append(destructiveTables, d.droppedTables...)
 	for _, tableDiff := range d.modifiedTables {
-		if len(tableDiff.DroppedColumns) > 0 {
+		if len(tableDiff.DroppedColumns) > 0 || len(tableDiff.TypeChangedColumns) > 0 {
 			destructiveTables = append(destructiveTables, tableDiff.Table)
 		}
 	}
@@ -2243,8 +2258,22 @@ func (d *ddlDiff) generatePreDropRecreatedRegularViewsSQL(targetSchema string, c
 // them, and records every drop in preDropped so that phase only emits the
 // CREATE.
 func (d *ddlDiff) preDropViewsWithDependents(viewsToPreDrop []*ir.View, targetSchema string, collector *diffCollector, preDropped map[string]bool) {
-	if len(viewsToPreDrop) == 0 {
-		return
+	views, droppedViews := d.viewsToDropAhead(viewsToPreDrop)
+	for _, view := range views {
+		d.dropViewAhead(view, droppedViews, targetSchema, collector, preDropped)
+	}
+}
+
+// viewsToDropAhead returns the given old views and the views that
+// transitively depend on them, dependents first, and the schema.name keys of
+// the views this migration drops for good (see dropViewAhead).
+func (d *ddlDiff) viewsToDropAhead(roots []*ir.View) ([]*ir.View, map[string]bool) {
+	droppedViews := make(map[string]bool, len(d.droppedViews))
+	for _, droppedView := range d.droppedViews {
+		droppedViews[droppedView.Schema+"."+droppedView.Name] = true
+	}
+	if len(roots) == 0 {
+		return nil, droppedViews
 	}
 
 	// Dependent views must be dropped before the views they reference. They
@@ -2260,33 +2289,31 @@ func (d *ddlDiff) preDropViewsWithDependents(viewsToPreDrop []*ir.View, targetSc
 			insertionOrder = append(insertionOrder, key)
 		}
 	}
-	for _, view := range viewsToPreDrop {
+	for _, view := range roots {
 		addView(view)
 		for _, depView := range dependentViewsCtx.GetDependents(view.Schema + "." + view.Name) {
 			addView(depView)
 		}
 	}
 
-	// Views dropped by this migration are not in allNewViews, so the dependent
-	// context above cannot see them. If such a view depends on a view being
-	// pre-dropped, hoist its DROP here too — otherwise the RESTRICT pre-drop
-	// fails because the normal drop phase runs only after pre-drop. The drop
-	// phase skips them via filterPreDroppedViews.
-	droppedViews := make(map[string]bool, len(d.droppedViews))
-	for _, droppedView := range d.droppedViews {
-		droppedViews[droppedView.Schema+"."+droppedView.Name] = true
-	}
+	// The dependent context above follows the desired definitions, so it
+	// cannot see a view this migration drops, or a kept view that reads a
+	// view being dropped here only in its live definition (#707). Either
+	// would make the RESTRICT pre-drop fail, so hoist its DROP here too. The
+	// drop phase skips a dropped view via filterPreDroppedViews; a kept view
+	// is marked for recreation (see collectRecreatedViewKeys).
+	oldViewKeys := sortedKeys(d.allOldViews)
 	for changed := true; changed; {
 		changed = false
-		for _, droppedView := range d.droppedViews {
-			key := droppedView.Schema + "." + droppedView.Name
+		for _, key := range oldViewKeys {
 			if _, exists := toDrop[key]; exists {
 				continue
 			}
+			oldView := d.allOldViews[key]
 			for _, target := range toDrop {
-				if viewDependsOnView(droppedView, target.Name) ||
-					viewDependsOnView(droppedView, target.Schema+"."+target.Name) {
-					addView(droppedView)
+				if viewDependsOnView(oldView, target.Name) ||
+					viewDependsOnView(oldView, target.Schema+"."+target.Name) {
+					addView(oldView)
 					changed = true
 					break
 				}
@@ -2294,16 +2321,17 @@ func (d *ddlDiff) preDropViewsWithDependents(viewsToPreDrop []*ir.View, targetSc
 		}
 	}
 
-	// Drop dependents before the views they reference
+	// Drop dependents before the views they reference, ordered by their live
+	// definitions: those are what the database checks on each drop (#707).
 	views := make([]*ir.View, 0, len(toDrop))
 	for _, key := range insertionOrder {
-		views = append(views, toDrop[key])
+		if live := d.allOldViews[key]; live != nil {
+			views = append(views, live)
+		} else {
+			views = append(views, toDrop[key])
+		}
 	}
-	views = reverseSlice(topologicallySortViews(views))
-
-	for _, view := range views {
-		d.dropViewAhead(view, droppedViews, targetSchema, collector, preDropped)
-	}
+	return reverseSlice(topologicallySortViews(views)), droppedViews
 }
 
 // dropViewAhead drops an old view ahead of the phase that would otherwise
@@ -3084,6 +3112,13 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 		d.aggregatesAwaitingDeferredViews = append(d.aggregatesAwaitingDeferredViews, movedAggregates...)
 	}
 
+	// A new view that reads a view this migration drops and creates again must
+	// wait for it as well: created now, it would either find that view already
+	// dropped ahead of the table changes, or hold it and block its RESTRICT drop.
+	// The same goes for a new view reading such a waiting view, to any depth (#707).
+	var movedDeferredViews bool
+	viewsToCreateNow, d.deferredAddedViews, movedDeferredViews = d.holdViewsReadingRecreatedViews(viewsToCreateNow, d.deferredAddedViews)
+
 	// A new view that calls a routine held for a view recreation must wait for
 	// that routine too; it is created in the modify phase with that batch (#480).
 	// So must a new view that calls a function being dropped and created again:
@@ -3102,7 +3137,6 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 	heldRoutines := append(recreatedFunctions(d.modifiedFunctions), d.functionsAwaitingRecreatedViews...)
 	heldRoutines = append(heldRoutines, d.functionsAwaitingDeferredViews...)
 	rounds := 0
-	movedDeferredViews := false
 	for {
 		rounds++
 		heldAggregates := append(append([]*ir.Aggregate{}, d.aggregatesAwaitingRecreatedViews...), d.aggregatesAwaitingDeferredViews...)
@@ -3277,6 +3311,12 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 		d.preDropViewsWithDependents(callingViews, targetSchema, collector, preDroppedViews)
 		generateModifyFunctionsSQL(functionsUnderViews, targetSchema, collector)
 	}
+
+	// A recreated view that a kept view reads only in its live definition is
+	// dropped below with the dependents its desired definition has, which
+	// misses that view and makes the RESTRICT drop fail. Drop such views here
+	// with everything that reads them in the database instead (#707).
+	d.preDropViewsWithDependents(d.recreatedViewsWithLiveOnlyReaders(dependentViewsCtx, preDroppedViews), targetSchema, collector, preDroppedViews)
 
 	// Modify views - pass preDroppedViews to skip DROP for already-dropped views
 	generateModifyViewsSQL(d.modifiedViews, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
@@ -3513,16 +3553,19 @@ func collectRecreatedColumns(modifiedTables []*tableDiff) map[string]map[string]
 }
 
 // viewDependsOnRecreatedColumn reports whether a view reads a column that this
-// migration re-creates, in which case the view must be dropped before the
+// migration re-creates or alters the type of (#707), in which case the view must be dropped before the
 // column and created again afterwards. The column check is a textual match on
 // the view definition, so a same-named column of another table the view also
 // reads can cause a redundant recreation. (#591)
 func viewDependsOnRecreatedColumn(view *ir.View, modifiedTables []*tableDiff) bool {
 	for _, td := range modifiedTables {
-		if len(td.RecreatedColumns) == 0 {
+		if len(td.RecreatedColumns) == 0 && len(td.TypeChangedColumns) == 0 {
 			continue
 		}
-		if viewDependsOnTable(view, td.Table.Schema, td.Table.Name) && exprReferencesAnyColumn(view.Definition, td.RecreatedColumns) {
+		if !viewDependsOnTable(view, td.Table.Schema, td.Table.Name) {
+			continue
+		}
+		if exprReferencesAnyColumn(view.Definition, td.RecreatedColumns) || exprReferencesAnyColumn(view.Definition, td.TypeChangedColumns) {
 			return true
 		}
 	}
@@ -3590,7 +3633,12 @@ func (d *ddlDiff) viewCallsFunction(fn *ir.Function) bool {
 // collectRecreatedViewKeys returns the schema.name keys of every view the
 // migration drops and creates again: views marked RequiresRecreate and the
 // views that transitively depend on them (see generateModifyViewsSQL).
-func collectRecreatedViewKeys(allNewViews map[string]*ir.View, modifiedViews []*viewDiff, addedViews []*ir.View) map[string]bool {
+//
+// A kept view whose live definition reads such a view, but whose desired one
+// does not, is dropped ahead of it all the same (see viewsToDropAhead). It is
+// marked RequiresRecreate here so the modify-views phase creates it again,
+// and the views that depend on it then count too (#707).
+func collectRecreatedViewKeys(allNewViews, allOldViews map[string]*ir.View, modifiedViews []*viewDiff, addedViews []*ir.View) map[string]bool {
 	keys := make(map[string]bool)
 	for _, vd := range modifiedViews {
 		if vd.RequiresRecreate {
@@ -3600,13 +3648,105 @@ func collectRecreatedViewKeys(allNewViews map[string]*ir.View, modifiedViews []*
 	if len(keys) == 0 {
 		return keys
 	}
-	ctx := findDependentViewsForRecreatedViews(allNewViews, modifiedViews, addedViews)
-	for _, dependents := range ctx.dependents {
-		for _, view := range dependents {
-			keys[view.Schema+"."+view.Name] = true
+	modifiedByKey := make(map[string]*viewDiff, len(modifiedViews))
+	for _, vd := range modifiedViews {
+		modifiedByKey[vd.New.Schema+"."+vd.New.Name] = vd
+	}
+	oldViewKeys := sortedKeys(allOldViews)
+	for changed := true; changed; {
+		changed = false
+		ctx := findDependentViewsForRecreatedViews(allNewViews, modifiedViews, addedViews)
+		for _, dependents := range ctx.dependents {
+			for _, view := range dependents {
+				keys[view.Schema+"."+view.Name] = true
+			}
+		}
+		for _, key := range oldViewKeys {
+			vd := modifiedByKey[key]
+			if keys[key] || vd == nil {
+				continue
+			}
+			for recreatedKey := range keys {
+				recreated := allOldViews[recreatedKey]
+				if recreated != nil && (viewDependsOnView(vd.Old, recreated.Name) ||
+					viewDependsOnView(vd.Old, recreated.Schema+"."+recreated.Name)) {
+					vd.RequiresRecreate = true
+					keys[key] = true
+					changed = true
+					break
+				}
+			}
 		}
 	}
 	return keys
+}
+
+// recreatedViewsWithLiveOnlyReaders returns the old definitions of the views
+// marked RequiresRecreate, and not dropped yet, that a kept view not dropped
+// yet reads in its live definition without being among their dependents in
+// dependentViewsCtx.
+func (d *ddlDiff) recreatedViewsWithLiveOnlyReaders(dependentViewsCtx *dependentViewsContext, preDropped map[string]bool) []*ir.View {
+	var roots []*ir.View
+	oldViewKeys := sortedKeys(d.allOldViews)
+	for _, vd := range d.modifiedViews {
+		rootKey := vd.Old.Schema + "." + vd.Old.Name
+		if !vd.RequiresRecreate || preDropped[rootKey] {
+			continue
+		}
+		dependents := make(map[string]bool)
+		for _, view := range dependentViewsCtx.GetDependents(vd.New.Schema + "." + vd.New.Name) {
+			dependents[view.Schema+"."+view.Name] = true
+		}
+		for _, key := range oldViewKeys {
+			if key == rootKey || dependents[key] || preDropped[key] || d.allNewViews[key] == nil {
+				continue
+			}
+			reader := d.allOldViews[key]
+			if viewDependsOnView(reader, vd.Old.Name) || viewDependsOnView(reader, rootKey) {
+				roots = append(roots, vd.Old)
+				break
+			}
+		}
+	}
+	return roots
+}
+
+// holdViewsReadingRecreatedViews moves the new views that read a view this
+// migration drops and creates again, directly or through another moved view,
+// from now and deferred to viewsAwaitingRecreatedViews, which the modify phase
+// creates after the recreations (#707). It reports whether any view moved.
+func (d *ddlDiff) holdViewsReadingRecreatedViews(now, deferred []*ir.View) (stillNow, stillDeferred []*ir.View, moved bool) {
+	if len(d.recreatedViewLookup) == 0 {
+		return now, deferred, false
+	}
+	var sources []*ir.View
+	for _, key := range sortedKeys(d.allNewViews) {
+		view := d.allNewViews[key]
+		if _, recreated := d.recreatedViewLookup[strings.ToLower(view.Schema+"."+view.Name)]; recreated {
+			sources = append(sources, view)
+		}
+	}
+	sources = append(sources, d.viewsAwaitingRecreatedViews...)
+	stillNow, stillDeferred = now, deferred
+	for changed := true; changed; {
+		changed = false
+		hold := func(views []*ir.View) []*ir.View {
+			var keep []*ir.View
+			for _, v := range views {
+				if viewReferencesAnyDeferredView(v, sources) {
+					d.viewsAwaitingRecreatedViews = append(d.viewsAwaitingRecreatedViews, v)
+					sources = append(sources, v)
+					changed, moved = true, true
+				} else {
+					keep = append(keep, v)
+				}
+			}
+			return keep
+		}
+		stillNow = hold(stillNow)
+		stillDeferred = hold(stillDeferred)
+	}
+	return stillNow, stillDeferred, moved
 }
 
 // columnPrivilegeTouchesColumns reports whether a column grant covers any of
