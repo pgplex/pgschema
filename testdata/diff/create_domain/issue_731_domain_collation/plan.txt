@@ -1,0 +1,13 @@
+Plan: 1 to add, 1 to drop.
+
+Summary by type:
+
+DDL to be executed:
+--------------------------------------------------
+
+DROP DOMAIN IF EXISTS short_code RESTRICT;
+
+CREATE DOMAIN short_code AS character varying(8) COLLATE "C"
+  DEFAULT 'xx'::character varying
+  NOT NULL
+  CONSTRAINT short_code_check CHECK (length(VALUE::text) > 1);
