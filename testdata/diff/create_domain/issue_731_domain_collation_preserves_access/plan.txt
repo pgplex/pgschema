@@ -1,4 +1,4 @@
-Plan: 4 to add, 1 to drop.
+Plan: 3 to add, 1 to drop.
 
 Summary by type:
   privileges: 1 to add

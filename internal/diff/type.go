@@ -50,14 +50,20 @@ func generateCreateTypesSQL(types []*ir.Type, replaced map[string]*typeDiff, tar
 		// recreation, so a collation change does not erase the domain's
 		// documentation (issue #731).
 		if _, ok := replaced[typeGraphKey(typeObj.Schema, typeObj.Name)]; ok && typeObj.Comment != "" {
-			generateTypeComment(typeObj, targetSchema, diffType, DiffOperationCreate, collector)
+			// Pass the replacement's source, not typeObj: the CREATE step
+			// above is sourced from the typeDiff, and plan counts create
+			// steps sharing a source as one addition. Sourcing the
+			// comment from typeObj would count the recreated domain twice.
+			generateTypeComment(typeObj, source, targetSchema, diffType, DiffOperationCreate, collector)
 		}
 	}
 }
 
 // generateTypeComment generates a COMMENT ON DOMAIN (for domains) or COMMENT
-// ON TYPE statement.
-func generateTypeComment(typeObj *ir.Type, targetSchema string, diffType DiffType, operation DiffOperation, collector *diffCollector) {
+// ON TYPE statement. The caller supplies the step's source: for a recreated
+// type that is the replacement's typeDiff, so the comment counts with the
+// CREATE as one addition rather than a second one.
+func generateTypeComment(typeObj *ir.Type, source DiffSource, targetSchema string, diffType DiffType, operation DiffOperation, collector *diffCollector) {
 	typeName := qualifyEntityNameMode(typeObj.Schema, typeObj.Name, targetSchema, collector.qualifySchema)
 
 	keyword := "TYPE"
@@ -76,7 +82,7 @@ func generateTypeComment(typeObj *ir.Type, targetSchema string, diffType DiffTyp
 		Type:                diffType,
 		Operation:           operation,
 		Path:                fmt.Sprintf("%s.%s", typeObj.Schema, typeObj.Name),
-		Source:              typeObj,
+		Source:              source,
 		CanRunInTransaction: true,
 	}, sql)
 }
