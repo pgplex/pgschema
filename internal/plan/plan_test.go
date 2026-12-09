@@ -359,3 +359,67 @@ func TestPartitionedParentIndexRewrite(t *testing.T) {
 		t.Error("generateIndexChangeRewrite on regular table: want rewrite steps, got nil")
 	}
 }
+
+// TestNonTableDisplayName verifies the name the summary lists for privilege
+// paths. A routine signature can contain dots of its own (a schema-qualified
+// argument type), which must not be mistaken for path separators.
+func TestNonTableDisplayName(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"revoked default, qualified argument type", "revoked_default.FUNCTION.nc_core(nm public.name)", "nc_core(nm public.name)"},
+		{"revoked default, several qualified types", "revoked_default.FUNCTION.merge_tags(a extensions.hstore, b extensions.hstore)", "merge_tags(a extensions.hstore, b extensions.hstore)"},
+		{"revoked default, procedure", "revoked_default.PROCEDURE.nc_rename(nm public.name)", "nc_rename(nm public.name)"},
+		{"revoked default, unqualified types", "revoked_default.FUNCTION.auth_lookup_account_by_email(input_email text)", "auth_lookup_account_by_email(input_email text)"},
+		{"revoked default, no arguments", "revoked_default.FUNCTION.refresh()", "refresh()"},
+		{"revoked default, type", "revoked_default.TYPE.short_code", "short_code"},
+		{"privilege, qualified argument type", "privileges.FUNCTION.nc_core(nm public.name).api_role", "api_role"},
+		{"privilege, procedure with qualified type", "privileges.PROCEDURE.nc_rename(nm extensions.hstore).api_role", "api_role"},
+		{"privilege, table", "privileges.TABLE.users.app_reader", "app_reader"},
+		{"default privilege", "default_privileges.testuser.TABLES.app_user", "app_user"},
+		{"function", "public.nc_core", "nc_core"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := nonTableDisplayName(tt.path); got != tt.want {
+				t.Errorf("nonTableDisplayName(%q) = %q, want %q", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPlanSummaryRevokedDefaultPrivilegeSignature verifies that the summary
+// lists the whole routine signature of a revoked default privilege, not the
+// text after the last dot of a schema-qualified argument type.
+func TestPlanSummaryRevokedDefaultPrivilegeSignature(t *testing.T) {
+	diffs := []diff.Diff{
+		{
+			Statements: []diff.SQLStatement{{SQL: "REVOKE EXECUTE ON FUNCTION nc_core(nm public.name) FROM PUBLIC;", CanRunInTransaction: true}},
+			Type:       diff.DiffTypeRevokedDefaultPrivilege,
+			Operation:  diff.DiffOperationCreate,
+			Path:       "revoked_default.FUNCTION.nc_core(nm public.name)",
+		},
+		{
+			Statements: []diff.SQLStatement{{SQL: "GRANT EXECUTE ON FUNCTION nc_core(nm public.name) TO api_role;", CanRunInTransaction: true}},
+			Type:       diff.DiffTypePrivilege,
+			Operation:  diff.DiffOperationCreate,
+			Path:       "privileges.FUNCTION.nc_core(nm public.name).api_role",
+		},
+	}
+
+	summary := NewPlan(diffs, 18, nil).HumanColored(false)
+
+	for _, want := range []string{
+		"Revoked default privileges:\n  + nc_core(nm public.name)\n",
+		"Privileges:\n  + api_role\n",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("summary is missing %q:\n%s", want, summary)
+		}
+	}
+	if strings.Contains(summary, "+ name)") {
+		t.Errorf("summary lists a truncated signature:\n%s", summary)
+	}
+}

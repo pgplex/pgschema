@@ -1192,8 +1192,26 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 			symbol = c.PlanSymbol("change")
 		}
 
-		fmt.Fprintf(summary, "  %s %s\n", symbol, getLastPathComponent(change.path))
+		fmt.Fprintf(summary, "  %s %s\n", symbol, nonTableDisplayName(change.path))
 	}
+}
+
+// revokedDefaultPathPrefix starts the path of a revoked default privilege:
+// "revoked_default.<OBJECT_TYPE>.<object>".
+const revokedDefaultPathPrefix = "revoked_default."
+
+// nonTableDisplayName returns the name the summary lists for a non-table change.
+// Most paths end in the name to show, so the last component is enough. A revoked
+// default privilege path ends in the object itself, and a routine's signature
+// can contain dots of its own ("nc_core(nm public.name)"), so its name is
+// everything after the object type.
+func nonTableDisplayName(path string) string {
+	if rest, ok := strings.CutPrefix(path, revokedDefaultPathPrefix); ok {
+		if _, name, ok := strings.Cut(rest, "."); ok && name != "" {
+			return name
+		}
+	}
+	return getLastPathComponent(path)
 }
 
 // isSubResource checks if the given type is a sub-resource of tables, views, or materialized views
