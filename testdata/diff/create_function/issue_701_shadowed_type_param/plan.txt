@@ -15,7 +15,7 @@ Procedures:
   + nc_proc
 
 Revoked default privileges:
-  + name)
+  + nc_core(nm public.name)
 
 DDL to be executed:
 --------------------------------------------------
