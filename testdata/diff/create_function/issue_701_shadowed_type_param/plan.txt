@@ -1,13 +1,14 @@
-Plan: 4 to add, 1 to drop.
+Plan: 5 to add, 1 to drop.
 
 Summary by type:
-  functions: 2 to add, 1 to drop
+  functions: 3 to add, 1 to drop
   procedures: 1 to add
   revoked default privileges: 1 to add
 
 Functions:
   - nc_core
   + nc_core
+  + nc_default
   + nc_list
 
 Procedures:
@@ -30,6 +31,15 @@ VOLATILE
 AS $$ SELECT nm.full_name
 $$;
 
+CREATE OR REPLACE FUNCTION nc_default(
+    nm public.name DEFAULT '(1,main)'::public.name
+)
+RETURNS text
+LANGUAGE sql
+VOLATILE
+AS $$ SELECT nm.full_name
+$$;
+
 CREATE OR REPLACE FUNCTION nc_list(
     nms public.name[]
 )
@@ -40,7 +50,7 @@ AS $$ SELECT * FROM unnest(nms)
 $$;
 
 CREATE OR REPLACE PROCEDURE nc_proc(
-    IN nm public.name
+    IN nm public.name DEFAULT '(2,other)'::public.name
 )
 LANGUAGE sql
 AS $$ SELECT 1 

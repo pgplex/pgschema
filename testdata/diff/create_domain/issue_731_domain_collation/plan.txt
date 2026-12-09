@@ -1,6 +1,14 @@
-Plan: 1 to add, 1 to drop.
+Plan: 3 to add, 1 to drop.
 
 Summary by type:
+  privileges: 1 to add
+  revoked default privileges: 1 to add
+
+Privileges:
+  + app_role
+
+Revoked default privileges:
+  + short_code
 
 DDL to be executed:
 --------------------------------------------------
@@ -11,3 +19,9 @@ CREATE DOMAIN short_code AS character varying(8) COLLATE "C"
   DEFAULT 'xx'::character varying
   NOT NULL
   CONSTRAINT short_code_check CHECK (length(VALUE::text) > 1);
+
+COMMENT ON DOMAIN short_code IS 'Short codes for lookup keys.';
+
+REVOKE USAGE ON TYPE short_code FROM PUBLIC;
+
+GRANT USAGE ON TYPE short_code TO app_role;

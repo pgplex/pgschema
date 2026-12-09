@@ -21,13 +21,19 @@
           "path": "public.nc_core"
         },
         {
+          "sql": "CREATE OR REPLACE FUNCTION nc_default(\n    nm public.name DEFAULT '(1,main)'::public.name\n)\nRETURNS text\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT nm.full_name\n$$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.nc_default"
+        },
+        {
           "sql": "CREATE OR REPLACE FUNCTION nc_list(\n    nms public.name[]\n)\nRETURNS SETOF public.name\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT * FROM unnest(nms)\n$$;",
           "type": "function",
           "operation": "create",
           "path": "public.nc_list"
         },
         {
-          "sql": "CREATE OR REPLACE PROCEDURE nc_proc(\n    IN nm public.name\n)\nLANGUAGE sql\nAS $$ SELECT 1 \n$$;",
+          "sql": "CREATE OR REPLACE PROCEDURE nc_proc(\n    IN nm public.name DEFAULT '(2,other)'::public.name\n)\nLANGUAGE sql\nAS $$ SELECT 1 \n$$;",
           "type": "procedure",
           "operation": "create",
           "path": "public.nc_proc"

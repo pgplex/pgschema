@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	internalplan "github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPlanCommand_DatabaseIntegration(t *testing.T) {
@@ -436,4 +438,24 @@ func TestPlanCommand_EmptyDatabase(t *testing.T) {
 	}
 
 	t.Log("Plan command executed successfully on empty database")
+}
+
+// generateTestPlan plans config against the desired state its settings select
+// (embedded, or external when the PlanDB fields are set).
+func generateTestPlan(t *testing.T, config *PlanConfig) *internalplan.Plan {
+	t.Helper()
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+	return p
+}
+
+// writeSchemaFile writes desired-state SQL to a temporary file and returns its path.
+func writeSchemaFile(t *testing.T, sql string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "schema.sql")
+	require.NoError(t, os.WriteFile(file, []byte(sql), 0644))
+	return file
 }

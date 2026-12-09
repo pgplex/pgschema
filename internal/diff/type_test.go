@@ -212,18 +212,21 @@ func TestOrderTypeAndFunctionDrops(t *testing.T) {
 	span := &ir.Type{Schema: "public", Name: "positive_span", Kind: ir.TypeKindRange, Subtype: "public.positive", SubtypeDiff: "positive_diff", MultirangeTypeName: "positive_span_multirange"}
 	spanSet := &ir.Type{Schema: "public", Name: "busy", Kind: ir.TypeKindDomain, BaseType: "public.positive_span_multirange"}
 
-	var names []string
-	nodes, _ := orderTypeAndFunctionDrops([]*ir.Type{positive, span, spanSet}, []*ir.Function{isPositive, positiveDiff}, nil)
-	for _, node := range nodes {
-		if node.function != nil {
-			names = append(names, node.function.Name)
-		} else {
-			names = append(names, node.typeObj.Name)
+	names := func(nodes []droppedTypeOrFunction) []string {
+		var out []string
+		for _, node := range nodes {
+			if node.function != nil {
+				out = append(out, node.function.Name)
+			} else {
+				out = append(out, node.typeObj.Name)
+			}
 		}
+		return out
 	}
-	want := []string{"busy", "positive_span", "positive_diff", "positive", "is_positive"}
-	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Fatalf("got %v, want %v", names, want)
+
+	now, _ := orderTypeAndFunctionDrops([]*ir.Type{positive, span, spanSet}, []*ir.Function{isPositive, positiveDiff}, nil)
+	if got := names(now); !slices.Equal(got, []string{"busy", "positive_span", "positive_diff", "positive", "is_positive"}) {
+		t.Fatalf("got %v", got)
 	}
 
 	// A held function that the catalog records as depending on a type (a
@@ -232,17 +235,9 @@ func TestOrderTypeAndFunctionDrops(t *testing.T) {
 	status := &ir.Type{Schema: "public", Name: "z_status", Kind: ir.TypeKindEnum}
 	bodyFn := &ir.Function{Schema: "public", Name: "span_diff", TypeDependencies: []string{"public.z_status"}, Parameters: []*ir.Parameter{{Mode: "IN", DataType: "integer"}, {Mode: "IN", DataType: "integer"}}}
 	intSpan := &ir.Type{Schema: "public", Name: "span", Kind: ir.TypeKindRange, Subtype: "integer", SubtypeDiff: "span_diff", MultirangeTypeName: "span_multirange"}
-	names = nil
-	nodes, _ = orderTypeAndFunctionDrops([]*ir.Type{status, intSpan}, []*ir.Function{bodyFn}, nil)
-	for _, node := range nodes {
-		if node.function != nil {
-			names = append(names, node.function.Name)
-		} else {
-			names = append(names, node.typeObj.Name)
-		}
-	}
-	if strings.Join(names, ",") != "span,span_diff,z_status" {
-		t.Fatalf("got %v", names)
+	now, _ = orderTypeAndFunctionDrops([]*ir.Type{status, intSpan}, []*ir.Function{bodyFn}, nil)
+	if got := names(now); !slices.Equal(got, []string{"span", "span_diff", "z_status"}) {
+		t.Fatalf("got %v", got)
 	}
 
 	// Two ranges whose difference functions cross-reference: a_diff's body
@@ -252,46 +247,22 @@ func TestOrderTypeAndFunctionDrops(t *testing.T) {
 	zDiff := &ir.Function{Schema: "public", Name: "z_diff", TypeDependencies: []string{"public.a_span"}, Parameters: []*ir.Parameter{{Mode: "IN", DataType: "integer"}, {Mode: "IN", DataType: "integer"}}}
 	aSpan := &ir.Type{Schema: "public", Name: "a_span", Kind: ir.TypeKindRange, Subtype: "integer", SubtypeDiff: "a_diff", MultirangeTypeName: "a_span_multirange"}
 	zSpan := &ir.Type{Schema: "public", Name: "z_span", Kind: ir.TypeKindRange, Subtype: "integer", SubtypeDiff: "z_diff", MultirangeTypeName: "z_span_multirange"}
-	names = nil
-	nodes, _ = orderTypeAndFunctionDrops([]*ir.Type{aSpan, zSpan}, []*ir.Function{aDiff, zDiff}, nil)
-	for _, node := range nodes {
-		if node.function != nil {
-			names = append(names, node.function.Name)
-		} else {
-			names = append(names, node.typeObj.Name)
-		}
-	}
-	if slices.Index(names, "z_diff") > slices.Index(names, "a_span") || slices.Index(names, "a_span") > slices.Index(names, "a_diff") || slices.Index(names, "z_span") > slices.Index(names, "z_diff") {
-		t.Fatalf("got %v", names)
+	now, _ = orderTypeAndFunctionDrops([]*ir.Type{aSpan, zSpan}, []*ir.Function{aDiff, zDiff}, nil)
+	if got := names(now); slices.Index(got, "z_diff") > slices.Index(got, "a_span") || slices.Index(got, "a_span") > slices.Index(got, "a_diff") || slices.Index(got, "z_span") > slices.Index(got, "z_diff") {
+		t.Fatalf("got %v", got)
 	}
 
 	// No held functions: plain reverse dependency order of the types.
-	names = nil
-	nodes, _ = orderTypeAndFunctionDrops([]*ir.Type{positive, span}, nil, nil)
-	for _, node := range nodes {
-		names = append(names, node.typeObj.Name)
-	}
-	if strings.Join(names, ",") != "positive_span,positive" {
-		t.Fatalf("got %v", names)
+	now, _ = orderTypeAndFunctionDrops([]*ir.Type{positive, span}, nil, nil)
+	if got := names(now); !slices.Equal(got, []string{"positive_span", "positive"}) {
+		t.Fatalf("got %v", got)
 	}
 
 	// A type a modified table still uses is held back together with all
 	// that must be dropped after it; what depends on it still goes first.
-	names = nil
-	nodes, later := orderTypeAndFunctionDrops([]*ir.Type{positive, span, spanSet}, []*ir.Function{isPositive, positiveDiff}, map[*ir.Type]bool{span: true})
-	for _, node := range nodes {
-		names = append(names, node.typeObj.Name)
-	}
-	names = append(names, "|")
-	for _, node := range later {
-		if node.function != nil {
-			names = append(names, node.function.Name)
-		} else {
-			names = append(names, node.typeObj.Name)
-		}
-	}
-	if strings.Join(names, ",") != "busy,|,positive_span,positive_diff,positive,is_positive" {
-		t.Fatalf("got %v", names)
+	now, later := orderTypeAndFunctionDrops([]*ir.Type{positive, span, spanSet}, []*ir.Function{isPositive, positiveDiff}, map[*ir.Type]bool{span: true})
+	if !slices.Equal(names(now), []string{"busy"}) || !slices.Equal(names(later), []string{"positive_span", "positive_diff", "positive", "is_positive"}) {
+		t.Fatalf("got %v now, %v later", names(now), names(later))
 	}
 }
 
@@ -378,12 +349,7 @@ func TestEnumLabelsAreQuotedAsLiterals(t *testing.T) {
 		"ALTER TYPE mood ADD VALUE 'rock''n''roll' AFTER 'it''s';",
 		"ALTER TYPE mood ADD VALUE 'end''' AFTER 'rock''n''roll';",
 	}
-	if len(gotAlter) != len(wantAlter) {
-		t.Fatalf("generateAlterTypeEnumStatements: got %d statements %q, want %q", len(gotAlter), gotAlter, wantAlter)
-	}
-	for i := range wantAlter {
-		if gotAlter[i] != wantAlter[i] {
-			t.Errorf("statement %d:\n got: %q\nwant: %q", i, gotAlter[i], wantAlter[i])
-		}
+	if !slices.Equal(gotAlter, wantAlter) {
+		t.Errorf("generateAlterTypeEnumStatements:\n got: %q\nwant: %q", gotAlter, wantAlter)
 	}
 }

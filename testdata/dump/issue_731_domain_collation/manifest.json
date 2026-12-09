@@ -1,1 +1,10 @@
-{"description":"Test case for COLLATE on a domain being omitted from dump output (GitHub issue #731)","name":"issue_731_domain_collation","notes":["Reproduces the bug where COLLATE on a domain was dropped, so a restore silently gets the default collation","Tests that COLLATE is emitted only when it differs from the base type's default collation","Follows the column-collation precedent from issue #593"],"source":"https://github.com/pgplex/pgschema/issues/731"}
+{
+  "name": "issue_731_domain_collation",
+  "description": "Test case for COLLATE on a domain being omitted from dump output (GitHub issue #731)",
+  "source": "https://github.com/pgplex/pgschema/issues/731",
+  "notes": [
+    "Reproduces the bug where COLLATE on a domain was dropped, so a restore silently gets the default collation",
+    "Tests that COLLATE is emitted only when it differs from the base type's default collation",
+    "Follows the column-collation precedent from issue #593"
+  ]
+}

@@ -82,18 +82,12 @@ func TestPlan_ExtensionQualifiers(t *testing.T) {
 				t.Run(fmt.Sprintf("extensions=%s/external=%t/schema=%s", extensionSchema, external, schema), func(t *testing.T) {
 					dumped, err := dump.ExecuteDump(&dump.DumpConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: schema, NoComments: true})
 					require.NoError(t, err)
-					file := filepath.Join(t.TempDir(), "schema.sql")
-					require.NoError(t, os.WriteFile(file, []byte(dumped), 0644))
-					config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: schema, File: file, ApplicationName: "pgschema-test"}
+					config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: schema, File: writeSchemaFile(t, dumped), ApplicationName: "pgschema-test"}
 					if external {
 						config.PlanDBHost, config.PlanDBPort, config.PlanDBDatabase = planHost, planPort, planName
 						config.PlanDBUser, config.PlanDBPassword = planUser, planPassword
 					}
-					provider, err := CreateDesiredStateProvider(config)
-					require.NoError(t, err)
-					defer provider.Stop()
-					p, err := GeneratePlan(config, provider)
-					require.NoError(t, err)
+					p := generateTestPlan(t, config)
 					require.False(t, p.HasAnyChanges(), p.HumanColored(false))
 				})
 			}
@@ -102,20 +96,15 @@ func TestPlan_ExtensionQualifiers(t *testing.T) {
 	t.Run("plan-only extension operator stays qualified", func(t *testing.T) {
 		_, err := planConn.ExecContext(ctx, "CREATE EXTENSION intarray SCHEMA public")
 		require.NoError(t, err)
-		file := filepath.Join(t.TempDir(), "schema.sql")
-		require.NoError(t, os.WriteFile(file, []byte(`
-			CREATE FUNCTION arrays_overlap(a integer[], b integer[]) RETURNS boolean LANGUAGE sql
-			    RETURN a OPERATOR(public.&&) b;
-		`), 0644))
 		config := &PlanConfig{
-			Host: host, Port: port, DB: name, User: user, Password: password, Schema: "public", File: file,
+			Host: host, Port: port, DB: name, User: user, Password: password, Schema: "public",
+			File: writeSchemaFile(t, `
+				CREATE FUNCTION arrays_overlap(a integer[], b integer[]) RETURNS boolean LANGUAGE sql
+				    RETURN a OPERATOR(public.&&) b;
+			`),
 			PlanDBHost: planHost, PlanDBPort: planPort, PlanDBDatabase: planName, PlanDBUser: planUser, PlanDBPassword: planPassword,
 		}
-		provider, err := CreateDesiredStateProvider(config)
-		require.NoError(t, err)
-		defer provider.Stop()
-		p, err := GeneratePlan(config, provider)
-		require.NoError(t, err)
+		p := generateTestPlan(t, config)
 		require.Contains(t, p.ToSQL(internalplan.SQLFormatRaw), "OPERATOR(public.&&)")
 	})
 }
@@ -139,14 +128,11 @@ func TestPlan_DropsExtensionTypedRoutineDependencies(t *testing.T) {
 	_, err = db.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE %s SET search_path TO public, extensions`, ir.QuoteIdentifier(name)))
 	require.NoError(t, err)
 
-	file := filepath.Join(t.TempDir(), "schema.sql")
-	require.NoError(t, os.WriteFile(file, []byte("CREATE TABLE marker (id integer);"), 0644))
-	config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: "public", File: file}
-	provider, err := CreateDesiredStateProvider(config)
-	require.NoError(t, err)
-	defer provider.Stop()
-	p, err := GeneratePlan(config, provider)
-	require.NoError(t, err)
+	config := &PlanConfig{
+		Host: host, Port: port, DB: name, User: user, Password: password, Schema: "public",
+		File: writeSchemaFile(t, "CREATE TABLE marker (id integer);"),
+	}
+	p := generateTestPlan(t, config)
 
 	for _, group := range p.Groups {
 		for _, step := range group.Steps {
@@ -156,35 +142,10 @@ func TestPlan_DropsExtensionTypedRoutineDependencies(t *testing.T) {
 	}
 }
 
-func TestPlan_SQLStandardRoutinePreservesLiteralPadding(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	ctx := context.Background()
-	target := testutil.SetupPostgres(t)
-	defer target.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
-	defer db.Close()
-	_, err := db.ExecContext(ctx, `CREATE FUNCTION public.example() RETURNS text LANGUAGE sql RETURN E'one\ntwo';`)
-	require.NoError(t, err)
-
-	file := filepath.Join(t.TempDir(), "schema.sql")
-	require.NoError(t, os.WriteFile(file, []byte(`CREATE FUNCTION example() RETURNS text LANGUAGE sql RETURN E'one \ntwo';`), 0644))
-	config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: "public", File: file}
-	provider, err := CreateDesiredStateProvider(config)
-	require.NoError(t, err)
-	defer provider.Stop()
-	p, err := GeneratePlan(config, provider)
-	require.NoError(t, err)
-	require.True(t, p.HasAnyChanges())
-	_, err = db.ExecContext(ctx, p.ToSQL(internalplan.SQLFormatRaw))
-	require.NoError(t, err)
-	var got string
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT public.example()`).Scan(&got))
-	require.Equal(t, "one \ntwo", got)
-}
-
-func TestPlan_SQLStandardRoutineInUnicodeSchema(t *testing.T) {
+// SQL-standard routine bodies are stored parsed, so plan rewrites the temporary
+// schema inside them (issue #725). The rewrite must leave string literals alone
+// and cope with target schema names that need quoting.
+func TestPlan_SQLStandardRoutineBodies(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
@@ -194,54 +155,55 @@ func TestPlan_SQLStandardRoutineInUnicodeSchema(t *testing.T) {
 	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
 	defer db.Close()
 	_, err := db.ExecContext(ctx, `
+		CREATE FUNCTION public.example() RETURNS text LANGUAGE sql RETURN E'one\ntwo';
 		CREATE SCHEMA café;
 		CREATE FUNCTION café.local_value() RETURNS integer LANGUAGE sql RETURN 1;
 		CREATE FUNCTION café.get_value() RETURNS integer LANGUAGE sql RETURN café.local_value();
+		CREATE SCHEMA "team's data";
 	`)
 	require.NoError(t, err)
 
-	file := filepath.Join(t.TempDir(), "schema.sql")
-	require.NoError(t, os.WriteFile(file, []byte(`
-		CREATE FUNCTION local_value() RETURNS integer LANGUAGE sql RETURN 1;
-		CREATE FUNCTION get_value() RETURNS integer LANGUAGE sql RETURN local_value();
-	`), 0644))
-	config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: "café", File: file}
-	provider, err := CreateDesiredStateProvider(config)
-	require.NoError(t, err)
-	defer provider.Stop()
-	p, err := GeneratePlan(config, provider)
-	require.NoError(t, err)
-	require.False(t, p.HasAnyChanges(), p.HumanColored(false))
-}
-
-func TestPlan_SQLStandardRoutineSequenceInApostropheSchema(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
+	planSchema := func(t *testing.T, schema, desired string) *internalplan.Plan {
+		return generateTestPlan(t, &PlanConfig{
+			Host: host, Port: port, DB: name, User: user, Password: password,
+			Schema: schema, File: writeSchemaFile(t, desired),
+		})
 	}
-	ctx := context.Background()
-	target := testutil.SetupPostgres(t)
-	defer target.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
-	defer db.Close()
-	_, err := db.ExecContext(ctx, `CREATE SCHEMA "team's data"; SET search_path TO "team's data";`)
-	require.NoError(t, err)
+	// apply runs the plan with its schema current, and leaves the pooled
+	// connection's search_path as it found it.
+	apply := func(t *testing.T, schema string, p *internalplan.Plan) {
+		sql := p.ToSQL(internalplan.SQLFormatRaw)
+		_, err := db.ExecContext(ctx, fmt.Sprintf("SET search_path TO %s; %s; RESET search_path;", ir.QuoteIdentifier(schema), sql))
+		require.NoError(t, err, sql)
+	}
 
-	file := filepath.Join(t.TempDir(), "schema.sql")
-	require.NoError(t, os.WriteFile(file, []byte(`
-		CREATE SEQUENCE local_seq;
-		CREATE FUNCTION next_id() RETURNS bigint LANGUAGE sql RETURN nextval('local_seq');
-	`), 0644))
-	config := &PlanConfig{Host: host, Port: port, DB: name, User: user, Password: password, Schema: "team's data", File: file}
-	provider, err := CreateDesiredStateProvider(config)
-	require.NoError(t, err)
-	defer provider.Stop()
-	p, err := GeneratePlan(config, provider)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, p.ToSQL(internalplan.SQLFormatRaw))
-	require.NoError(t, err, p.ToSQL(internalplan.SQLFormatRaw))
-	var got int64
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT "team's data".next_id()`).Scan(&got))
-	require.Equal(t, int64(1), got)
+	t.Run("literal padding is preserved", func(t *testing.T) {
+		p := planSchema(t, "public", `CREATE FUNCTION example() RETURNS text LANGUAGE sql RETURN E'one \ntwo';`)
+		require.True(t, p.HasAnyChanges())
+		apply(t, "public", p)
+		var got string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT public.example()`).Scan(&got))
+		require.Equal(t, "one \ntwo", got)
+	})
+
+	t.Run("unicode schema", func(t *testing.T) {
+		p := planSchema(t, "café", `
+			CREATE FUNCTION local_value() RETURNS integer LANGUAGE sql RETURN 1;
+			CREATE FUNCTION get_value() RETURNS integer LANGUAGE sql RETURN local_value();
+		`)
+		require.False(t, p.HasAnyChanges(), p.HumanColored(false))
+	})
+
+	t.Run("sequence in a schema with an apostrophe", func(t *testing.T) {
+		p := planSchema(t, "team's data", `
+			CREATE SEQUENCE local_seq;
+			CREATE FUNCTION next_id() RETURNS bigint LANGUAGE sql RETURN nextval('local_seq');
+		`)
+		apply(t, "team's data", p)
+		var got int64
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT "team's data".next_id()`).Scan(&got))
+		require.Equal(t, int64(1), got)
+	})
 }
 
 // TestEmbeddedPlanDB_InstallsTargetExtensions verifies that the embedded plan
