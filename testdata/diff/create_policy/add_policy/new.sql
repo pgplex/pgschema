@@ -77,7 +77,10 @@ CREATE POLICY admin_write_gate ON orders
     TO PUBLIC
     WITH CHECK ((SELECT is_admin()));
 
+-- Every arm carries an explicit alias: PostgreSQL 14 prints the implicit column
+-- name of the non-leftmost arms ("SELECT false AS bool") while 15+ omits it, and
+-- this case's golden files must be byte-stable across all supported versions.
 CREATE POLICY admin_setop_gate ON orders
     FOR UPDATE
     TO PUBLIC
-    USING (((SELECT is_admin() UNION SELECT false) INTERSECT SELECT true));
+    USING (((SELECT is_admin() AS ok UNION SELECT false AS ok) INTERSECT SELECT true AS ok));
