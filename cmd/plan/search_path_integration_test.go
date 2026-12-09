@@ -3,8 +3,6 @@ package plan
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/dump"
@@ -34,8 +32,7 @@ func TestPlan_EmptySearchPathEntries(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Contains(t, dumped, "SET search_path = '', public, extensions")
-	file := filepath.Join(t.TempDir(), "desired.sql")
-	require.NoError(t, os.WriteFile(file, []byte(dumped), 0644))
+	file := writeSchemaFile(t, dumped)
 
 	for _, external := range []bool{false, true} {
 		t.Run(fmt.Sprintf("external=%t", external), func(t *testing.T) {
@@ -47,11 +44,7 @@ func TestPlan_EmptySearchPathEntries(t *testing.T) {
 				config.PlanDBHost, config.PlanDBPort, config.PlanDBDatabase = host, port, name
 				config.PlanDBUser, config.PlanDBPassword = user, password
 			}
-			provider, err := CreateDesiredStateProvider(config)
-			require.NoError(t, err)
-			defer provider.Stop()
-			p, err := GeneratePlan(config, provider)
-			require.NoError(t, err)
+			p := generateTestPlan(t, config)
 			require.False(t, p.HasAnyChanges(), p.HumanColored(false))
 		})
 	}

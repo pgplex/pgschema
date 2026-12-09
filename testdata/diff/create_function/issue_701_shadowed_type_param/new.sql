@@ -12,7 +12,11 @@ LANGUAGE sql AS $$ SELECT * FROM unnest(nms) $$;
 CREATE FUNCTION nc_builtin(n name) RETURNS name
 LANGUAGE sql AS $$ SELECT n $$;
 
-CREATE PROCEDURE nc_proc(nm public.name)
+-- A default cast to the shadowed type keeps its qualifier too (#701 follow-up).
+CREATE FUNCTION nc_default(nm public.name DEFAULT '(1,main)') RETURNS text
+LANGUAGE sql AS $$ SELECT nm.full_name $$;
+
+CREATE PROCEDURE nc_proc(nm public.name DEFAULT '(2,other)')
 LANGUAGE sql AS $$ SELECT 1 $$;
 
 REVOKE ALL ON FUNCTION nc_core(public.name) FROM PUBLIC;

@@ -324,98 +324,58 @@ func TestIndexChangeRewriteUsesACandidateThatFits(t *testing.T) {
 	}
 }
 
-func int64Ptr(v int64) *int64 { return &v }
+// identityColumn returns an integer identity column named id. A zero option
+// is left unset, so PostgreSQL applies its default.
+func identityColumn(start, increment, min, max int64) *ir.Column {
+	opt := func(v int64) *int64 {
+		if v == 0 {
+			return nil
+		}
+		return &v
+	}
+	return &ir.Column{Name: "id", DataType: "integer", Identity: &ir.Identity{
+		Generation: "ALWAYS", Start: opt(start), Increment: opt(increment), Minimum: opt(min), Maximum: opt(max),
+	}}
+}
 
 func TestGenerateColumnIdentityRewrite(t *testing.T) {
+	const add = "ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY"
+	const sync = "SELECT setval(pg_get_serial_sequence('items', 'id'), "
 	tests := []struct {
-		name        string
-		col         *ir.Column
-		wantAddSQL  string
-		wantSyncSQL string
+		name     string
+		col      *ir.Column
+		wantAdd  string
+		wantSync string
 	}{
 		{
-			name: "default ascending",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{Generation: "ALWAYS"},
-			},
-			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;`,
-			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MAX(id), true) FROM items HAVING MAX(id) >= 1;`,
+			"default ascending", identityColumn(0, 0, 0, 0),
+			add + ";",
+			sync + "MAX(id), true) FROM items HAVING MAX(id) >= 1;",
 		},
 		{
-			name: "ascending with minvalue start and maxvalue",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Minimum:    int64Ptr(5),
-					Maximum:    int64Ptr(100),
-					Start:      int64Ptr(10),
-					Increment:  int64Ptr(2),
-				},
-			},
-			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (START WITH 10 INCREMENT BY 2 MINVALUE 5 MAXVALUE 100);`,
-			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MAX(id), true) FROM items WHERE id <= 100 HAVING MAX(id) >= 10;`,
+			"ascending with minvalue start and maxvalue", identityColumn(10, 2, 5, 100),
+			add + " (START WITH 10 INCREMENT BY 2 MINVALUE 5 MAXVALUE 100);",
+			sync + "MAX(id), true) FROM items WHERE id <= 100 HAVING MAX(id) >= 10;",
 		},
 		{
-			name: "ascending with minvalue and start only",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Minimum:    int64Ptr(5),
-					Start:      int64Ptr(10),
-				},
-			},
-			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (START WITH 10 MINVALUE 5);`,
-			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MAX(id), true) FROM items HAVING MAX(id) >= 10;`,
+			"ascending with minvalue and start only", identityColumn(10, 0, 5, 0),
+			add + " (START WITH 10 MINVALUE 5);",
+			sync + "MAX(id), true) FROM items HAVING MAX(id) >= 10;",
 		},
 		{
-			name: "default descending",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Increment:  int64Ptr(-1),
-				},
-			},
-			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (INCREMENT BY -1);`,
-			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MIN(id), true) FROM items HAVING MIN(id) <= -1;`,
+			"default descending", identityColumn(0, -1, 0, 0),
+			add + " (INCREMENT BY -1);",
+			sync + "MIN(id), true) FROM items HAVING MIN(id) <= -1;",
 		},
 		{
-			name: "descending with custom bounds and start",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Increment:  int64Ptr(-5),
-					Minimum:    int64Ptr(-100),
-					Maximum:    int64Ptr(50),
-					Start:      int64Ptr(25),
-				},
-			},
-			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (START WITH 25 INCREMENT BY -5 MINVALUE -100 MAXVALUE 50);`,
-			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MIN(id), true) FROM items WHERE id >= -100 HAVING MIN(id) <= 25;`,
+			"descending with custom bounds and start", identityColumn(25, -5, -100, 50),
+			add + " (START WITH 25 INCREMENT BY -5 MINVALUE -100 MAXVALUE 50);",
+			sync + "MIN(id), true) FROM items WHERE id >= -100 HAVING MIN(id) <= 25;",
 		},
 		{
-			name: "descending with maxvalue and start only",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Increment:  int64Ptr(-1),
-					Maximum:    int64Ptr(50),
-					Start:      int64Ptr(25),
-				},
-			},
-			wantAddSQL:  `ALTER TABLE items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (START WITH 25 INCREMENT BY -1 MAXVALUE 50);`,
-			wantSyncSQL: `SELECT setval(pg_get_serial_sequence('items', 'id'), MIN(id), true) FROM items HAVING MIN(id) <= 25;`,
+			"descending with maxvalue and start only", identityColumn(25, -1, 0, 50),
+			add + " (START WITH 25 INCREMENT BY -1 MAXVALUE 50);",
+			sync + "MIN(id), true) FROM items HAVING MIN(id) <= 25;",
 		},
 	}
 
@@ -425,20 +385,27 @@ func TestGenerateColumnIdentityRewrite(t *testing.T) {
 			if len(steps) != 2 {
 				t.Fatalf("got %d steps, want 2:\n%s", len(steps), stepsSQL(steps))
 			}
-			if steps[0].SQL != tt.wantAddSQL {
-				t.Errorf("add step:\ngot  %q\nwant %q", steps[0].SQL, tt.wantAddSQL)
+			if steps[0].SQL != tt.wantAdd {
+				t.Errorf("add step:\ngot  %q\nwant %q", steps[0].SQL, tt.wantAdd)
 			}
-			if steps[1].SQL != tt.wantSyncSQL {
-				t.Errorf("sync step:\ngot  %q\nwant %q", steps[1].SQL, tt.wantSyncSQL)
+			if steps[1].SQL != tt.wantSync {
+				t.Errorf("sync step:\ngot  %q\nwant %q", steps[1].SQL, tt.wantSync)
 			}
 		})
 	}
 }
 
+// TestGenerateColumnIdentityRewritePostgres runs the rewrite against existing
+// rows and checks the next generated value.
 func TestGenerateColumnIdentityRewritePostgres(t *testing.T) {
 	conn, _, _, _, _, _ := testutil.ConnectToPostgres(t, sharedTestPostgres)
 	defer conn.Close()
 	ctx := context.Background()
+
+	ascending := identityColumn(10, 0, 5, 100)
+	ascendingBy2 := identityColumn(10, 2, 5, 100)
+	descending := identityColumn(-10, -1, -100, 0)
+	descendingBy5 := identityColumn(25, -5, -100, 50)
 
 	tests := []struct {
 		name        string
@@ -446,173 +413,29 @@ func TestGenerateColumnIdentityRewritePostgres(t *testing.T) {
 		existingIDs []int64
 		wantNextID  int64
 	}{
-		{
-			name: "empty table with minvalue and start",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Minimum:    int64Ptr(5),
-					Start:      int64Ptr(10),
-				},
-			},
-			wantNextID: 10,
-		},
-		{
-			name: "empty table with default descending identity",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Increment:  int64Ptr(-1),
-				},
-			},
-			wantNextID: -1,
-		},
-		{
-			name: "ascending existing rows below start keep configured start",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Minimum:    int64Ptr(5),
-					Maximum:    int64Ptr(100),
-					Start:      int64Ptr(10),
-					Increment:  int64Ptr(2),
-				},
-			},
-			existingIDs: []int64{3},
-			wantNextID:  10,
-		},
-		{
-			name: "ascending existing rows above start advance by increment",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Minimum:    int64Ptr(5),
-					Maximum:    int64Ptr(100),
-					Start:      int64Ptr(10),
-					Increment:  int64Ptr(2),
-				},
-			},
-			existingIDs: []int64{10, 20},
-			wantNextID:  22,
-		},
-		{
-			name: "ascending existing rows above maxvalue leave configured start unchanged",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Minimum:    int64Ptr(5),
-					Maximum:    int64Ptr(100),
-					Start:      int64Ptr(10),
-				},
-			},
-			existingIDs: []int64{200},
-			wantNextID:  10,
-		},
-		{
-			name: "ascending existing rows in range ignore rows above maxvalue",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Minimum:    int64Ptr(5),
-					Maximum:    int64Ptr(100),
-					Start:      int64Ptr(10),
-				},
-			},
-			existingIDs: []int64{50, 200},
-			wantNextID:  51,
-		},
-		{
-			name: "descending existing rows above start keep configured start",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Increment:  int64Ptr(-5),
-					Minimum:    int64Ptr(-100),
-					Maximum:    int64Ptr(50),
-					Start:      int64Ptr(25),
-				},
-			},
-			existingIDs: []int64{40},
-			wantNextID:  25,
-		},
-		{
-			name: "descending existing rows at or below start advance downward",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Increment:  int64Ptr(-5),
-					Minimum:    int64Ptr(-100),
-					Maximum:    int64Ptr(50),
-					Start:      int64Ptr(25),
-				},
-			},
-			existingIDs: []int64{25, 15},
-			wantNextID:  10,
-		},
-		{
-			name: "descending existing rows below minvalue leave configured start unchanged",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Increment:  int64Ptr(-1),
-					Minimum:    int64Ptr(-100),
-					Start:      int64Ptr(-10),
-				},
-			},
-			existingIDs: []int64{-200},
-			wantNextID:  -10,
-		},
-		{
-			name: "descending existing rows in range ignore rows below minvalue",
-			col: &ir.Column{
-				Name:     "id",
-				DataType: "integer",
-				Identity: &ir.Identity{
-					Generation: "ALWAYS",
-					Increment:  int64Ptr(-1),
-					Minimum:    int64Ptr(-100),
-					Start:      int64Ptr(-10),
-				},
-			},
-			existingIDs: []int64{-50, -200},
-			wantNextID:  -51,
-		},
+		{"empty table with minvalue and start", identityColumn(10, 0, 5, 0), nil, 10},
+		{"empty table with default descending identity", identityColumn(0, -1, 0, 0), nil, -1},
+		{"ascending rows below start keep the start", ascendingBy2, []int64{3}, 10},
+		{"ascending rows above start advance by increment", ascendingBy2, []int64{10, 20}, 22},
+		{"ascending rows above maxvalue keep the start", ascending, []int64{200}, 10},
+		{"ascending rows above maxvalue are ignored", ascending, []int64{50, 200}, 51},
+		{"descending rows above start keep the start", descendingBy5, []int64{40}, 25},
+		{"descending rows at or below start advance downward", descendingBy5, []int64{25, 15}, 10},
+		{"descending rows below minvalue keep the start", descending, []int64{-200}, -10},
+		{"descending rows below minvalue are ignored", descending, []int64{-50, -200}, -51},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := conn.ExecContext(ctx, "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;"); err != nil {
-				t.Fatalf("reset schema: %v", err)
-			}
-			if _, err := conn.ExecContext(ctx, "CREATE TABLE items (id integer NOT NULL, label text);"); err != nil {
-				t.Fatalf("create table: %v", err)
-			}
+			setup := "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; CREATE TABLE items (id integer NOT NULL, label text);"
 			for _, id := range tt.existingIDs {
-				if _, err := conn.ExecContext(ctx, fmt.Sprintf("INSERT INTO items (id, label) VALUES (%d, 'existing');", id)); err != nil {
-					t.Fatalf("seed row %d: %v", id, err)
-				}
+				setup += fmt.Sprintf(" INSERT INTO items (id) VALUES (%d);", id)
+			}
+			if _, err := conn.ExecContext(ctx, setup); err != nil {
+				t.Fatalf("setup: %v", err)
 			}
 
-			steps := generateColumnIdentityRewrite(&diff.ColumnDiff{New: tt.col}, "public.items.id")
-			for _, step := range steps {
+			for _, step := range generateColumnIdentityRewrite(&diff.ColumnDiff{New: tt.col}, "public.items.id") {
 				if _, err := conn.ExecContext(ctx, step.SQL); err != nil {
 					t.Fatalf("execute %q: %v", step.SQL, err)
 				}
