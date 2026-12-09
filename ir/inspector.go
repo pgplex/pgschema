@@ -79,6 +79,11 @@ type Inspector struct {
 	// shadowedTypes is the set of Metadata.ShadowedTypes, consulted by
 	// stripSameSchemaPrefix (see buildShadowedTypes).
 	shadowedTypes map[string]bool
+	// identitySequenceCaches maps (schema, table, column) to an identity
+	// sequence's cache_size from pg_sequences (information_schema.columns does
+	// not expose cache_size). Populated by buildSequences and applied after the
+	// concurrent build groups complete.
+	identitySequenceCaches map[[3]string]int64
 }
 
 // NewInspector creates a new schema inspector with optional ignore configuration
@@ -150,6 +155,8 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 		return nil, fmt.Errorf("failed to build tables: %w", err)
 	}
 
+	i.identitySequenceCaches = nil
+
 	// Concurrent Group 1: Table Details
 	group1 := queryGroup{
 		name: "table details",
@@ -206,6 +213,24 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 
 	if err := eg.Wait(); err != nil {
 		return nil, err
+	}
+
+	for key, cacheSize := range i.identitySequenceCaches {
+		dbSchema, ok := schema.Schemas[key[0]]
+		if !ok {
+			continue
+		}
+		table, ok := dbSchema.Tables[key[1]]
+		if !ok {
+			continue
+		}
+		for _, col := range table.Columns {
+			if col.Name == key[2] && col.Identity != nil {
+				c := cacheSize
+				col.Identity.Cache = &c
+				break
+			}
+		}
 	}
 
 	if err := traced(ctx, "partition parent columns", func(ctx context.Context) error { return i.buildPartitionParentColumns(ctx, schema, targetSchema) }); err != nil {
@@ -540,19 +565,19 @@ func (i *Inspector) buildColumns(ctx context.Context, schema *IR, targetSchema s
 				Cycle:      i.safeInterfaceToString(col.IdentityCycle) == "YES",
 			}
 
-			if start := i.safeInterfaceToInt64(col.IdentityStart, -1); start >= 0 {
+			if start, ok := i.safeInterfaceToInt64OK(col.IdentityStart); ok {
 				identity.Start = &start
 			}
 
-			if increment := i.safeInterfaceToInt64(col.IdentityIncrement, -1); increment >= 0 {
+			if increment, ok := i.safeInterfaceToInt64OK(col.IdentityIncrement); ok {
 				identity.Increment = &increment
 			}
 
-			if maximum := i.safeInterfaceToInt64(col.IdentityMaximum, -1); maximum >= 0 {
+			if maximum, ok := i.safeInterfaceToInt64OK(col.IdentityMaximum); ok {
 				identity.Maximum = &maximum
 			}
 
-			if minimum := i.safeInterfaceToInt64(col.IdentityMinimum, -1); minimum >= 0 {
+			if minimum, ok := i.safeInterfaceToInt64OK(col.IdentityMinimum); ok {
 				identity.Minimum = &minimum
 			}
 
@@ -1213,6 +1238,21 @@ func (i *Inspector) buildSequences(ctx context.Context, schema *IR, targetSchema
 		schemaName := seq.SequenceSchema.String
 		sequenceName := seq.SequenceName.String
 
+		// Identity sequences belong to their owning table column rather than
+		// standalone sequences. Record any non-default cache size (which
+		// information_schema.columns omits) before sequence ignore checks.
+		if seq.OwnedByIdentity.Valid && seq.OwnedByIdentity.Bool {
+			if seq.OwnedByTable.Valid && seq.OwnedByColumn.Valid &&
+				seq.OwnedByTable.String != "" && seq.OwnedByColumn.String != "" &&
+				seq.CacheSize.Valid && seq.CacheSize.Int64 != 1 {
+				if i.identitySequenceCaches == nil {
+					i.identitySequenceCaches = make(map[[3]string]int64)
+				}
+				i.identitySequenceCaches[[3]string{schemaName, seq.OwnedByTable.String, seq.OwnedByColumn.String}] = seq.CacheSize.Int64
+			}
+			continue
+		}
+
 		// Check if sequence should be ignored
 		if i.ignoreConfig != nil && i.ignoreConfig.ShouldIgnoreSequence(sequenceName) {
 			continue
@@ -1289,16 +1329,6 @@ func (i *Inspector) buildSequences(ctx context.Context, schema *IR, targetSchema
 		// Skip sequences owned by an ignored table; they live and die with it
 		if i.ignoreConfig != nil && sequence.OwnedByTable != "" && i.ignoreConfig.ShouldIgnoreTable(sequence.OwnedByTable) {
 			continue
-		}
-
-		// Skip sequences that are owned by identity columns
-		// Identity sequences should be managed through the identity column, not as separate sequences
-		if sequence.OwnedByTable != "" && sequence.OwnedByColumn != "" {
-			// The batched query reports whether the owning column is an identity column
-			if seq.OwnedByIdentity.Valid && seq.OwnedByIdentity.Bool {
-				// Skip this sequence - it's managed by the identity column
-				continue
-			}
 		}
 
 		dbSchema.SetSequence(sequenceName, sequence)
@@ -3097,30 +3127,48 @@ func (i *Inspector) safeInterfaceToInt(val interface{}, defaultVal int) int {
 	return defaultVal
 }
 
-func (i *Inspector) safeInterfaceToInt64(val interface{}, defaultVal int64) int64 {
+func (i *Inspector) safeInterfaceToInt64OK(val interface{}) (int64, bool) {
 	if val == nil {
-		return defaultVal
+		return 0, false
 	}
 	if sqlVal, ok := val.(sql.NullInt64); ok {
-		if sqlVal.Valid {
-			return sqlVal.Int64
+		return sqlVal.Int64, sqlVal.Valid
+	}
+	if sqlVal, ok := val.(sql.NullString); ok {
+		if !sqlVal.Valid {
+			return 0, false
 		}
-		return defaultVal
+		if parsedVal, err := strconv.ParseInt(sqlVal.String, 10, 64); err == nil {
+			return parsedVal, true
+		}
+		return 0, false
 	}
 	if intVal, ok := val.(int64); ok {
-		return intVal
+		return intVal, true
 	}
 	if intVal, ok := val.(int32); ok {
-		return int64(intVal)
+		return int64(intVal), true
 	}
 	if intVal, ok := val.(int); ok {
-		return int64(intVal)
+		return int64(intVal), true
 	}
-	// Handle string types (information_schema.sequences returns numeric values as strings)
+	// Handle string/byte types (information_schema returns numeric values as strings)
 	if strVal, ok := val.(string); ok {
 		if parsedVal, err := strconv.ParseInt(strVal, 10, 64); err == nil {
-			return parsedVal
+			return parsedVal, true
 		}
+	}
+	if byteVal, ok := val.([]byte); ok {
+		if parsedVal, err := strconv.ParseInt(string(byteVal), 10, 64); err == nil {
+			return parsedVal, true
+		}
+	}
+	return 0, false
+}
+
+func (i *Inspector) safeInterfaceToInt64(val interface{}, defaultVal int64) int64 {
+	if v, ok := i.safeInterfaceToInt64OK(val); ok {
+		return v
 	}
 	return defaultVal
 }

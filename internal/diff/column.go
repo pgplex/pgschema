@@ -139,8 +139,8 @@ func (cd *ColumnDiff) generateColumnSQL(tableSchema, tableName string, targetSch
 		statements = append(statements, sql)
 	}
 	if cd.New.Identity != nil && (cd.Old.Identity == nil || cd.Old.Identity.Generation != cd.New.Identity.Generation) {
-		sql := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ADD GENERATED %s AS IDENTITY;",
-			qualifiedTableName, ir.QuoteIdentifier(cd.New.Name), cd.New.Identity.Generation)
+		sql := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ADD %s;",
+			qualifiedTableName, ir.QuoteIdentifier(cd.New.Name), FormatIdentityClause(cd.New))
 		statements = append(statements, sql)
 	}
 

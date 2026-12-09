@@ -475,13 +475,32 @@ func generateColumnIdentityRewrite(columnDiff *diff.ColumnDiff, path string) []R
 
 	tableName := getTableNameWithSchema(schema, table)
 
-	// Step 1: Add identity column
-	addIdentitySQL := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ADD GENERATED %s AS IDENTITY;",
-		tableName, ir.QuoteIdentifier(column), columnDiff.New.Identity.Generation)
+	quotedColumn := ir.QuoteIdentifier(column)
 
-	// Step 2: Sync sequence with existing data
-	setvalSQL := fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', '%s'), COALESCE(MAX(%s), 0) + 1) FROM %s;",
-		tableName, column, ir.QuoteIdentifier(column), tableName)
+	// Step 1: Add identity column
+	addIdentitySQL := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ADD %s;",
+		tableName, quotedColumn, diff.FormatIdentityClause(columnDiff.New))
+
+	// Step 2: Sync sequence with existing in-range rows while leaving empty
+	// tables (or tables with only out-of-range rows) at their configured
+	// START WITH and respecting direction and bounds.
+	spec := diff.ResolveIdentitySequenceSpec(columnDiff.New)
+	var setvalSQL string
+	if spec.Ascending {
+		whereClause := ""
+		if spec.EffectiveMax < spec.TypeMax {
+			whereClause = fmt.Sprintf(" WHERE %s <= %d", quotedColumn, spec.EffectiveMax)
+		}
+		setvalSQL = fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', '%s'), MAX(%s), true) FROM %s%s HAVING MAX(%s) >= %d;",
+			tableName, column, quotedColumn, tableName, whereClause, quotedColumn, spec.EffectiveStart)
+	} else {
+		whereClause := ""
+		if spec.EffectiveMin > spec.TypeMin {
+			whereClause = fmt.Sprintf(" WHERE %s >= %d", quotedColumn, spec.EffectiveMin)
+		}
+		setvalSQL = fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', '%s'), MIN(%s), true) FROM %s%s HAVING MIN(%s) <= %d;",
+			tableName, column, quotedColumn, tableName, whereClause, quotedColumn, spec.EffectiveStart)
+	}
 
 	return []RewriteStep{
 		{

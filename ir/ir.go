@@ -192,6 +192,7 @@ type Identity struct {
 	Increment  *int64 `json:"increment,omitempty"`
 	Maximum    *int64 `json:"maximum,omitempty"`
 	Minimum    *int64 `json:"minimum,omitempty"`
+	Cache      *int64 `json:"cache,omitempty"`
 	Cycle      bool   `json:"cycle,omitempty"`
 }
 
