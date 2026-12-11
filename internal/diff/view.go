@@ -1058,6 +1058,7 @@ func (ctx *dependentViewsContext) IsDependent(viewKey string) bool {
 // because they will be created in the CREATE phase after recreated views
 func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedViews []*viewDiff, addedViews []*ir.View) *dependentViewsContext {
 	ctx := newDependentViewsContext()
+	recreated := make(map[string]*ir.View)
 
 	// Build a set of added view keys to exclude from dependents
 	addedViewKeys := make(map[string]bool)
@@ -1071,6 +1072,7 @@ func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedV
 		}
 
 		recreatedViewKey := viewDiff.New.Schema + "." + viewDiff.New.Name
+		recreated[recreatedViewKey] = viewDiff.New
 
 		// Find all views that directly depend on this view being recreated
 		// Exclude newly added views - they will be created in CREATE phase
@@ -1100,7 +1102,7 @@ func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedV
 		ctx.dependents[recreatedViewKey] = sortedDependents
 	}
 
-	ctx.breakRecreatedViewCycles()
+	ctx.breakRecreatedViewCycles(recreated)
 	return ctx
 }
 
@@ -1114,8 +1116,9 @@ func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedV
 // rejects a real dependency cycle, so at least one link of the loop is false.
 // The view is taken out of its own list, and in a loop that no other recreated
 // view covers, the first view by name is recreated directly and the rest
-// follow as its dependents.
-func (ctx *dependentViewsContext) breakRecreatedViewCycles() {
+// follow as its dependents. Within such a loop the first view by name that
+// reads none of the others as a relation goes first (see readsRelation).
+func (ctx *dependentViewsContext) breakRecreatedViewCycles(recreated map[string]*ir.View) {
 	roots := sortedKeys(ctx.dependents)
 	for _, root := range roots {
 		ctx.dependents[root] = slices.DeleteFunc(ctx.dependents[root], func(view *ir.View) bool {
@@ -1136,13 +1139,44 @@ func (ctx *dependentViewsContext) breakRecreatedViewCycles() {
 			process(root)
 		}
 	}
-	for _, root := range roots {
-		if processed[root] || covered[root] {
+	for {
+		var pending []string
+		for _, root := range roots {
+			if !processed[root] && !covered[root] {
+				pending = append(pending, root)
+			}
+		}
+		if len(pending) == 0 {
+			return
+		}
+		// Prefer a view that reads none of the other pending views as a
+		// relation: the link to it from the others is the false one, so it
+		// can be created first. Fall back to name order.
+		pick := pending[0]
+		for _, candidate := range pending {
+			if !readsAnyOf(recreated[candidate], pending, recreated) {
+				pick = candidate
+				break
+			}
+		}
+		ctx.exclude(map[string]bool{pick: true})
+		process(pick)
+	}
+}
+
+// readsAnyOf reports whether view reads, as a relation, any of the views with
+// the given keys other than itself (see readsRelation).
+func readsAnyOf(view *ir.View, keys []string, views map[string]*ir.View) bool {
+	for _, key := range keys {
+		other := views[key]
+		if other == nil || other == view {
 			continue
 		}
-		ctx.exclude(map[string]bool{root: true})
-		process(root)
+		if readsRelation(view.Definition, other.Schema, other.Name) {
+			return true
+		}
 	}
+	return false
 }
 
 // findTransitiveDependents finds all views that transitively depend on the given views.

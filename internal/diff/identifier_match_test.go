@@ -85,3 +85,27 @@ func TestExprReferencesAnyColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestReadsRelation(t *testing.T) {
+	cases := []struct {
+		text, name string
+		want       bool
+	}{
+		{" SELECT amount AS total\n   FROM z_totals;", "z_totals", true},
+		{" SELECT amount\n   FROM public.z_totals;", "z_totals", true},
+		{" SELECT a.x\n   FROM t\n     JOIN z_totals a ON true;", "z_totals", true},
+		{" SELECT x\n   FROM ONLY z_totals;", "z_totals", true},
+		{" SELECT z_totals.amount, t.x\n   FROM t,\n    z_totals;", "z_totals", true},
+		{" SELECT x\n   FROM \"Z Totals\";", "Z Totals", true},
+		// An output alias or a column sharing the name is not a read.
+		{" SELECT sum(amount) AS amount,\n    1 AS a_report\n   FROM orders;", "a_report", false},
+		{" SELECT max(report) AS report\n   FROM orders;", "report", false},
+		{" SELECT x\n   FROM z_totals_old;", "z_totals", false},
+		{" SELECT 'FROM z_totals' AS label;", "z_totals", false},
+	}
+	for _, c := range cases {
+		if got := readsRelation(c.text, "public", c.name); got != c.want {
+			t.Errorf("readsRelation(%q, %q) = %v, want %v", c.text, c.name, got, c.want)
+		}
+	}
+}
