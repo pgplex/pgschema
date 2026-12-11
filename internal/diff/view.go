@@ -3,6 +3,7 @@ package diff
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1099,7 +1100,49 @@ func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedV
 		ctx.dependents[recreatedViewKey] = sortedDependents
 	}
 
+	ctx.breakRecreatedViewCycles()
 	return ctx
+}
+
+// breakRecreatedViewCycles makes sure every recreated view is created again
+// (#750). A recreated view listed as a dependent of another recreated view is
+// left to that view's dependents phase, which assumes some recreated view that
+// is not itself skipped lists it. Dependencies are found by name in the
+// definition text, so a column or alias sharing a view's name can list a
+// recreated view as its own dependent, or two recreated views as each other's:
+// every view in such a loop would be skipped and none created again. PostgreSQL
+// rejects a real dependency cycle, so at least one link of the loop is false.
+// The view is taken out of its own list, and in a loop that no other recreated
+// view covers, the first view by name is recreated directly and the rest
+// follow as its dependents.
+func (ctx *dependentViewsContext) breakRecreatedViewCycles() {
+	roots := sortedKeys(ctx.dependents)
+	for _, root := range roots {
+		ctx.dependents[root] = slices.DeleteFunc(ctx.dependents[root], func(view *ir.View) bool {
+			return view.Schema+"."+view.Name == root
+		})
+	}
+
+	covered := make(map[string]bool)
+	processed := make(map[string]bool)
+	process := func(root string) {
+		processed[root] = true
+		for _, view := range ctx.dependents[root] {
+			covered[view.Schema+"."+view.Name] = true
+		}
+	}
+	for _, root := range roots {
+		if !ctx.IsDependent(root) {
+			process(root)
+		}
+	}
+	for _, root := range roots {
+		if processed[root] || covered[root] {
+			continue
+		}
+		ctx.exclude(map[string]bool{root: true})
+		process(root)
+	}
 }
 
 // findTransitiveDependents finds all views that transitively depend on the given views.
