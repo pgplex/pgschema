@@ -1,0 +1,68 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.1",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "66e2a748e5a460dffd2d274bb75646c47fd0f899d1d2bfa6ce71d8ec10a2b4de"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE DOMAIN uuid_list AS uuid[];",
+          "type": "domain",
+          "operation": "create",
+          "path": "public.uuid_list"
+        },
+        {
+          "sql": "CREATE TYPE list_range AS RANGE (\n    subtype = uuid_list\n);",
+          "type": "type",
+          "operation": "create",
+          "path": "public.list_range"
+        },
+        {
+          "sql": "CREATE DOMAIN nested_list AS uuid_list;",
+          "type": "domain",
+          "operation": "create",
+          "path": "public.nested_list"
+        },
+        {
+          "sql": "CREATE TYPE create_order AS (id integer, items uuid_list, nested nested_list, batches uuid_list[]);",
+          "type": "type",
+          "operation": "create",
+          "path": "public.create_order"
+        },
+        {
+          "sql": "ALTER TYPE item_added ADD ATTRIBUTE items int_list;",
+          "type": "type",
+          "operation": "alter",
+          "path": "public.item_added"
+        },
+        {
+          "sql": "ALTER TYPE item_changed ALTER ATTRIBUTE items TYPE text_list;",
+          "type": "type",
+          "operation": "alter",
+          "path": "public.item_changed"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION add_item(\n    state int_list,\n    item integer\n)\nRETURNS int_list\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT array_append(state, item)::int_list\n$$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.add_item"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION remove_item(\n    state int_list,\n    item integer\n)\nRETURNS int_list\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT array_remove(state, item)::int_list\n$$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.remove_item"
+        },
+        {
+          "sql": "CREATE AGGREGATE collect_items(integer) (\n    SFUNC = add_item,\n    STYPE = int_list,\n    INITCOND = '{}',\n    MSFUNC = add_item,\n    MINVFUNC = remove_item,\n    MSTYPE = int_list,\n    MINITCOND = '{}'\n);",
+          "type": "aggregate",
+          "operation": "create",
+          "path": "public.collect_items"
+        }
+      ]
+    }
+  ]
+}

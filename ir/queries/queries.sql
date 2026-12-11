@@ -893,7 +893,7 @@ SELECT
     CASE
         WHEN stn.nspname IS NULL OR stn.nspname = 'pg_catalog' THEN
             format_type(a.aggtranstype, NULL)
-        WHEN stt.typcategory = 'A' THEN
+        WHEN stt.typtype = 'b' AND stt.typcategory = 'A' THEN
             CASE
                 WHEN sten.nspname = 'pg_catalog' THEN stet.typname::text
                 ELSE quote_ident(sten.nspname) || '.' || quote_ident(stet.typname)
@@ -1035,7 +1035,7 @@ SELECT
     CASE
         WHEN atn.nspname IS NULL OR atn.nspname = 'pg_catalog' THEN
             format_type(a.atttypid, a.atttypmod)
-        WHEN at.typcategory = 'A' THEN
+        WHEN at.typtype = 'b' AND at.typcategory = 'A' THEN
             CASE
                 WHEN aen.nspname = 'pg_catalog' THEN aet.typname::text
                 ELSE quote_ident(aen.nspname) || '.' || quote_ident(aet.typname)
@@ -1294,7 +1294,7 @@ SELECT
     CASE
         WHEN bn.nspname IS NULL OR bn.nspname = 'pg_catalog' THEN
             format_type(t.typbasetype, t.typtypmod)
-        WHEN bt.typcategory = 'A' THEN
+        WHEN bt.typtype = 'b' AND bt.typcategory = 'A' THEN
             CASE
                 WHEN ben.nspname = 'pg_catalog' THEN bet.typname::text
                 ELSE quote_ident(ben.nspname) || '.' || quote_ident(bet.typname)
@@ -1915,7 +1915,7 @@ SELECT
     CASE
         WHEN stn.nspname IS NULL OR stn.nspname = 'pg_catalog' THEN
             format_type(a.aggtranstype, NULL)
-        WHEN stt.typcategory = 'A' THEN
+        WHEN stt.typtype = 'b' AND stt.typcategory = 'A' THEN
             CASE
                 WHEN sten.nspname = 'pg_catalog' THEN stet.typname::text
                 ELSE quote_ident(sten.nspname) || '.' || quote_ident(stet.typname)
@@ -1950,7 +1950,7 @@ SELECT
     CASE WHEN a.aggmtransfn = 0 THEN ''
          WHEN mstn.nspname IS NULL OR mstn.nspname = 'pg_catalog' THEN
             format_type(a.aggmtranstype, NULL)
-         WHEN mstt.typcategory = 'A' THEN
+         WHEN mstt.typtype = 'b' AND mstt.typcategory = 'A' THEN
             CASE
                 WHEN msten.nspname = 'pg_catalog' THEN mstet.typname::text
                 ELSE quote_ident(msten.nspname) || '.' || quote_ident(mstet.typname)
@@ -2192,7 +2192,7 @@ SELECT
     CASE
         WHEN bn.nspname IS NULL OR bn.nspname = 'pg_catalog' THEN
             format_type(t.typbasetype, t.typtypmod)
-        WHEN bt.typcategory = 'A' THEN
+        WHEN bt.typtype = 'b' AND bt.typcategory = 'A' THEN
             CASE
                 WHEN ben.nspname = 'pg_catalog' THEN bet.typname::text
                 ELSE quote_ident(ben.nspname) || '.' || quote_ident(bet.typname)
@@ -2276,7 +2276,7 @@ SELECT
     CASE
         WHEN sn.nspname = 'pg_catalog' THEN
             format_type(r.rngsubtype, NULL)
-        WHEN st.typcategory = 'A' THEN
+        WHEN st.typtype = 'b' AND st.typcategory = 'A' THEN
             CASE
                 WHEN seln.nspname = 'pg_catalog' THEN sel.typname::text
                 ELSE quote_ident(seln.nspname) || '.' || quote_ident(sel.typname)
@@ -2371,7 +2371,7 @@ SELECT
     CASE
         WHEN atn.nspname IS NULL OR atn.nspname = 'pg_catalog' THEN
             format_type(a.atttypid, a.atttypmod)
-        WHEN at.typcategory = 'A' THEN
+        WHEN at.typtype = 'b' AND at.typcategory = 'A' THEN
             CASE
                 WHEN aen.nspname = 'pg_catalog' THEN aet.typname::text
                 ELSE quote_ident(aen.nspname) || '.' || quote_ident(aet.typname)
