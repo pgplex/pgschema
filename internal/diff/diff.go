@@ -3318,8 +3318,11 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// with everything that reads them in the database instead (#707).
 	d.preDropViewsWithDependents(d.recreatedViewsWithLiveOnlyReaders(dependentViewsCtx, preDroppedViews), targetSchema, collector, preDroppedViews)
 
-	// Modify views - pass preDroppedViews to skip DROP for already-dropped views
-	generateModifyViewsSQL(d.modifiedViews, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
+	// Modify views - pass preDroppedViews to skip DROP for already-dropped views.
+	// A view replaced in place that now reads a new view held for a recreated
+	// view is replaced only once that view exists (#750).
+	modifiedViewsNow, modifiedViewsAfterHeld := d.splitModifiedViewsReadingHeldViews(dependentViewsCtx, preDroppedViews)
+	generateModifyViewsSQL(modifiedViewsNow, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
 
 	// Create functions deferred from generateCreateSQL because their return/parameter
 	// type references a view just recreated above. Emitting them now (rather than in
@@ -3328,6 +3331,7 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// Aggregates built on those functions, or typed on the recreated view, and
 	// new views that call any of these routines, follow in dependency order.
 	generateViewsAndDependentRoutinesSQL(d.viewsAwaitingRecreatedViews, d.functionsAwaitingRecreatedViews, d.aggregatesAwaitingRecreatedViews, targetSchema, collector)
+	generateModifyViewsSQL(modifiedViewsAfterHeld, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
 
 	// Modify functions
 	generateModifyFunctionsSQL(otherModifiedFunctions, targetSchema, collector)
@@ -3709,6 +3713,41 @@ func (d *ddlDiff) recreatedViewsWithLiveOnlyReaders(dependentViewsCtx *dependent
 		}
 	}
 	return roots
+}
+
+// splitModifiedViewsReadingHeldViews separates the modified views replaced in
+// place whose new definition reads a view in viewsAwaitingRecreatedViews,
+// directly or through another such modified view, so they are replaced after
+// those views are created (#750). Views dropped and created again here are
+// left in place: the dependents phase already orders their creation.
+func (d *ddlDiff) splitModifiedViewsReadingHeldViews(dependentViewsCtx *dependentViewsContext, preDroppedViews map[string]bool) (now, afterHeld []*viewDiff) {
+	if len(d.viewsAwaitingRecreatedViews) == 0 {
+		return d.modifiedViews, nil
+	}
+	sources := append([]*ir.View{}, d.viewsAwaitingRecreatedViews...)
+	held := make(map[*viewDiff]bool)
+	for changed := true; changed; {
+		changed = false
+		for _, vd := range d.modifiedViews {
+			key := vd.New.Schema + "." + vd.New.Name
+			if held[vd] || vd.RequiresRecreate || preDroppedViews[key] || dependentViewsCtx.IsDependent(key) {
+				continue
+			}
+			if viewReferencesAnyDeferredView(vd.New, sources) {
+				held[vd] = true
+				sources = append(sources, vd.New)
+				changed = true
+			}
+		}
+	}
+	for _, vd := range d.modifiedViews {
+		if held[vd] {
+			afterHeld = append(afterHeld, vd)
+		} else {
+			now = append(now, vd)
+		}
+	}
+	return now, afterHeld
 }
 
 // holdViewsReadingRecreatedViews moves the new views that read a view this
