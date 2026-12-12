@@ -4568,10 +4568,16 @@ func generateHeldViewsAndModifiedViewsSQL(views []*ir.View, functions []*ir.Func
 			}
 		}
 
-		// Modified views reading a held view still waiting, or another
-		// modified view that waits, wait too.
+		// Modified views reading a held view or calling a held routine still
+		// waiting, or reading another modified view that waits, wait too.
 		var modifiedNow, modifiedLater []*viewDiff
 		late := make(map[*viewDiff]bool)
+		routinesLater := buildRoutineLookup(functionsLater, aggregatesLater)
+		for _, vd := range modified {
+			if referencesNewFunction(vd.New.Definition, vd.New.Schema, routinesLater) {
+				late[vd] = true
+			}
+		}
 		for changed := true; changed; {
 			changed = false
 			var lateViews []*ir.View
