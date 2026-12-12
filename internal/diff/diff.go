@@ -3717,12 +3717,14 @@ func (d *ddlDiff) recreatedViewsWithLiveOnlyReaders(dependentViewsCtx *dependent
 }
 
 // splitModifiedViewsReadingHeldViews separates the modified views replaced in
-// place whose new definition reads a view in viewsAwaitingRecreatedViews,
-// directly or through another such modified view, so they are replaced after
-// those views are created (#750). Views dropped and created again here are
-// left in place: the dependents phase already orders their creation.
+// place whose new definition reads a view in viewsAwaitingRecreatedViews or
+// calls a routine held with them, directly or through another such modified
+// view, so they are replaced after those are created (#750). Views dropped
+// and created again here are left in place: the dependents phase already
+// orders their creation.
 func (d *ddlDiff) splitModifiedViewsReadingHeldViews(dependentViewsCtx *dependentViewsContext, preDroppedViews map[string]bool) (now, afterHeld []*viewDiff) {
-	if len(d.viewsAwaitingRecreatedViews) == 0 {
+	heldRoutines := buildRoutineLookup(d.functionsAwaitingRecreatedViews, d.aggregatesAwaitingRecreatedViews)
+	if len(d.viewsAwaitingRecreatedViews) == 0 && len(heldRoutines) == 0 {
 		return d.modifiedViews, nil
 	}
 	sources := append([]*ir.View{}, d.viewsAwaitingRecreatedViews...)
@@ -3734,7 +3736,7 @@ func (d *ddlDiff) splitModifiedViewsReadingHeldViews(dependentViewsCtx *dependen
 			if held[vd] || vd.RequiresRecreate || preDroppedViews[key] || dependentViewsCtx.IsDependent(key) {
 				continue
 			}
-			if viewReferencesAnyDeferredView(vd.New, sources) {
+			if viewReferencesAnyDeferredView(vd.New, sources) || referencesNewFunction(vd.New.Definition, vd.New.Schema, heldRoutines) {
 				held[vd] = true
 				sources = append(sources, vd.New)
 				changed = true
