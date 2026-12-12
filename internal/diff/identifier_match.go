@@ -150,27 +150,29 @@ func exprReferencesAnyColumn(expr string, columns map[string]bool) bool {
 }
 
 // readsRelation reports whether sqlText reads the relation schema.name in a
-// position only a relation can take: right after FROM or JOIN (optionally
-// ONLY, optionally schema-qualified), or as the qualifier of a column
-// (name.column). Unlike containsIdentifier it does not match a column or an
-// output alias that merely shares the name, at the cost of missing a relation
-// listed after a comma in the FROM clause whose columns are never qualified.
-// Use it only to break ties among textual matches (#750).
+// position only a relation can take: as a FROM, JOIN or comma-listed source
+// (see relationReferences), or as the qualifier of a column (name.column).
+// Unlike containsIdentifier it does not match a column or an output alias that
+// merely shares the name. Use it only to break ties among textual matches
+// (#750).
 func readsRelation(sqlText, schema, name string) bool {
 	if sqlText == "" || name == "" {
 		return false
 	}
-	key := "reads\x00" + schema + "\x00" + name
+	sqlText = stripStringLiterals(sqlText)
+	lookup := buildSchemaNameLookup([]struct{ schema, name string }{{schema, name}})
+	if bodyReferencesRelation(sqlText, lookup) {
+		return true
+	}
+	key := "qualifier\x00" + schema + "\x00" + name
 	re, ok := identifierRegexpCache.Load(key)
 	if !ok {
 		qualifier := ""
 		if schema != "" {
 			qualifier = `(?:` + identifierSpellings(schema) + `\.)?`
 		}
-		body := qualifier + identifierSpellings(name)
-		re = regexp.MustCompile(`(?i:\b(?:FROM|JOIN)\s+(?:ONLY\s+)?)` + body + `(?:[^\w$".]|$)` +
-			`|(?:^|[^\w$".])` + body + `\.`)
+		re = regexp.MustCompile(`(?:^|[^\w$".])` + qualifier + identifierSpellings(name) + `\.`)
 		identifierRegexpCache.Store(key, re)
 	}
-	return re.(*regexp.Regexp).MatchString(stripStringLiterals(sqlText))
+	return re.(*regexp.Regexp).MatchString(sqlText)
 }

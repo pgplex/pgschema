@@ -97,6 +97,8 @@ func TestReadsRelation(t *testing.T) {
 		{" SELECT x\n   FROM ONLY z_totals;", "z_totals", true},
 		{" SELECT z_totals.amount, t.x\n   FROM t,\n    z_totals;", "z_totals", true},
 		{" SELECT x\n   FROM \"Z Totals\";", "Z Totals", true},
+		{" SELECT o.id, t.amount\n   FROM orders o,\n    z_totals t;", "z_totals", true},
+		{" SELECT o.id\n   FROM orders o,\n    public.z_totals;", "z_totals", true},
 		// An output alias or a column sharing the name is not a read.
 		{" SELECT sum(amount) AS amount,\n    1 AS a_report\n   FROM orders;", "a_report", false},
 		{" SELECT max(report) AS report\n   FROM orders;", "report", false},
