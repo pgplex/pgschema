@@ -5382,7 +5382,8 @@ func referencesNewFunction(expr, defaultSchema string, newFunctions map[string]s
 		return false
 	}
 
-	matches := functionCallRegex.FindAllStringSubmatch(expr, -1)
+	// Text inside a string literal that looks like a call is not one (#750).
+	matches := functionCallRegex.FindAllStringSubmatch(stripStringLiterals(expr), -1)
 	for _, match := range matches {
 		if len(match) < 2 {
 			continue

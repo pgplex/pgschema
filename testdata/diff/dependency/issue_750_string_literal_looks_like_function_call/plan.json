@@ -1,0 +1,56 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.1",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "fe3ce60771f6a3e8b78ba2087d42fb99e1cd2ebbc430e31acaae2ad2b8530700"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP VIEW IF EXISTS a_totals RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.a_totals"
+        },
+        {
+          "sql": "ALTER TABLE orders ALTER COLUMN amount TYPE numeric(12,2);",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.orders.amount"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW a_totals AS\n SELECT sum(amount) AS amount\n   FROM orders;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.a_totals"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW b_bridge AS\n SELECT amount\n   FROM a_totals;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.b_bridge"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW report AS\n SELECT amount,\n    1 AS extra,\n    'read_report('::text AS label\n   FROM b_bridge;",
+          "type": "view",
+          "operation": "alter",
+          "path": "public.report"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION read_report()\nRETURNS numeric\nLANGUAGE sql\nVOLATILE\nBEGIN ATOMIC\n SELECT (max(r.extra))::numeric AS max\n    FROM public.report r,\n     public.a_totals t;\nEND;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.read_report"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW z_final AS\n SELECT read_report() AS amount\n   FROM b_bridge;",
+          "type": "view",
+          "operation": "alter",
+          "path": "public.z_final"
+        }
+      ]
+    }
+  ]
+}

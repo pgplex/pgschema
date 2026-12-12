@@ -83,6 +83,20 @@ func TestReferencesNewFunctionQuotedIdentifiers(t *testing.T) {
 			newFunctions:  map[string]struct{}{functionGraphKey("a", "b.c"): {}},
 			want:          false,
 		},
+		{
+			name:          "call-like text inside a string literal is not a call",
+			expr:          `SELECT 'read_report('::text AS label, 'it''s myfunc()'::text AS note`,
+			defaultSchema: "public",
+			newFunctions:  map[string]struct{}{functionGraphKey("public", "read_report"): {}, functionGraphKey("public", "myfunc"): {}},
+			want:          false,
+		},
+		{
+			name:          "call next to a string literal is still a call",
+			expr:          `SELECT read_report() AS amount, 'read_report('::text AS label`,
+			defaultSchema: "public",
+			newFunctions:  map[string]struct{}{functionGraphKey("public", "read_report"): {}},
+			want:          true,
+		},
 	}
 
 	for _, tt := range tests {
