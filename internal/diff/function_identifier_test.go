@@ -91,6 +91,13 @@ func TestReferencesNewFunctionQuotedIdentifiers(t *testing.T) {
 			want:          false,
 		},
 		{
+			name:          "quoted function name containing apostrophes",
+			expr:          `"a'b'c"()`,
+			defaultSchema: "public",
+			newFunctions:  map[string]struct{}{functionGraphKey("public", "a'b'c"): {}},
+			want:          true,
+		},
+		{
 			name:          "call next to a string literal is still a call",
 			expr:          `SELECT read_report() AS amount, 'read_report('::text AS label`,
 			defaultSchema: "public",

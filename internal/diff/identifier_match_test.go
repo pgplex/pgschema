@@ -109,3 +109,19 @@ func TestReadsRelation(t *testing.T) {
 		}
 	}
 }
+
+func TestStripStringLiterals(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{`SELECT 'read_report(' AS label`, `SELECT '' AS label`},
+		{`SELECT 'it''s' AS x`, `SELECT '' AS x`},
+		// Apostrophes inside a quoted identifier are part of the name (#750).
+		{`"a'b'c"()`, `"a'b'c"()`},
+		{`SELECT "a'b"() AS x, 'lit' AS y`, `SELECT "a'b"() AS x, '' AS y`},
+		{`SELECT 'say "hi"' AS "we""ird"`, `SELECT '' AS "we""ird"`},
+	}
+	for _, c := range cases {
+		if got := stripStringLiterals(c.in); got != c.want {
+			t.Errorf("stripStringLiterals(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

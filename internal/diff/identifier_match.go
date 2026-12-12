@@ -30,8 +30,9 @@ const (
 )
 
 // sqlStringLiteralRegex matches a single-quoted SQL string literal, including
-// doubled-quote escapes.
-var sqlStringLiteralRegex = regexp.MustCompile(`'(?:[^']|'')*'`)
+// doubled-quote escapes, or a double-quoted identifier, which is matched only
+// so that the apostrophes it may contain are not read as a literal (#750).
+var sqlStringLiteralRegex = regexp.MustCompile(`"(?:[^"]|"")*"|'(?:[^']|'')*'`)
 
 // identifierRegexpCache memoizes compiled patterns; view and expression
 // dependency checks run the same names over many definitions.
@@ -93,7 +94,12 @@ func stripStringLiterals(sqlText string) string {
 	if !strings.Contains(sqlText, "'") {
 		return sqlText
 	}
-	return sqlStringLiteralRegex.ReplaceAllString(sqlText, "''")
+	return sqlStringLiteralRegex.ReplaceAllStringFunc(sqlText, func(match string) string {
+		if match[0] == '"' {
+			return match // a quoted identifier, kept as is
+		}
+		return "''"
+	})
 }
 
 // containsIdentifier reports whether sqlText mentions identifier as a whole
