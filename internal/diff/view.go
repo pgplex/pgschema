@@ -96,7 +96,14 @@ func generateCreateViewsSQL(views []*ir.View, targetSchema string, collector *di
 // preDroppedViews contains views that were already dropped in the pre-drop phase
 // dependentViewsCtx contains views that depend on materialized views being recreated
 // recreatedViews tracks views that were recreated as dependencies (to avoid duplicate processing)
-func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *diffCollector, preDroppedViews map[string]bool, dependentViewsCtx *dependentViewsContext, recreatedViews map[string]bool) {
+// held lists the views created after this phase; views deferred for them are returned
+func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *diffCollector, preDroppedViews map[string]bool, dependentViewsCtx *dependentViewsContext, recreatedViews map[string]bool, held []*ir.View) (deferred []*ir.View) {
+	// A recreated view whose new definition reads a view in held (new views
+	// waiting for this phase) is only dropped here, as are its dependents
+	// reading it; they are returned to be created with held once it exists,
+	// in dependency order (#750).
+	waitFor := append([]*ir.View{}, held...)
+
 	// Track dependent views that have already been dropped to avoid redundant operations
 	// when a view depends on multiple materialized views being recreated
 	droppedDependentViews := make(map[string]bool)
@@ -184,6 +191,25 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 					seenDependentViews[depViewKey] = true
 					allDependentViewsToRecreate = append(allDependentViewsToRecreate, depView)
 				}
+			}
+
+			if viewReferencesAnyDeferredView(diff.New, waitFor) {
+				if preDroppedViews == nil || !preDroppedViews[viewKey] {
+					dropSQL := fmt.Sprintf("DROP VIEW IF EXISTS %s RESTRICT;", viewName)
+					if diff.New.Materialized {
+						dropSQL = fmt.Sprintf("DROP MATERIALIZED VIEW %s RESTRICT;", viewName)
+					}
+					collector.collect(&diffContext{
+						Type:                diffType,
+						Operation:           DiffOperationRecreate,
+						Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+						Source:              diff,
+						CanRunInTransaction: true,
+					}, dropSQL)
+				}
+				deferred = append(deferred, diff.New)
+				waitFor = append(waitFor, diff.New)
+				continue
 			}
 
 			// Check if already pre-dropped
@@ -505,6 +531,15 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 			continue
 		}
 
+		if viewReferencesAnyDeferredView(depView, waitFor) {
+			deferred = append(deferred, depView)
+			waitFor = append(waitFor, depView)
+			if recreatedViews != nil {
+				recreatedViews[depViewKey] = true
+			}
+			continue
+		}
+
 		createDepSQL := generateViewSQL(depView, targetSchema, collector.qualifySchema)
 
 		// Categorize using the correct relkind so materialized dependents are
@@ -568,6 +603,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 			generateCreateViewTriggersSQL(triggerList, targetSchema, collector)
 		}
 	}
+	return deferred
 }
 
 // generateViewColumnCommentsSQL emits COMMENT ON COLUMN statements for the

@@ -3322,7 +3322,7 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// A view replaced in place that now reads a new view held for a recreated
 	// view is replaced only once that view exists (#750).
 	modifiedViewsNow, modifiedViewsAfterHeld := d.splitModifiedViewsReadingHeldViews(dependentViewsCtx, preDroppedViews)
-	generateModifyViewsSQL(modifiedViewsNow, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
+	deferredRecreatedViews := generateModifyViewsSQL(modifiedViewsNow, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews, d.viewsAwaitingRecreatedViews)
 
 	// Create functions deferred from generateCreateSQL because their return/parameter
 	// type references a view just recreated above. Emitting them now (rather than in
@@ -3331,7 +3331,13 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// Aggregates built on those functions, or typed on the recreated view, and
 	// new views that call any of these routines, follow in dependency order,
 	// interleaved with the modified views held back above (#750).
-	generateHeldViewsAndModifiedViewsSQL(d.viewsAwaitingRecreatedViews, d.functionsAwaitingRecreatedViews, d.aggregatesAwaitingRecreatedViews, modifiedViewsAfterHeld,
+	// Recreated views that read one of those views were only dropped above and
+	// are created with them (#750).
+	heldViews := d.viewsAwaitingRecreatedViews
+	if len(deferredRecreatedViews) > 0 {
+		heldViews = topologicallySortViews(append(append([]*ir.View{}, heldViews...), deferredRecreatedViews...))
+	}
+	generateHeldViewsAndModifiedViewsSQL(heldViews, d.functionsAwaitingRecreatedViews, d.aggregatesAwaitingRecreatedViews, modifiedViewsAfterHeld,
 		targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
 
 	// Modify functions
@@ -4607,11 +4613,11 @@ func generateHeldViewsAndModifiedViewsSQL(views []*ir.View, functions []*ir.Func
 			break
 		}
 		generateViewsAndDependentRoutinesSQL(viewsNow, functionsNow, aggregatesNow, targetSchema, collector)
-		generateModifyViewsSQL(modifiedNow, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
+		generateModifyViewsSQL(modifiedNow, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews, nil)
 		views, functions, aggregates, modified = viewsLater, functionsLater, aggregatesLater, modifiedLater
 	}
 	generateViewsAndDependentRoutinesSQL(views, functions, aggregates, targetSchema, collector)
-	generateModifyViewsSQL(modified, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
+	generateModifyViewsSQL(modified, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews, nil)
 }
 
 // generateFunctionsAndAggregatesSQL creates functions and aggregates that may

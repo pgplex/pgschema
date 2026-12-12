@@ -1,0 +1,68 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.1",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "b007b7664cbee35e82e289962da95bab09215cdff1e9cccf5b89d96cf949180f"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP VIEW IF EXISTS a_totals RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.a_totals"
+        },
+        {
+          "sql": "ALTER TABLE orders ALTER COLUMN amount TYPE numeric(12,2);",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.orders.amount"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW a_totals AS\n SELECT sum(amount) AS amount\n   FROM orders;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.a_totals"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS z_report_label RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.z_report_label"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS z_report RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.z_report"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW b_bridge AS\n SELECT amount\n   FROM a_totals;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.b_bridge"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW z_report AS\n SELECT amount AS total\n   FROM b_bridge;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.z_report"
+        },
+        {
+          "sql": "COMMENT ON VIEW z_report IS 'report over the bridge';",
+          "type": "view.comment",
+          "operation": "create",
+          "path": "public.z_report"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW z_report_label AS\n SELECT total\n   FROM z_report;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.z_report_label"
+        }
+      ]
+    }
+  ]
+}
