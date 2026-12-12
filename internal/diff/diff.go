@@ -4544,7 +4544,7 @@ func generateHeldViewsAndModifiedViewsSQL(views []*ir.View, functions []*ir.Func
 
 		// Held views reading a pending modified view, directly or through
 		// another waiting view or routine, wait; so do routines typed on or
-		// reading such a view, and their callers.
+		// reading such a view, and the functions and aggregates using them.
 		var viewsNow, viewsLater []*ir.View
 		var functionsNow, functionsLater []*ir.Function
 		var aggregatesNow, aggregatesLater []*ir.Aggregate
@@ -4561,8 +4561,10 @@ func generateHeldViewsAndModifiedViewsSQL(views []*ir.View, functions []*ir.Func
 			}
 			lateViews := buildViewLookup(append(append([]*ir.View{}, pending...), viewsLater...))
 			functionsNow, functionsLater = splitFunctionsByViewDeps(functions, lateViews)
-			functionsNow, functionsLater = holdBackCallers(functionsNow, functionsLater)
-			aggregatesNow, aggregatesLater = splitAggregatesByViewDeps(aggregates, lateViews, buildFunctionLookup(functionsLater))
+			aggregatesNow, aggregatesLater = splitAggregatesByViewDeps(aggregates, lateViews, nil)
+			// Callers of waiting functions and aggregates wait too, through
+			// both kinds of routine.
+			functionsNow, aggregatesNow, functionsLater, aggregatesLater = holdBackRoutineDependents(functionsNow, aggregatesNow, functionsLater, aggregatesLater)
 			if n := len(viewsLater) + len(functionsLater) + len(aggregatesLater); n == waiting {
 				break
 			} else {
