@@ -1,0 +1,44 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.1",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "3624675fd4a6126c91d447029033b2142422cfffa013dba281697d954c7a3f1c"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP VIEW IF EXISTS a_totals RESTRICT;",
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.a_totals"
+        },
+        {
+          "sql": "ALTER TABLE orders ALTER COLUMN amount TYPE numeric(12,2);",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.orders.amount"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW a_totals AS\n SELECT sum(amount) AS amount\n   FROM orders;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.a_totals"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW b_bridge AS\n SELECT amount\n   FROM a_totals;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.b_bridge"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW z_report AS\n SELECT amount\n   FROM b_bridge;",
+          "type": "view",
+          "operation": "alter",
+          "path": "public.z_report"
+        }
+      ]
+    }
+  ]
+}

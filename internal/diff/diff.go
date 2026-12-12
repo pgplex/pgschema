@@ -3318,16 +3318,27 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// with everything that reads them in the database instead (#707).
 	d.preDropViewsWithDependents(d.recreatedViewsWithLiveOnlyReaders(dependentViewsCtx, preDroppedViews), targetSchema, collector, preDroppedViews)
 
-	// Modify views - pass preDroppedViews to skip DROP for already-dropped views
-	generateModifyViewsSQL(d.modifiedViews, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
+	// Modify views - pass preDroppedViews to skip DROP for already-dropped views.
+	// A view replaced in place that now reads a new view held for a recreated
+	// view is replaced only once that view exists (#750).
+	modifiedViewsNow, modifiedViewsAfterHeld := d.splitModifiedViewsReadingHeldViews(dependentViewsCtx, preDroppedViews)
+	deferredRecreatedViews := generateModifyViewsSQL(modifiedViewsNow, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews, d.viewsAwaitingRecreatedViews)
 
 	// Create functions deferred from generateCreateSQL because their return/parameter
 	// type references a view just recreated above. Emitting them now (rather than in
 	// the create phase) keeps the recreated view free of dependents during its
 	// RESTRICT drop (issue #480).
 	// Aggregates built on those functions, or typed on the recreated view, and
-	// new views that call any of these routines, follow in dependency order.
-	generateViewsAndDependentRoutinesSQL(d.viewsAwaitingRecreatedViews, d.functionsAwaitingRecreatedViews, d.aggregatesAwaitingRecreatedViews, targetSchema, collector)
+	// new views that call any of these routines, follow in dependency order,
+	// interleaved with the modified views held back above (#750).
+	// Recreated views that read one of those views were only dropped above and
+	// are created with them (#750).
+	heldViews := d.viewsAwaitingRecreatedViews
+	if len(deferredRecreatedViews) > 0 {
+		heldViews = topologicallySortViews(append(append([]*ir.View{}, heldViews...), deferredRecreatedViews...))
+	}
+	generateHeldViewsAndModifiedViewsSQL(heldViews, d.functionsAwaitingRecreatedViews, d.aggregatesAwaitingRecreatedViews, modifiedViewsAfterHeld,
+		targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews)
 
 	// Modify functions
 	generateModifyFunctionsSQL(otherModifiedFunctions, targetSchema, collector)
@@ -3709,6 +3720,43 @@ func (d *ddlDiff) recreatedViewsWithLiveOnlyReaders(dependentViewsCtx *dependent
 		}
 	}
 	return roots
+}
+
+// splitModifiedViewsReadingHeldViews separates the modified views replaced in
+// place whose new definition reads a view in viewsAwaitingRecreatedViews or
+// calls a routine held with them, directly or through another such modified
+// view, so they are replaced after those are created (#750). Views dropped
+// and created again here are left in place: the dependents phase already
+// orders their creation.
+func (d *ddlDiff) splitModifiedViewsReadingHeldViews(dependentViewsCtx *dependentViewsContext, preDroppedViews map[string]bool) (now, afterHeld []*viewDiff) {
+	heldRoutines := buildRoutineLookup(d.functionsAwaitingRecreatedViews, d.aggregatesAwaitingRecreatedViews)
+	if len(d.viewsAwaitingRecreatedViews) == 0 && len(heldRoutines) == 0 {
+		return d.modifiedViews, nil
+	}
+	sources := append([]*ir.View{}, d.viewsAwaitingRecreatedViews...)
+	held := make(map[*viewDiff]bool)
+	for changed := true; changed; {
+		changed = false
+		for _, vd := range d.modifiedViews {
+			key := vd.New.Schema + "." + vd.New.Name
+			if held[vd] || vd.RequiresRecreate || preDroppedViews[key] || dependentViewsCtx.IsDependent(key) {
+				continue
+			}
+			if viewReferencesAnyDeferredView(vd.New, sources) || referencesNewFunction(vd.New.Definition, vd.New.Schema, heldRoutines) {
+				held[vd] = true
+				sources = append(sources, vd.New)
+				changed = true
+			}
+		}
+	}
+	for _, vd := range d.modifiedViews {
+		if held[vd] {
+			afterHeld = append(afterHeld, vd)
+		} else {
+			now = append(now, vd)
+		}
+	}
+	return now, afterHeld
 }
 
 // holdViewsReadingRecreatedViews moves the new views that read a view this
@@ -4484,6 +4532,94 @@ func generateViewsAndDependentRoutinesSQL(views []*ir.View, functions []*ir.Func
 	}
 }
 
+// generateHeldViewsAndModifiedViewsSQL creates the views and routines held for
+// recreated views, interleaved with the modified views replaced in place that
+// read them (#750). A held view or routine that reads a modified view still to
+// be replaced waits for it, as a modified view waits for the held views and
+// other waiting modified views it reads: each round creates what is ready on
+// one side, then replaces what is ready on the other. With no modified views
+// this is generateViewsAndDependentRoutinesSQL. Anything that never becomes
+// ready (a cycle PostgreSQL would reject as well) is emitted as is.
+func generateHeldViewsAndModifiedViewsSQL(views []*ir.View, functions []*ir.Function, aggregates []*ir.Aggregate, modified []*viewDiff,
+	targetSchema string, collector *diffCollector, preDroppedViews map[string]bool, dependentViewsCtx *dependentViewsContext, recreatedViews map[string]bool) {
+	for len(modified) > 0 {
+		pending := make([]*ir.View, 0, len(modified))
+		for _, vd := range modified {
+			pending = append(pending, vd.New)
+		}
+
+		// Held views reading a pending modified view, directly or through
+		// another waiting view or routine, wait; so do routines typed on or
+		// reading such a view, and the functions and aggregates using them.
+		var viewsNow, viewsLater []*ir.View
+		var functionsNow, functionsLater []*ir.Function
+		var aggregatesNow, aggregatesLater []*ir.Aggregate
+		for waiting := -1; ; {
+			routinesLater := buildRoutineLookup(functionsLater, aggregatesLater)
+			viewsNow, viewsLater = nil, nil
+			for _, v := range views {
+				if viewReferencesAnyDeferredView(v, pending) || viewReferencesAnyDeferredView(v, viewsLater) ||
+					referencesNewFunction(v.Definition, v.Schema, routinesLater) {
+					viewsLater = append(viewsLater, v)
+				} else {
+					viewsNow = append(viewsNow, v)
+				}
+			}
+			lateViews := buildViewLookup(append(append([]*ir.View{}, pending...), viewsLater...))
+			functionsNow, functionsLater = splitFunctionsByViewDeps(functions, lateViews)
+			aggregatesNow, aggregatesLater = splitAggregatesByViewDeps(aggregates, lateViews, nil)
+			// Callers of waiting functions and aggregates wait too, through
+			// both kinds of routine.
+			functionsNow, aggregatesNow, functionsLater, aggregatesLater = holdBackRoutineDependents(functionsNow, aggregatesNow, functionsLater, aggregatesLater)
+			if n := len(viewsLater) + len(functionsLater) + len(aggregatesLater); n == waiting {
+				break
+			} else {
+				waiting = n
+			}
+		}
+
+		// Modified views reading a held view or calling a held routine still
+		// waiting, or reading another modified view that waits, wait too.
+		var modifiedNow, modifiedLater []*viewDiff
+		late := make(map[*viewDiff]bool)
+		routinesLater := buildRoutineLookup(functionsLater, aggregatesLater)
+		for _, vd := range modified {
+			if referencesNewFunction(vd.New.Definition, vd.New.Schema, routinesLater) {
+				late[vd] = true
+			}
+		}
+		for changed := true; changed; {
+			changed = false
+			var lateViews []*ir.View
+			for vd := range late {
+				lateViews = append(lateViews, vd.New)
+			}
+			for _, vd := range modified {
+				if !late[vd] && (viewReferencesAnyDeferredView(vd.New, viewsLater) || viewReferencesAnyDeferredView(vd.New, lateViews)) {
+					late[vd] = true
+					changed = true
+				}
+			}
+		}
+		for _, vd := range modified {
+			if late[vd] {
+				modifiedLater = append(modifiedLater, vd)
+			} else {
+				modifiedNow = append(modifiedNow, vd)
+			}
+		}
+
+		if len(viewsNow) == 0 && len(functionsNow) == 0 && len(aggregatesNow) == 0 && len(modifiedNow) == 0 {
+			break
+		}
+		generateViewsAndDependentRoutinesSQL(viewsNow, functionsNow, aggregatesNow, targetSchema, collector)
+		generateModifyViewsSQL(modifiedNow, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews, nil)
+		views, functions, aggregates, modified = viewsLater, functionsLater, aggregatesLater, modifiedLater
+	}
+	generateViewsAndDependentRoutinesSQL(views, functions, aggregates, targetSchema, collector)
+	generateModifyViewsSQL(modified, targetSchema, collector, preDroppedViews, dependentViewsCtx, recreatedViews, nil)
+}
+
 // generateFunctionsAndAggregatesSQL creates functions and aggregates that may
 // depend on each other: an aggregate needs its support functions, and a
 // SQL-language function that calls an aggregate needs that aggregate. Each
@@ -5256,7 +5392,8 @@ func referencesNewFunction(expr, defaultSchema string, newFunctions map[string]s
 		return false
 	}
 
-	matches := functionCallRegex.FindAllStringSubmatch(expr, -1)
+	// Text inside a string literal that looks like a call is not one (#750).
+	matches := functionCallRegex.FindAllStringSubmatch(stripStringLiterals(expr), -1)
 	for _, match := range matches {
 		if len(match) < 2 {
 			continue
