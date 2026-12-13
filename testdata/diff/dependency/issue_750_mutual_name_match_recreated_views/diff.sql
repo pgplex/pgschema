@@ -1,0 +1,15 @@
+DROP VIEW IF EXISTS y RESTRICT;
+
+DROP VIEW IF EXISTS x RESTRICT;
+
+ALTER TABLE orders ALTER COLUMN amount TYPE numeric(12,2);
+
+CREATE OR REPLACE VIEW x AS
+ SELECT amount,
+    y
+   FROM orders;
+
+CREATE OR REPLACE VIEW y AS
+ SELECT amount,
+    x
+   FROM orders;

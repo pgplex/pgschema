@@ -1,0 +1,31 @@
+Plan: 3 to modify.
+
+Summary by type:
+  tables: 1 to modify
+  views: 2 to modify
+
+Tables:
+  ~ orders
+    ~ amount (column)
+
+Views:
+  ~ a_totals
+  ~ report
+
+DDL to be executed:
+--------------------------------------------------
+
+DROP VIEW IF EXISTS report RESTRICT;
+
+DROP VIEW IF EXISTS a_totals RESTRICT;
+
+ALTER TABLE orders ALTER COLUMN amount TYPE numeric(12,2);
+
+CREATE OR REPLACE VIEW a_totals AS
+ SELECT 1 AS amount,
+    max(report) AS report
+   FROM orders;
+
+CREATE OR REPLACE VIEW report AS
+ SELECT amount
+   FROM a_totals;

@@ -1,0 +1,26 @@
+Plan: 2 to add.
+
+Summary by type:
+  functions: 1 to add
+  tables: 1 to add
+
+Functions:
+  + a'b'c
+
+Tables:
+  + items
+
+DDL to be executed:
+--------------------------------------------------
+
+CREATE OR REPLACE FUNCTION "a'b'c"()
+RETURNS integer
+LANGUAGE sql
+IMMUTABLE
+AS $$ SELECT 1
+$$;
+
+CREATE TABLE IF NOT EXISTS items (
+    id integer,
+    n integer DEFAULT "a'b'c"()
+);

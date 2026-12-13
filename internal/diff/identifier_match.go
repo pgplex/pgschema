@@ -30,8 +30,9 @@ const (
 )
 
 // sqlStringLiteralRegex matches a single-quoted SQL string literal, including
-// doubled-quote escapes.
-var sqlStringLiteralRegex = regexp.MustCompile(`'(?:[^']|'')*'`)
+// doubled-quote escapes, or a double-quoted identifier, which is matched only
+// so that the apostrophes it may contain are not read as a literal (#750).
+var sqlStringLiteralRegex = regexp.MustCompile(`"(?:[^"]|"")*"|'(?:[^']|'')*'`)
 
 // identifierRegexpCache memoizes compiled patterns; view and expression
 // dependency checks run the same names over many definitions.
@@ -93,7 +94,12 @@ func stripStringLiterals(sqlText string) string {
 	if !strings.Contains(sqlText, "'") {
 		return sqlText
 	}
-	return sqlStringLiteralRegex.ReplaceAllString(sqlText, "''")
+	return sqlStringLiteralRegex.ReplaceAllStringFunc(sqlText, func(match string) string {
+		if match[0] == '"' {
+			return match // a quoted identifier, kept as is
+		}
+		return "''"
+	})
 }
 
 // containsIdentifier reports whether sqlText mentions identifier as a whole
@@ -141,4 +147,32 @@ func exprReferencesAnyColumn(expr string, columns map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// readsRelation reports whether sqlText reads the relation schema.name in a
+// position only a relation can take: as a FROM, JOIN or comma-listed source
+// (see relationReferences), or as the qualifier of a column (name.column).
+// Unlike containsIdentifier it does not match a column or an output alias that
+// merely shares the name. Use it only to break ties among textual matches
+// (#750).
+func readsRelation(sqlText, schema, name string) bool {
+	if sqlText == "" || name == "" {
+		return false
+	}
+	sqlText = stripStringLiterals(sqlText)
+	lookup := buildSchemaNameLookup([]struct{ schema, name string }{{schema, name}})
+	if bodyReferencesRelation(sqlText, lookup) {
+		return true
+	}
+	key := "qualifier\x00" + schema + "\x00" + name
+	re, ok := identifierRegexpCache.Load(key)
+	if !ok {
+		qualifier := ""
+		if schema != "" {
+			qualifier = `(?:` + identifierSpellings(schema) + `\.)?`
+		}
+		re = regexp.MustCompile(`(?:^|[^\w$".])` + qualifier + identifierSpellings(name) + `\.`)
+		identifierRegexpCache.Store(key, re)
+	}
+	return re.(*regexp.Regexp).MatchString(sqlText)
 }

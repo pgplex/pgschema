@@ -3,6 +3,7 @@ package diff
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -95,7 +96,14 @@ func generateCreateViewsSQL(views []*ir.View, targetSchema string, collector *di
 // preDroppedViews contains views that were already dropped in the pre-drop phase
 // dependentViewsCtx contains views that depend on materialized views being recreated
 // recreatedViews tracks views that were recreated as dependencies (to avoid duplicate processing)
-func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *diffCollector, preDroppedViews map[string]bool, dependentViewsCtx *dependentViewsContext, recreatedViews map[string]bool) {
+// held lists the views created after this phase; views deferred for them are returned
+func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *diffCollector, preDroppedViews map[string]bool, dependentViewsCtx *dependentViewsContext, recreatedViews map[string]bool, held []*ir.View) (deferred []*ir.View) {
+	// A recreated view whose new definition reads a view in held (new views
+	// waiting for this phase) is only dropped here, as are its dependents
+	// reading it; they are returned to be created with held once it exists,
+	// in dependency order (#750).
+	waitFor := append([]*ir.View{}, held...)
+
 	// Track dependent views that have already been dropped to avoid redundant operations
 	// when a view depends on multiple materialized views being recreated
 	droppedDependentViews := make(map[string]bool)
@@ -183,6 +191,25 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 					seenDependentViews[depViewKey] = true
 					allDependentViewsToRecreate = append(allDependentViewsToRecreate, depView)
 				}
+			}
+
+			if viewReferencesAnyDeferredView(diff.New, waitFor) {
+				if preDroppedViews == nil || !preDroppedViews[viewKey] {
+					dropSQL := fmt.Sprintf("DROP VIEW IF EXISTS %s RESTRICT;", viewName)
+					if diff.New.Materialized {
+						dropSQL = fmt.Sprintf("DROP MATERIALIZED VIEW %s RESTRICT;", viewName)
+					}
+					collector.collect(&diffContext{
+						Type:                diffType,
+						Operation:           DiffOperationRecreate,
+						Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+						Source:              diff,
+						CanRunInTransaction: true,
+					}, dropSQL)
+				}
+				deferred = append(deferred, diff.New)
+				waitFor = append(waitFor, diff.New)
+				continue
 			}
 
 			// Check if already pre-dropped
@@ -504,6 +531,15 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 			continue
 		}
 
+		if viewReferencesAnyDeferredView(depView, waitFor) {
+			deferred = append(deferred, depView)
+			waitFor = append(waitFor, depView)
+			if recreatedViews != nil {
+				recreatedViews[depViewKey] = true
+			}
+			continue
+		}
+
 		createDepSQL := generateViewSQL(depView, targetSchema, collector.qualifySchema)
 
 		// Categorize using the correct relkind so materialized dependents are
@@ -567,6 +603,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 			generateCreateViewTriggersSQL(triggerList, targetSchema, collector)
 		}
 	}
+	return deferred
 }
 
 // generateViewColumnCommentsSQL emits COMMENT ON COLUMN statements for the
@@ -1057,6 +1094,7 @@ func (ctx *dependentViewsContext) IsDependent(viewKey string) bool {
 // because they will be created in the CREATE phase after recreated views
 func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedViews []*viewDiff, addedViews []*ir.View) *dependentViewsContext {
 	ctx := newDependentViewsContext()
+	recreated := make(map[string]*ir.View)
 
 	// Build a set of added view keys to exclude from dependents
 	addedViewKeys := make(map[string]bool)
@@ -1070,6 +1108,7 @@ func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedV
 		}
 
 		recreatedViewKey := viewDiff.New.Schema + "." + viewDiff.New.Name
+		recreated[recreatedViewKey] = viewDiff.New
 
 		// Find all views that directly depend on this view being recreated
 		// Exclude newly added views - they will be created in CREATE phase
@@ -1099,7 +1138,81 @@ func findDependentViewsForRecreatedViews(allViews map[string]*ir.View, modifiedV
 		ctx.dependents[recreatedViewKey] = sortedDependents
 	}
 
+	ctx.breakRecreatedViewCycles(recreated)
 	return ctx
+}
+
+// breakRecreatedViewCycles makes sure every recreated view is created again
+// (#750). A recreated view listed as a dependent of another recreated view is
+// left to that view's dependents phase, which assumes some recreated view that
+// is not itself skipped lists it. Dependencies are found by name in the
+// definition text, so a column or alias sharing a view's name can list a
+// recreated view as its own dependent, or two recreated views as each other's:
+// every view in such a loop would be skipped and none created again. PostgreSQL
+// rejects a real dependency cycle, so at least one link of the loop is false.
+// The view is taken out of its own list, and in a loop that no other recreated
+// view covers, the first view by name is recreated directly and the rest
+// follow as its dependents. Within such a loop the first view by name that
+// reads none of the others as a relation goes first (see readsRelation).
+func (ctx *dependentViewsContext) breakRecreatedViewCycles(recreated map[string]*ir.View) {
+	roots := sortedKeys(ctx.dependents)
+	for _, root := range roots {
+		ctx.dependents[root] = slices.DeleteFunc(ctx.dependents[root], func(view *ir.View) bool {
+			return view.Schema+"."+view.Name == root
+		})
+	}
+
+	covered := make(map[string]bool)
+	processed := make(map[string]bool)
+	process := func(root string) {
+		processed[root] = true
+		for _, view := range ctx.dependents[root] {
+			covered[view.Schema+"."+view.Name] = true
+		}
+	}
+	for _, root := range roots {
+		if !ctx.IsDependent(root) {
+			process(root)
+		}
+	}
+	for {
+		var pending []string
+		for _, root := range roots {
+			if !processed[root] && !covered[root] {
+				pending = append(pending, root)
+			}
+		}
+		if len(pending) == 0 {
+			return
+		}
+		// Prefer a view that reads none of the other pending views as a
+		// relation: the link to it from the others is the false one, so it
+		// can be created first. Fall back to name order.
+		pick := pending[0]
+		for _, candidate := range pending {
+			if !readsAnyOf(recreated[candidate], pending, recreated) {
+				pick = candidate
+				break
+			}
+		}
+		ctx.exclude(map[string]bool{pick: true})
+		process(pick)
+	}
+}
+
+// readsAnyOf reports whether view reads, as a relation, any of the views with
+// the given keys other than itself (see readsRelation).
+func readsAnyOf(view *ir.View, keys []string, views map[string]*ir.View) bool {
+	for _, key := range keys {
+		other := views[key]
+		if other == nil || other == view {
+			continue
+		}
+		if readsRelation(view.Definition, other.Schema, other.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 // findTransitiveDependents finds all views that transitively depend on the given views.
