@@ -3720,21 +3720,25 @@ func (d *ddlDiff) recreatedViewsWithLiveOnlyReaders(dependentViewsCtx *dependent
 // views are created after the modify-views phase, so their readers can only
 // be replaced after that (#750).
 func (d *ddlDiff) splitModifiedViewsReadingHeldViews() (now, afterHeld []*viewDiff) {
-	now = d.modifiedViews
 	sources := slices.Clone(d.viewsAwaitingRecreatedViews)
+	held := make(map[*viewDiff]bool)
 	for changed := len(sources) > 0; changed; {
 		changed = false
-		var keep []*viewDiff
-		for _, vd := range now {
-			if !vd.RequiresRecreate && viewReferencesAnyDeferredView(vd.New, sources) {
-				afterHeld = append(afterHeld, vd)
+		for _, vd := range d.modifiedViews {
+			if !held[vd] && !vd.RequiresRecreate && viewReferencesAnyDeferredView(vd.New, sources) {
+				held[vd] = true
 				sources = append(sources, vd.New)
 				changed = true
-			} else {
-				keep = append(keep, vd)
 			}
 		}
-		now = keep
+	}
+	// Both halves keep the order of modifiedViews.
+	for _, vd := range d.modifiedViews {
+		if held[vd] {
+			afterHeld = append(afterHeld, vd)
+		} else {
+			now = append(now, vd)
+		}
 	}
 	return now, afterHeld
 }

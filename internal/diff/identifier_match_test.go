@@ -85,3 +85,17 @@ func TestExprReferencesAnyColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestStripStringLiterals(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{`SELECT 'it''s' AS x`, `SELECT '' AS x`},
+		// Apostrophes inside a quoted identifier are part of the name.
+		{`SELECT "a'b'c" FROM orders`, `SELECT "a'b'c" FROM orders`},
+		{`SELECT 'say "hi"' AS "we""ird"`, `SELECT '' AS "we""ird"`},
+	}
+	for _, c := range cases {
+		if got := stripStringLiterals(c.in); got != c.want {
+			t.Errorf("stripStringLiterals(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
