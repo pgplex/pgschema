@@ -20,5 +20,14 @@ jobs:
         with:
           go-version: "1.24"
 
+      # Restore-only: docker-latest.yml on main is the only writer of this
+      # shared cache, so it always holds every PostgreSQL version.
+      - name: Restore embedded PostgreSQL binaries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.embedded-postgres-go/*.txz
+          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: embedded-postgres-${{ runner.os }}-
+
       - name: Run tests
         run: go test -v ./...
