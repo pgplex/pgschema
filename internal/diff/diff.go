@@ -1663,6 +1663,16 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	for _, td := range replacedTypes(diff.modifiedTypes) {
 		replacedTypeKeys[td.New.Schema+"."+td.New.Name] = true
 	}
+	// Likewise for a function dropped and created again because its return
+	// type, OUT parameters or parameter names changed: DROP FUNCTION
+	// discards the function's ACL, so an unchanged grant or public revoke
+	// must be re-issued after the recreation (#753).
+	recreatedFunctionPrivileges := make(map[string]bool)
+	for _, fd := range diff.modifiedFunctions {
+		if functionRequiresRecreate(fd.Old, fd.New) {
+			recreatedFunctionPrivileges[fd.Old.Schema+"."+functionPrivilegeObjectName(fd.Old)] = true
+		}
+	}
 	oldPrivs := make(map[string]*ir.Privilege)
 	newPrivs := make(map[string]*ir.Privilege)
 
@@ -1681,7 +1691,8 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			}
 			// Likewise for a function dropped and created again around a view
 			// recreation; its grants are re-issued after it (#687).
-			if p.ObjectType == ir.PrivilegeObjectTypeFunction && pinnedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName] {
+			if p.ObjectType == ir.PrivilegeObjectTypeFunction &&
+				(pinnedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName] || recreatedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName]) {
 				continue
 			}
 			// Likewise for a type dropped and created again because its
@@ -1849,7 +1860,8 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// A revoke on a function dropped and created again around a view
 			// recreation is lost with the function; leaving it out of the old
 			// state makes the desired revoke come back as an addition (#687).
-			if r.ObjectType == ir.PrivilegeObjectTypeFunction && pinnedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName] {
+			if r.ObjectType == ir.PrivilegeObjectTypeFunction &&
+				(pinnedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName] || recreatedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName]) {
 				continue
 			}
 			// Likewise for a replaced type: the revoke is lost with the drop,

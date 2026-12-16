@@ -1,0 +1,9 @@
+DROP FUNCTION IF EXISTS get_items();
+CREATE OR REPLACE FUNCTION get_items()
+RETURNS TABLE(id integer, name text)
+LANGUAGE sql
+VOLATILE
+AS $$ SELECT 1, 'a'
+$$;
+REVOKE EXECUTE ON FUNCTION get_items() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_items() TO app_user;
