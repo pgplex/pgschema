@@ -43,11 +43,11 @@ jobs:
         with:
           go-version: "1.24"
 
-      # Shared by every PostgreSQL version; warmed with all versions on main
-      # (docker-latest.yml) so tag and PR runs can restore it.
+      # The only writer of the shared cache: it saves only after every
+      # PostgreSQL version is downloaded, so tag and PR runs can restore it.
       - name: Cache embedded PostgreSQL binaries
         id: pg-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.embedded-postgres-go/*.txz
           key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
