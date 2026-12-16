@@ -1,0 +1,31 @@
+Plan: 2 to add, 1 to modify.
+
+Summary by type:
+  functions: 1 to modify
+  privileges: 1 to add
+  revoked default privileges: 1 to add
+
+Functions:
+  ~ get_items
+
+Privileges:
+  + app_user
+
+Revoked default privileges:
+  + get_items()
+
+DDL to be executed:
+--------------------------------------------------
+
+DROP FUNCTION IF EXISTS get_items();
+
+CREATE OR REPLACE FUNCTION get_items()
+RETURNS TABLE(id integer, name text)
+LANGUAGE sql
+VOLATILE
+AS $$ SELECT 1, 'a'
+$$;
+
+REVOKE EXECUTE ON FUNCTION get_items() FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION get_items() TO app_user;
