@@ -122,7 +122,7 @@ const maxInspectionConns = 4
 // every caller except the desired-state/temp-schema comparison path.
 func GetIRFromDatabase(host string, port int, db, user, password, sslmode, schemaName, applicationName string, ignoreConfig *ir.IgnoreConfig, managedSchema string) (*ir.IR, error) {
 	// Build database connection
-	config := &ConnectionConfig{
+	config := ConnectionConfig{
 		Host:            host,
 		Port:            port,
 		Database:        db,
@@ -130,9 +130,9 @@ func GetIRFromDatabase(host string, port int, db, user, password, sslmode, schem
 		Password:        password,
 		SSLMode:         sslmode,
 		ApplicationName: applicationName,
-	}
+	}.WithTargetEnv()
 
-	return GetIRFromConnection(config, schemaName, ignoreConfig, managedSchema)
+	return GetIRFromConnection(&config, schemaName, ignoreConfig, managedSchema)
 }
 
 // GetIRFromConnection inspects a database using the complete connection configuration.

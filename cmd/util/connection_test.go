@@ -100,3 +100,10 @@ func TestCertificateFlagPrecedence(t *testing.T) {
 	cert, key, root = CertificatePaths(cmd, "plan-", "PGSCHEMA_PLAN_")
 	require.Equal(t, []string{"plan-SSLCERT", "other key", "plan-SSLROOTCERT"}, []string{cert, key, root})
 }
+
+func TestGetIRFromDatabaseUsesTargetEnvironment(t *testing.T) {
+	root := t.TempDir() + "/missing ca.pem"
+	t.Setenv("PGSSLROOTCERT", root)
+	_, err := GetIRFromDatabase("localhost", 1, "db", "user", "", "verify-full", "public", "", nil, "")
+	require.ErrorContains(t, err, root)
+}

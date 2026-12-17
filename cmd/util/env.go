@@ -1,6 +1,7 @@
 package util
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strconv"
@@ -134,4 +135,15 @@ func CertificatePaths(cmd *cobra.Command, prefix, envPrefix string) (cert, key, 
 		return os.Getenv(envPrefix + strings.ToUpper(name))
 	}
 	return path("sslcert"), path("sslkey"), path("sslrootcert")
+}
+
+// WithTargetEnv restores pgx's credential defaults for legacy flat target
+// settings. Explicit connections and plan databases bypass this fallback.
+func (c ConnectionConfig) WithTargetEnv() ConnectionConfig {
+	cert, key, root := CertificatePaths(nil, "", "PG")
+	c.Password = cmp.Or(c.Password, os.Getenv("PGPASSWORD"))
+	c.SSLCert = cmp.Or(c.SSLCert, cert)
+	c.SSLKey = cmp.Or(c.SSLKey, key)
+	c.SSLRootCert = cmp.Or(c.SSLRootCert, root)
+	return c
 }

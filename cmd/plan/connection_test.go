@@ -78,3 +78,22 @@ func TestFlatConnectionIsolation(t *testing.T) {
 	cfg.PlanDBHost = ""
 	require.Equal(t, util.ConnectionConfig{SSLMode: "disable"}, cfg.providerConnection(&postgres.EmbeddedPostgres{}))
 }
+
+func TestLegacyTargetEnvironment(t *testing.T) {
+	t.Setenv("PGSSLCERT", "target.crt")
+	t.Setenv("PGSSLKEY", "target.key")
+	t.Setenv("PGSSLROOTCERT", "target-ca")
+	t.Setenv("PGPASSWORD", "target-secret")
+	cfg := PlanConfig{SSLRootCert: "custom-ca", PlanDBHost: "plan"}
+	require.Equal(t, util.ConnectionConfig{
+		SSLCert:     "target.crt",
+		SSLKey:      "target.key",
+		SSLRootCert: "custom-ca",
+		Password:    "target-secret",
+	}, cfg.TargetConfig())
+	external, ok := cfg.externalConnection()
+	require.True(t, ok)
+	require.Equal(t, util.ConnectionConfig{Host: "plan"}, external)
+	cfg.TargetConnection = &util.ConnectionConfig{Host: "explicit"}
+	require.Equal(t, util.ConnectionConfig{Host: "explicit"}, cfg.TargetConfig())
+}

@@ -129,16 +129,21 @@ func runPlan(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create plan configuration
-	config := &PlanConfig{
+	target := &util.ConnectionConfig{
 		Host:            planHost,
 		Port:            planPort,
-		DB:              planDB,
+		Database:        planDB,
 		User:            planUser,
 		Password:        finalPassword,
-		Schema:          planSchema,
-		File:            planFile,
 		ApplicationName: "pgschema",
 		SSLMode:         finalSSLMode,
+	}
+	target.SSLCert, target.SSLKey, target.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
+	config := &PlanConfig{
+		TargetConnection: target,
+		ApplicationName:  target.ApplicationName,
+		Schema:           planSchema,
+		File:             planFile,
 		// Plan database configuration
 		PlanDBHost:     planDBHost,
 		PlanDBPort:     planDBPort,
@@ -147,7 +152,6 @@ func runPlan(cmd *cobra.Command, args []string) error {
 		PlanDBPassword: finalPlanPassword,
 		PlanDBSSLMode:  planDBSSLMode,
 	}
-	config.SSLCert, config.SSLKey, config.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
 	config.PlanDBSSLCert, config.PlanDBSSLKey, config.PlanDBSSLRootCert = util.CertificatePaths(cmd, "plan-", "PGSCHEMA_PLAN_")
 
 	// Create desired state provider (embedded postgres or external database)
@@ -226,7 +230,7 @@ func (c *PlanConfig) TargetConfig() util.ConnectionConfig {
 		SSLKey:          c.SSLKey,
 		SSLRootCert:     c.SSLRootCert,
 		ApplicationName: c.ApplicationName,
-	}
+	}.WithTargetEnv()
 }
 
 func (c *PlanConfig) externalConnection() (util.ConnectionConfig, bool) {

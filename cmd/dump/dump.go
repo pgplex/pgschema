@@ -87,7 +87,7 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 	// Get IR from database using the shared utility
 	target := config.TargetConnection
 	if target == nil {
-		target = &util.ConnectionConfig{
+		resolved := util.ConnectionConfig{
 			Host:            config.Host,
 			Port:            config.Port,
 			Database:        config.DB,
@@ -98,7 +98,8 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 			SSLKey:          config.SSLKey,
 			SSLRootCert:     config.SSLRootCert,
 			ApplicationName: "pgschema",
-		}
+		}.WithTargetEnv()
+		target = &resolved
 	}
 	schemaIR, err := util.GetIRFromConnection(target, config.Schema, ignoreConfig, "")
 	if err != nil {
@@ -151,20 +152,24 @@ func runDump(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create config from command-line flags
-	config := &DumpConfig{
-		Host:          host,
-		Port:          port,
-		DB:            db,
-		User:          user,
-		Password:      finalPassword,
-		Schema:        schema,
-		MultiFile:     multiFile,
-		File:          file,
-		NoComments:    noComments,
-		SSLMode:       finalSSLMode,
-		QualifySchema: qualifySchema,
+	target := &util.ConnectionConfig{
+		Host:            host,
+		Port:            port,
+		Database:        db,
+		User:            user,
+		Password:        finalPassword,
+		SSLMode:         finalSSLMode,
+		ApplicationName: "pgschema",
 	}
-	config.SSLCert, config.SSLKey, config.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
+	target.SSLCert, target.SSLKey, target.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
+	config := &DumpConfig{
+		TargetConnection: target,
+		Schema:           schema,
+		MultiFile:        multiFile,
+		File:             file,
+		NoComments:       noComments,
+		QualifySchema:    qualifySchema,
+	}
 
 	// Execute dump
 	output, err := ExecuteDump(config)

@@ -124,3 +124,12 @@ func TestStopOrphanedPostmaster(t *testing.T) {
 	_, err = net.Dial("tcp", fmt.Sprintf("localhost:%d", port))
 	require.Error(t, err, "nothing should be listening on the server's port")
 }
+
+func TestDetectPostgresVersionFromDBUsesTargetEnvironment(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "missing key.pem")
+	t.Setenv("PGSSLROOTCERT", "")
+	t.Setenv("PGSSLCERT", "client.crt")
+	t.Setenv("PGSSLKEY", key)
+	_, _, err := postgres.DetectPostgresVersionAndExtensionsFromDB("localhost", 1, "db", "user", "", "require")
+	require.ErrorContains(t, err, key)
+}

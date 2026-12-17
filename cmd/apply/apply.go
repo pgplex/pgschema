@@ -370,20 +370,24 @@ func RunApply(cmd *cobra.Command, args []string) error {
 	}
 
 	// Build configuration
-	config := &ApplyConfig{
+	target := &util.ConnectionConfig{
 		Host:            applyHost,
 		Port:            applyPort,
-		DB:              applyDB,
+		Database:        applyDB,
 		User:            applyUser,
 		Password:        finalPassword,
-		Schema:          applySchema,
-		AutoApprove:     applyAutoApprove,
-		NoColor:         applyNoColor,
-		LockTimeout:     applyLockTimeout,
 		ApplicationName: applyApplicationName,
 		SSLMode:         finalSSLMode,
 	}
-	config.SSLCert, config.SSLKey, config.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
+	target.SSLCert, target.SSLKey, target.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
+	config := &ApplyConfig{
+		TargetConnection: target,
+		ApplicationName:  target.ApplicationName,
+		Schema:           applySchema,
+		AutoApprove:      applyAutoApprove,
+		NoColor:          applyNoColor,
+		LockTimeout:      applyLockTimeout,
+	}
 
 	var err error
 	var provider postgres.DesiredStateProvider
