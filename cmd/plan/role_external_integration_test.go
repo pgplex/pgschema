@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,13 +16,7 @@ func TestExternalDatabase_StubsReferencedRoles(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-	planDB := testutil.SetupPostgres(t)
-	defer planDB.Stop()
-
-	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := testutil.ConnectToPostgres(t, targetDB)
-	defer targetConn.Close()
+	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
 	_, err := targetConn.Exec(`
 		CREATE ROLE app_workspace;
 		CREATE ROLE shared_role;
@@ -33,8 +26,7 @@ func TestExternalDatabase_StubsReferencedRoles(t *testing.T) {
 	require.NoError(t, err)
 
 	// shared_role already exists on the plan host; app_workspace does not.
-	planConn, planHost, planPort, planDatabase, planUser, planPassword := testutil.ConnectToPostgres(t, planDB)
-	defer planConn.Close()
+	planConn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 	_, err = planConn.Exec("CREATE ROLE shared_role")
 	require.NoError(t, err)
 

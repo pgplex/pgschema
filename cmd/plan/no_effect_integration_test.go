@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,10 +23,7 @@ func TestPlan_WarnsAboutNoEffectStatements(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, targetDB)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
 
 	_, err := conn.ExecContext(ctx, `
 		CREATE TABLE item (id integer PRIMARY KEY, value integer NOT NULL);

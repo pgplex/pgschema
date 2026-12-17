@@ -12,7 +12,6 @@ import (
 
 	"github.com/pgplex/pgschema/cmd/plan"
 	"github.com/pgplex/pgschema/internal/include"
-	"github.com/pgplex/pgschema/testutil"
 )
 
 // TestDumpCommand_PartitionIndexIdentity compares each dump with an independently
@@ -21,12 +20,8 @@ func TestDumpCommand_PartitionIndexIdentity(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	source := testutil.SetupPostgres(t)
-	defer source.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, source)
-	defer conn.Close()
-	provider := testutil.SetupPostgres(t)
-	defer provider.Stop()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
+	provider := sharedPlanDB.Server(t)
 	ctx := context.Background()
 
 	const setup = `

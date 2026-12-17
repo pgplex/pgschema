@@ -258,11 +258,7 @@ func TestDumpCommand_NameTypeNotDumpedAsCharArray(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	_, err := conn.ExecContext(context.Background(), `CREATE TABLE pgschema_name_repro (n name);`)
 	if err != nil {
@@ -301,13 +297,8 @@ func TestDumpCommand_Issue318CrossSchemaComment(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	// Setup PostgreSQL
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	// Connect to database
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create a database for this test
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	// Read and execute the setup SQL that creates two schemas with same-named tables
 	setupPath := "../../testdata/dump/issue_318_cross_schema_comment/setup.sql"
@@ -369,13 +360,8 @@ func TestDumpCommand_Issue427PolicyQualifiedFunction(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	// Setup PostgreSQL
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	// Connect to database
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create a database for this test
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	// Read and execute the setup SQL that creates a helper schema (auth) referenced
 	// from RLS policies in a managed schema (app).
@@ -430,13 +416,8 @@ func TestDumpCommand_Issue307MultiFileViewDependencyOrder(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	// Setup PostgreSQL
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	// Connect to database
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create a database for this test
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	// Read and execute the pgdump.sql file
 	pgdumpPath := "../../testdata/dump/issue_307_view_dependency_order/pgdump.sql"
@@ -513,11 +494,7 @@ func TestDumpCommand_Issue323SupabaseDefaultPrivilegeFilter(t *testing.T) {
 	// user is not a member of. Simulates Supabase where 'postgres' is not a
 	// superuser and has no membership in 'supabase_admin'.
 
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	conn, host, port, dbname, _, _ := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	conn, host, port, dbname, _, _ := sharedPG.CreateDatabase(t)
 
 	ctx := context.Background()
 
@@ -566,13 +543,8 @@ func runExactMatchTest(t *testing.T, testDataDir string) {
 }
 
 func runExactMatchTestWithContext(t *testing.T, ctx context.Context, testDataDir string) {
-	// Setup PostgreSQL
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	// Connect to database
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create a database for this test
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	// Detect PostgreSQL version and skip tests if needed
 	majorVersion, err := testutil.GetMajorVersion(conn)
@@ -628,13 +600,8 @@ func runExactMatchTestWithContext(t *testing.T, ctx context.Context, testDataDir
 }
 
 func runTenantSchemaTest(t *testing.T, testDataDir string) {
-	// Setup PostgreSQL
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	// Connect to database
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create a database for this test
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	// Read the tenant SQL that will be loaded into all schemas
 	tenantSQL, err := os.ReadFile(fmt.Sprintf("../../testdata/dump/%s/tenant.sql", testDataDir))

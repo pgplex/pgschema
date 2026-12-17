@@ -9,7 +9,6 @@ import (
 
 	"github.com/pgplex/pgschema/cmd/plan"
 	"github.com/pgplex/pgschema/internal/include"
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,10 +16,7 @@ func TestDumpCommand_Issue728DefaultPrivilegeOrder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	pg := testutil.SetupPostgres(t)
-	defer pg.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, pg)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 	fixture, err := os.ReadFile("../../testdata/dump/issue_728_default_privilege_order/pgdump.sql")
 	require.NoError(t, err)

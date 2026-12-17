@@ -10,7 +10,6 @@ import (
 	"github.com/pgplex/pgschema/cmd/dump"
 	internalplan "github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/ir"
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,10 +20,7 @@ func TestPlan_ExtensionQualifiers(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 	ctx := context.Background()
-	target := testutil.SetupPostgres(t)
-	defer target.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
-	defer db.Close()
+	db, host, port, name, user, password := sharedTarget.CreateDatabase(t)
 	const setup = `
 		CREATE ROLE extension_reader;
 		CREATE SCHEMA extensions;
@@ -63,10 +59,7 @@ func TestPlan_ExtensionQualifiers(t *testing.T) {
 		require.Contains(t, stub, "history extensions.hstore[]")
 		require.Contains(t, stub, "label character varying(12)")
 	})
-	planDB := testutil.SetupPostgres(t)
-	defer planDB.Stop()
-	planConn, planHost, planPort, planName, planUser, planPassword := testutil.ConnectToPostgres(t, planDB)
-	defer planConn.Close()
+	planConn, planHost, planPort, planName, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 	_, err = planConn.ExecContext(ctx, setup)
 	require.NoError(t, err)
 	for _, extensionSchema := range []string{"extensions", "Extension Space", "public"} {
@@ -114,10 +107,7 @@ func TestPlan_DropsExtensionTypedRoutineDependencies(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 	ctx := context.Background()
-	target := testutil.SetupPostgres(t)
-	defer target.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
-	defer db.Close()
+	db, host, port, name, user, password := sharedTarget.CreateDatabase(t)
 	_, err := db.ExecContext(ctx, `
 		CREATE SCHEMA extensions;
 		CREATE EXTENSION hstore SCHEMA extensions;
@@ -150,10 +140,7 @@ func TestPlan_SQLStandardRoutineBodies(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 	ctx := context.Background()
-	target := testutil.SetupPostgres(t)
-	defer target.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
-	defer db.Close()
+	db, host, port, name, user, password := sharedTarget.CreateDatabase(t)
 	_, err := db.ExecContext(ctx, `
 		CREATE FUNCTION public.example() RETURNS text LANGUAGE sql RETURN E'one\ntwo';
 		CREATE SCHEMA café;
@@ -228,10 +215,7 @@ func TestEmbeddedPlanDB_InstallsTargetExtensions(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, targetDB)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
 
 	_, err := conn.ExecContext(ctx, `
 		CREATE SCHEMA exts;
