@@ -63,21 +63,20 @@ type EmbeddedPostgresConfig struct {
 // extension name). Gathering both over a single connection avoids a second
 // connect/close round trip during plan generation.
 func DetectPostgresVersionAndExtensionsFromDB(host string, port int, database, user, password, sslmode string) (PostgresVersion, map[string]string, error) {
-	// Build connection config
-	finalSSLMode := sslmode
-	if finalSSLMode == "" {
-		finalSSLMode = "prefer"
-	}
 	config := &util.ConnectionConfig{
 		Host:     host,
 		Port:     port,
 		Database: database,
 		User:     user,
 		Password: password,
-		SSLMode:  finalSSLMode,
+		SSLMode:  sslmode,
 	}
 
-	// Connect to database
+	return DetectPostgresVersionAndExtensions(config)
+}
+
+// DetectPostgresVersionAndExtensions probes the target with its full connection settings.
+func DetectPostgresVersionAndExtensions(config *util.ConnectionConfig) (PostgresVersion, map[string]string, error) {
 	db, err := util.Connect(config)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to connect to database: %w", err)

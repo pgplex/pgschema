@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -114,4 +115,23 @@ func ValidatePlanDBFlags(planHost, planDB, planUser string) error {
 		}
 	}
 	return nil
+}
+
+// AddCertificateFlags registers the libpq certificate paths for a target or plan database.
+func AddCertificateFlags(cmd *cobra.Command, prefix, envPrefix string) {
+	flags := cmd.Flags()
+	flags.String(prefix+"sslcert", "", "Client certificate path (env: "+envPrefix+"SSLCERT)")
+	flags.String(prefix+"sslkey", "", "Client private key path (env: "+envPrefix+"SSLKEY)")
+	flags.String(prefix+"sslrootcert", "", "Root CA certificate path (env: "+envPrefix+"SSLROOTCERT)")
+}
+
+// CertificatePaths resolves each flag independently, including explicit empty values.
+func CertificatePaths(cmd *cobra.Command, prefix, envPrefix string) (cert, key, root string) {
+	path := func(name string) string {
+		if cmd != nil && cmd.Flags().Changed(prefix+name) {
+			return cmd.Flags().Lookup(prefix + name).Value.String()
+		}
+		return os.Getenv(envPrefix + strings.ToUpper(name))
+	}
+	return path("sslcert"), path("sslkey"), path("sslrootcert")
 }

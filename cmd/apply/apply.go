@@ -103,6 +103,8 @@ func init() {
 
 	// SSL mode flag
 	ApplyCmd.Flags().StringVar(&applySSLMode, "sslmode", "prefer", "SSL mode for database connection (disable, allow, prefer, require, verify-ca, verify-full) (env: PGSSLMODE)")
+	util.AddCertificateFlags(ApplyCmd, "", "PG")
+	util.AddCertificateFlags(ApplyCmd, "plan-", "PGSCHEMA_PLAN_")
 
 	// Mark file and plan as mutually exclusive
 	ApplyCmd.MarkFlagsMutuallyExclusive("file", "plan")
@@ -124,9 +126,43 @@ type ApplyConfig struct {
 	LockTimeout     string // When set, lock timeout failures are automatically retried with exponential backoff
 	ApplicationName string
 	SSLMode         string
+	SSLCert         string
+	SSLKey          string
+	SSLRootCert     string
+	// TargetConnection replaces all flat target connection fields when set.
+	TargetConnection *util.ConnectionConfig
 	// Plan database configuration (needed when GeneratePlan checks provider SSL mode)
-	PlanDBHost    string
-	PlanDBSSLMode string
+	PlanDBHost        string
+	PlanDBSSLMode     string
+	PlanDBSSLCert     string
+	PlanDBSSLKey      string
+	PlanDBSSLRootCert string
+	// PlanDBConnection replaces all flat external plan database fields when set.
+	PlanDBConnection *util.ConnectionConfig
+}
+
+func (config *ApplyConfig) planConfig() *planCmd.PlanConfig {
+	return &planCmd.PlanConfig{
+		Host:              config.Host,
+		Port:              config.Port,
+		DB:                config.DB,
+		User:              config.User,
+		Password:          config.Password,
+		Schema:            config.Schema,
+		File:              config.File,
+		ApplicationName:   config.ApplicationName,
+		SSLMode:           config.SSLMode,
+		SSLCert:           config.SSLCert,
+		SSLKey:            config.SSLKey,
+		SSLRootCert:       config.SSLRootCert,
+		TargetConnection:  config.TargetConnection,
+		PlanDBConnection:  config.PlanDBConnection,
+		PlanDBHost:        config.PlanDBHost,
+		PlanDBSSLMode:     config.PlanDBSSLMode,
+		PlanDBSSLCert:     config.PlanDBSSLCert,
+		PlanDBSSLKey:      config.PlanDBSSLKey,
+		PlanDBSSLRootCert: config.PlanDBSSLRootCert,
+	}
 }
 
 // ApplyMigration applies a migration plan to update a database schema.
@@ -137,6 +173,8 @@ type ApplyConfig struct {
 // If config.File is provided, provider is used to generate the plan.
 // The caller is responsible for managing the provider lifecycle (creation and cleanup).
 func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider) error {
+	planConfig := config.planConfig()
+	target := planConfig.TargetConfig()
 	var migrationPlan *plan.Plan
 	var err error
 
@@ -147,20 +185,6 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		// Generate plan from file (requires provider)
 		if provider == nil {
 			return fmt.Errorf("provider is required when generating plan from file")
-		}
-
-		planConfig := &planCmd.PlanConfig{
-			Host:            config.Host,
-			Port:            config.Port,
-			DB:              config.DB,
-			User:            config.User,
-			Password:        config.Password,
-			Schema:          config.Schema,
-			File:            config.File,
-			ApplicationName: config.ApplicationName,
-			SSLMode:         config.SSLMode,
-			PlanDBHost:      config.PlanDBHost,
-			PlanDBSSLMode:   config.PlanDBSSLMode,
 		}
 
 		// Generate plan using shared logic
@@ -181,7 +205,7 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 
 	// Validate schema fingerprint if plan has one
 	if migrationPlan.SourceFingerprint != nil {
-		err := validateSchemaFingerprint(migrationPlan, config.Host, config.Port, config.DB, config.User, config.Password, config.SSLMode, config.Schema, config.ApplicationName, ignoreConfig)
+		err := validateSchemaFingerprint(migrationPlan, &target, config.Schema, ignoreConfig)
 		if err != nil {
 			return err
 		}
@@ -219,18 +243,7 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		fmt.Println("\nApplying changes...")
 	}
 
-	// Build database connection for applying changes
-	connConfig := &util.ConnectionConfig{
-		Host:            config.Host,
-		Port:            config.Port,
-		Database:        config.DB,
-		User:            config.User,
-		Password:        config.Password,
-		SSLMode:         config.SSLMode,
-		ApplicationName: config.ApplicationName,
-	}
-
-	conn, err := util.Connect(connConfig)
+	conn, err := util.Connect(&target)
 	if err != nil {
 		return fmt.Errorf("failed to connect to database: %w", err)
 	}
@@ -370,6 +383,7 @@ func RunApply(cmd *cobra.Command, args []string) error {
 		ApplicationName: applyApplicationName,
 		SSLMode:         finalSSLMode,
 	}
+	config.SSLCert, config.SSLKey, config.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
 
 	var err error
 	var provider postgres.DesiredStateProvider
@@ -427,33 +441,19 @@ func RunApply(cmd *cobra.Command, args []string) error {
 		}
 
 		// Create desired state provider (embedded postgres or external database)
-		planConfig := &planCmd.PlanConfig{
-			Host:            applyHost,
-			Port:            applyPort,
-			DB:              applyDB,
-			User:            applyUser,
-			Password:        finalPassword,
-			Schema:          applySchema,
-			File:            applyFile,
-			ApplicationName: applyApplicationName,
-			SSLMode:         finalSSLMode,
-			// Plan database configuration
-			PlanDBHost:     applyPlanDBHost,
-			PlanDBPort:     applyPlanDBPort,
-			PlanDBDatabase: applyPlanDBDatabase,
-			PlanDBUser:     applyPlanDBUser,
-			PlanDBPassword: finalPlanPassword,
-			PlanDBSSLMode:  applyPlanDBSSLMode,
-		}
+		config.PlanDBHost = applyPlanDBHost
+		config.PlanDBSSLMode = applyPlanDBSSLMode
+		config.PlanDBSSLCert, config.PlanDBSSLKey, config.PlanDBSSLRootCert = util.CertificatePaths(cmd, "plan-", "PGSCHEMA_PLAN_")
+		planConfig := config.planConfig()
+		planConfig.PlanDBPort = applyPlanDBPort
+		planConfig.PlanDBDatabase = applyPlanDBDatabase
+		planConfig.PlanDBUser = applyPlanDBUser
+		planConfig.PlanDBPassword = finalPlanPassword
 		provider, err = planCmd.CreateDesiredStateProvider(planConfig)
 		if err != nil {
 			return err
 		}
 		defer provider.Stop()
-
-		// Propagate plan DB fields so ApplyMigration -> GeneratePlan knows the provider type
-		config.PlanDBHost = applyPlanDBHost
-		config.PlanDBSSLMode = applyPlanDBSSLMode
 	}
 
 	// Apply the migration
@@ -461,10 +461,10 @@ func RunApply(cmd *cobra.Command, args []string) error {
 }
 
 // validateSchemaFingerprint validates that the current database schema matches the expected fingerprint
-func validateSchemaFingerprint(migrationPlan *plan.Plan, host string, port int, db, user, password, sslmode, schema, applicationName string, ignoreConfig *ir.IgnoreConfig) error {
+func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.ConnectionConfig, schema string, ignoreConfig *ir.IgnoreConfig) error {
 	// Get current state from target database with ignore config
 	// This ensures ignored objects are excluded from fingerprint calculation
-	currentStateIR, err := util.GetIRFromDatabase(host, port, db, user, password, sslmode, schema, applicationName, ignoreConfig, "")
+	currentStateIR, err := util.GetIRFromConnection(target, schema, ignoreConfig, "")
 	if err != nil {
 		return fmt.Errorf("failed to get current database state for fingerprint validation: %w", err)
 	}
