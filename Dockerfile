@@ -1,5 +1,6 @@
-# Build stage
-FROM golang:1.24-alpine AS builder
+# Build stage. It runs on the build machine's own platform and cross-compiles,
+# because compiling under emulation is several times slower.
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache \
@@ -21,8 +22,12 @@ COPY . .
 ARG GIT_COMMIT=unknown
 ARG BUILD_DATE=unknown
 
+# Target platform, set by BuildKit
+ARG TARGETOS
+ARG TARGETARCH
+
 # Build with optimizations
-RUN CGO_ENABLED=0 GOOS=linux go build \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -ldflags="-w -s -X github.com/pgplex/pgschema/cmd.GitCommit=${GIT_COMMIT} -X 'github.com/pgplex/pgschema/cmd.BuildDate=${BUILD_DATE}'" \
     -a \
     -o pgschema .
