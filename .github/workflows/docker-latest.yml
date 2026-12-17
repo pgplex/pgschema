@@ -12,6 +12,53 @@ env:
   IMAGE_NAME: pgplex/pgschema
 
 jobs:
+  # The only writer of the shared PostgreSQL cache. The cache is saved only if
+  # this job succeeds, so it always holds every version that tag and PR runs
+  # restore. Nothing depends on this job: if Maven Central keeps refusing a
+  # download, the image is still built and the next push to main tries again.
+  cache-postgres:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Cache embedded PostgreSQL binaries
+        id: pg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.embedded-postgres-go/*.txz
+          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: embedded-postgres-${{ runner.os }}-
+
+      - name: Set up Go
+        if: steps.pg-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.24"
+
+      # embedded-postgres does not retry, and reports any failed download as
+      # "no version found matching X", so retry here with a growing delay.
+      - name: Download every PostgreSQL version into the cache
+        if: steps.pg-cache.outputs.cache-hit != 'true'
+        run: |
+          for v in 14 15 16 17 18; do
+            delay=15
+            until PGSCHEMA_POSTGRES_VERSION=$v go test ./ir/queries -run '^$' -count=1; do
+              if [ "$delay" -gt 120 ]; then
+                echo "::warning::Could not download PostgreSQL $v; the cache was not saved"
+                exit 1
+              fi
+              echo "PostgreSQL $v failed, retrying in ${delay}s"
+              sleep "$delay"
+              delay=$((delay * 2))
+            done
+          done
+
   build:
     runs-on: ubuntu-latest
     permissions:
@@ -43,22 +90,13 @@ jobs:
         with:
           go-version: "1.24"
 
-      # The only writer of the shared cache: it saves only after every
-      # PostgreSQL version is downloaded, so tag and PR runs can restore it.
-      - name: Cache embedded PostgreSQL binaries
-        id: pg-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restore-only: the cache-postgres job is the only writer of this cache.
+      - name: Restore embedded PostgreSQL binaries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.embedded-postgres-go/*.txz
           key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: embedded-postgres-${{ runner.os }}-
-
-      - name: Download every PostgreSQL version into the cache
-        if: steps.pg-cache.outputs.cache-hit != 'true'
-        run: |
-          for v in 14 15 16 17 18; do
-            PGSCHEMA_POSTGRES_VERSION=$v go test ./ir/queries -run '^$' -count=1
-          done
 
       - name: Run integration tests
         run: go test -v ./...

@@ -8,8 +8,14 @@ on:
       - "docs/**"
 
 jobs:
+  # The slow packages get their own jobs so that they run at the same time.
   test:
+    name: test (${{ matrix.group }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [cmd, dump-apply, rest]
 
     steps:
       - name: Checkout repository
@@ -30,4 +36,12 @@ jobs:
           restore-keys: embedded-postgres-${{ runner.os }}-
 
       - name: Run tests
-        run: go test -v ./...
+        shell: bash # enables pipefail, so a go list failure fails the step
+        run: |
+          case "${{ matrix.group }}" in
+            cmd)        packages="./cmd" ;;
+            dump-apply) packages="./cmd/dump ./cmd/apply" ;;
+            # Everything not listed above, so new packages are always tested.
+            rest)       packages=$(go list ./... | grep -vE '/cmd(/dump|/apply)?$') ;;
+          esac
+          go test -v $packages
