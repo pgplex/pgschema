@@ -25,11 +25,8 @@ func TestExplicitConnectionsReplaceFlatFields(t *testing.T) {
 		User:             "ignored",
 		Password:         "ignored",
 		SSLMode:          "require",
-		SSLRootCert:      "ignored",
 		ApplicationName:  "ignored",
 		PlanDBUser:       "ignored",
-		PlanDBSSLCert:    "ignored",
-		PlanDBSSLKey:     "ignored",
 		PlanDBSSLMode:    "require",
 		TargetConnection: &target,
 		PlanDBConnection: &external,
@@ -46,54 +43,23 @@ func TestExplicitConnectionsReplaceFlatFields(t *testing.T) {
 	require.Equal(t, originalExternal, external)
 }
 
-func TestFlatConnectionIsolation(t *testing.T) {
-	cfg := PlanConfig{
-		Host:              "target",
-		Password:          "target-secret",
-		SSLCert:           "target.crt",
-		SSLKey:            "target.key",
-		SSLRootCert:       "target-ca",
-		PlanDBHost:        "plan",
-		PlanDBPassword:    "plan-secret",
-		PlanDBSSLCert:     "plan.crt",
-		PlanDBSSLKey:      "plan.key",
-		PlanDBSSLRootCert: "plan-ca",
-	}
-	require.Equal(t, util.ConnectionConfig{
-		Host:        "target",
-		Password:    "target-secret",
-		SSLCert:     "target.crt",
-		SSLKey:      "target.key",
-		SSLRootCert: "target-ca",
-	}, cfg.TargetConfig())
-	external, ok := cfg.externalConnection()
-	require.True(t, ok)
-	require.Equal(t, util.ConnectionConfig{
-		Host:        "plan",
-		Password:    "plan-secret",
-		SSLCert:     "plan.crt",
-		SSLKey:      "plan.key",
-		SSLRootCert: "plan-ca",
-	}, external)
-	cfg.PlanDBHost = ""
-	require.Equal(t, util.ConnectionConfig{SSLMode: "disable"}, cfg.providerConnection(&postgres.EmbeddedPostgres{}))
-}
-
 func TestLegacyTargetEnvironment(t *testing.T) {
 	t.Setenv("PGSSLCERT", "target.crt")
 	t.Setenv("PGSSLKEY", "target.key")
 	t.Setenv("PGSSLROOTCERT", "target-ca")
 	t.Setenv("PGPASSWORD", "target-secret")
-	cfg := PlanConfig{SSLRootCert: "custom-ca", PlanDBHost: "plan"}
+	cfg := PlanConfig{PlanDBHost: "plan"}
 	require.Equal(t, util.ConnectionConfig{
 		SSLCert:     "target.crt",
 		SSLKey:      "target.key",
-		SSLRootCert: "custom-ca",
+		SSLRootCert: "target-ca",
 		Password:    "target-secret",
 	}, cfg.TargetConfig())
 	external, ok := cfg.externalConnection()
 	require.True(t, ok)
 	require.Equal(t, util.ConnectionConfig{Host: "plan"}, external)
+	cfg.PlanDBHost = ""
+	require.Equal(t, util.ConnectionConfig{SSLMode: "disable"}, cfg.providerConnection(&postgres.EmbeddedPostgres{}))
 	cfg.TargetConnection = &util.ConnectionConfig{Host: "explicit"}
 	require.Equal(t, util.ConnectionConfig{Host: "explicit"}, cfg.TargetConfig())
 }

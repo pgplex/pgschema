@@ -28,7 +28,8 @@ type ConnectionConfig struct {
 	ApplicationName string
 }
 
-// Connect establishes a database connection using the provided configuration
+// Connect uses the supplied password and certificate paths, including empty
+// values. Call WithTargetEnv first to inherit target credential defaults.
 func Connect(config *ConnectionConfig) (*sql.DB, error) {
 	log := logger.Get()
 

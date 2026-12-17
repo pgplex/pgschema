@@ -86,73 +86,36 @@ func init() {
 }
 
 func runPlan(cmd *cobra.Command, args []string) error {
-	// Apply environment variables to plan database flags
-	util.ApplyPlanDBEnvVars(cmd, &planDBHost, &planDBDatabase, &planDBUser, &planDBPassword, &planDBPort, &planDBSSLMode)
-
-	// Validate plan database flags if plan-host is provided
-	if err := util.ValidatePlanDBFlags(planDBHost, planDBDatabase, planDBUser); err != nil {
-		return err
-	}
-
-	// Derive final password: use provided password or check environment variable
-	finalPassword := planPassword
-	if finalPassword == "" {
-		if envPassword := os.Getenv("PGPASSWORD"); envPassword != "" {
-			finalPassword = envPassword
-		}
-	}
-
-	// Derive final sslmode: use flag if explicitly set, otherwise check environment variable
-	finalSSLMode := planSSLMode
-	if cmd == nil || !cmd.Flags().Changed("sslmode") {
-		if envSSLMode := os.Getenv("PGSSLMODE"); envSSLMode != "" {
-			finalSSLMode = envSSLMode
-		}
-	}
-
-	// Derive final plan database password
-	finalPlanPassword := planDBPassword
-	if finalPlanPassword == "" {
-		if envPassword := os.Getenv("PGSCHEMA_PLAN_PASSWORD"); envPassword != "" {
-			finalPlanPassword = envPassword
-		}
-	}
-
-	// Validate sslmode values
-	if err := util.ValidateSSLMode(finalSSLMode); err != nil {
-		return err
-	}
-	if planDBHost != "" {
-		if err := util.ValidateSSLMode(planDBSSLMode); err != nil {
-			return fmt.Errorf("plan database: %w", err)
-		}
-	}
-
-	// Create plan configuration
-	target := &util.ConnectionConfig{
+	target, err := util.TargetFromFlags(cmd, util.ConnectionConfig{
 		Host:            planHost,
 		Port:            planPort,
 		Database:        planDB,
 		User:            planUser,
-		Password:        finalPassword,
+		Password:        planPassword,
+		SSLMode:         planSSLMode,
 		ApplicationName: "pgschema",
-		SSLMode:         finalSSLMode,
+	})
+	if err != nil {
+		return err
 	}
-	target.SSLCert, target.SSLKey, target.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
 	config := &PlanConfig{
 		TargetConnection: target,
 		ApplicationName:  target.ApplicationName,
 		Schema:           planSchema,
 		File:             planFile,
-		// Plan database configuration
-		PlanDBHost:     planDBHost,
-		PlanDBPort:     planDBPort,
-		PlanDBDatabase: planDBDatabase,
-		PlanDBUser:     planDBUser,
-		PlanDBPassword: finalPlanPassword,
-		PlanDBSSLMode:  planDBSSLMode,
 	}
-	config.PlanDBSSLCert, config.PlanDBSSLKey, config.PlanDBSSLRootCert = util.CertificatePaths(cmd, "plan-", "PGSCHEMA_PLAN_")
+	config.PlanDBConnection, err = util.PlanDBFromFlags(cmd, util.ConnectionConfig{
+		Host:            planDBHost,
+		Port:            planDBPort,
+		Database:        planDBDatabase,
+		User:            planDBUser,
+		Password:        planDBPassword,
+		SSLMode:         planDBSSLMode,
+		ApplicationName: target.ApplicationName,
+	})
+	if err != nil {
+		return err
+	}
 
 	// Create desired state provider (embedded postgres or external database)
 	provider, err := CreateDesiredStateProvider(config)
@@ -194,22 +157,18 @@ type PlanConfig struct {
 	File            string
 	ApplicationName string
 	SSLMode         string
-	SSLCert         string
-	SSLKey          string
-	SSLRootCert     string
+
 	// TargetConnection replaces all flat target connection fields when set.
 	TargetConnection *util.ConnectionConfig
 
 	// Plan database configuration (optional - for external database)
-	PlanDBHost        string
-	PlanDBPort        int
-	PlanDBDatabase    string
-	PlanDBUser        string
-	PlanDBPassword    string
-	PlanDBSSLMode     string
-	PlanDBSSLCert     string
-	PlanDBSSLKey      string
-	PlanDBSSLRootCert string
+	PlanDBHost     string
+	PlanDBPort     int
+	PlanDBDatabase string
+	PlanDBUser     string
+	PlanDBPassword string
+	PlanDBSSLMode  string
+
 	// PlanDBConnection replaces all flat external plan database fields when set.
 	PlanDBConnection *util.ConnectionConfig
 }
@@ -226,9 +185,6 @@ func (c *PlanConfig) TargetConfig() util.ConnectionConfig {
 		User:            c.User,
 		Password:        c.Password,
 		SSLMode:         c.SSLMode,
-		SSLCert:         c.SSLCert,
-		SSLKey:          c.SSLKey,
-		SSLRootCert:     c.SSLRootCert,
 		ApplicationName: c.ApplicationName,
 	}.WithTargetEnv()
 }
@@ -244,9 +200,6 @@ func (c *PlanConfig) externalConnection() (util.ConnectionConfig, bool) {
 		User:            c.PlanDBUser,
 		Password:        c.PlanDBPassword,
 		SSLMode:         c.PlanDBSSLMode,
-		SSLCert:         c.PlanDBSSLCert,
-		SSLKey:          c.PlanDBSSLKey,
-		SSLRootCert:     c.PlanDBSSLRootCert,
 		ApplicationName: c.ApplicationName,
 	}, c.PlanDBHost != ""
 }

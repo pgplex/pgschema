@@ -37,9 +37,7 @@ type DumpConfig struct {
 	NoComments    bool
 	QualifySchema bool
 	SSLMode       string
-	SSLCert       string
-	SSLKey        string
-	SSLRootCert   string
+
 	// TargetConnection replaces all flat target connection fields when set.
 	TargetConnection *util.ConnectionConfig
 }
@@ -94,9 +92,6 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 			User:            config.User,
 			Password:        config.Password,
 			SSLMode:         config.SSLMode,
-			SSLCert:         config.SSLCert,
-			SSLKey:          config.SSLKey,
-			SSLRootCert:     config.SSLRootCert,
 			ApplicationName: "pgschema",
 		}.WithTargetEnv()
 		target = &resolved
@@ -130,38 +125,18 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 }
 
 func runDump(cmd *cobra.Command, args []string) error {
-	// Derive final password: use flag if provided, otherwise check environment variable
-	finalPassword := password
-	if finalPassword == "" {
-		if envPassword := os.Getenv("PGPASSWORD"); envPassword != "" {
-			finalPassword = envPassword
-		}
-	}
-
-	// Derive final sslmode: use flag if explicitly set, otherwise check environment variable
-	finalSSLMode := sslmode
-	if cmd == nil || !cmd.Flags().Changed("sslmode") {
-		if envSSLMode := os.Getenv("PGSSLMODE"); envSSLMode != "" {
-			finalSSLMode = envSSLMode
-		}
-	}
-
-	// Validate sslmode
-	if err := util.ValidateSSLMode(finalSSLMode); err != nil {
-		return err
-	}
-
-	// Create config from command-line flags
-	target := &util.ConnectionConfig{
+	target, err := util.TargetFromFlags(cmd, util.ConnectionConfig{
 		Host:            host,
 		Port:            port,
 		Database:        db,
 		User:            user,
-		Password:        finalPassword,
-		SSLMode:         finalSSLMode,
+		Password:        password,
+		SSLMode:         sslmode,
 		ApplicationName: "pgschema",
+	})
+	if err != nil {
+		return err
 	}
-	target.SSLCert, target.SSLKey, target.SSLRootCert = util.CertificatePaths(cmd, "", "PG")
 	config := &DumpConfig{
 		TargetConnection: target,
 		Schema:           schema,
