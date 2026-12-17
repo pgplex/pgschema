@@ -99,8 +99,7 @@ func TestStartEmbeddedPostgres_GivesUpAfterRetries(t *testing.T) {
 	require.Equal(t, 3, *calls)
 }
 
-// TestStopOrphanedPostmaster verifies the fallback stop finds pg_ctl under the
-// runtime directory and brings a running server down, so a failed launch that
+// TestStopOrphanedPostmaster verifies the fallback stop brings a running server down, so a failed launch that
 // left a postmaster behind does not get its data directory deleted from under
 // it.
 func TestStopOrphanedPostmaster(t *testing.T) {
@@ -108,7 +107,9 @@ func TestStopOrphanedPostmaster(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	embeddedPG, err := postgres.StartEmbeddedPostgres(testEmbeddedConfig(t))
+	config := testEmbeddedConfig(t)
+	keptDir := useKeptBinariesDir(t)
+	embeddedPG, err := postgres.StartEmbeddedPostgres(config)
 	require.NoError(t, err)
 	defer embeddedPG.Stop() // fails because the server is already down, but still removes the directory
 
@@ -117,7 +118,7 @@ func TestStopOrphanedPostmaster(t *testing.T) {
 	_, err = os.Stat(filepath.Join(runtimePath, "data", "postmaster.pid"))
 	require.NoError(t, err, "server should be running before the stop")
 
-	postgres.StopOrphanedPostmaster(runtimePath)
+	postgres.StopOrphanedPostmaster(keptDir, runtimePath)
 
 	_, err = os.Stat(filepath.Join(runtimePath, "data", "postmaster.pid"))
 	require.True(t, os.IsNotExist(err), "postmaster.pid should be gone after the stop")
@@ -132,4 +133,121 @@ func TestDetectPostgresVersionFromDBUsesTargetEnvironment(t *testing.T) {
 	t.Setenv("PGSSLKEY", key)
 	_, _, err := postgres.DetectPostgresVersionAndExtensionsFromDB("localhost", 1, "db", "user", "", "require")
 	require.ErrorContains(t, err, key)
+}
+
+// useKeptBinariesDir makes the test keep unpacked binaries in a directory of
+// its own, which does not exist yet.
+func useKeptBinariesDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "kept")
+	orig := *postgres.ExtractedBinariesDir
+	t.Cleanup(func() { *postgres.ExtractedBinariesDir = orig })
+	*postgres.ExtractedBinariesDir = func(postgres.PostgresVersion) string { return dir }
+	return dir
+}
+
+// startAndCheckUnpacked starts a server, checks that it works, and reports
+// whether the binaries were unpacked into its runtime directory.
+func startAndCheckUnpacked(t *testing.T) bool {
+	t.Helper()
+	embeddedPG, err := postgres.StartEmbeddedPostgres(testEmbeddedConfig(t))
+	require.NoError(t, err)
+	defer embeddedPG.Stop()
+
+	conn, _, _, _, _, _ := testutil.ConnectToPostgres(t, embeddedPG)
+	defer conn.Close()
+	// An extension needs files from both lib and share
+	_, err = conn.Exec("CREATE EXTENSION citext")
+	require.NoError(t, err)
+
+	_, err = os.Stat(filepath.Join(embeddedPG.RuntimePath(), "bin"))
+	return err == nil
+}
+
+// TestStartEmbeddedPostgres_ReusesUnpackedBinaries expects the first start to
+// keep the binaries it unpacked and the second one to run from them.
+func TestStartEmbeddedPostgres_ReusesUnpackedBinaries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	dir := useKeptBinariesDir(t)
+	require.True(t, startAndCheckUnpacked(t), "first start should unpack the archive")
+	require.FileExists(t, filepath.Join(dir, "bin", "pg_ctl"))
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "no temporary copy should be left behind")
+
+	require.False(t, startAndCheckUnpacked(t), "second start should reuse the kept binaries")
+}
+
+// TestStartEmbeddedPostgres_BrokenKeptBinaries expects a start to succeed even
+// when the kept binaries do not work, and to replace them for the next start.
+func TestStartEmbeddedPostgres_BrokenKeptBinaries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	dir := useKeptBinariesDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "bin"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bin", "pg_ctl"), []byte("broken"), 0o755))
+	require.True(t, startAndCheckUnpacked(t), "the broken copy should not be used")
+
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "neither the broken nor a temporary copy should be left behind")
+	require.False(t, startAndCheckUnpacked(t), "next start should use the replaced copy")
+}
+
+// TestStartEmbeddedPostgres_IncompleteKeptBinaries expects a directory without
+// binaries in it to be replaced by a usable copy.
+func TestStartEmbeddedPostgres_IncompleteKeptBinaries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	dir := useKeptBinariesDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "share"), 0o755))
+	require.True(t, startAndCheckUnpacked(t))
+	require.False(t, startAndCheckUnpacked(t), "next start should use the replaced copy")
+}
+
+// TestBinariesPlatform expects platforms whose binaries do not run on each
+// other's systems to get different names.
+func TestBinariesPlatform(t *testing.T) {
+	for _, tc := range []struct {
+		goos, goarch, machine string
+		alpine                bool
+		want                  string
+	}{
+		{goos: "darwin", goarch: "arm64", want: "darwin-arm64"},
+		{goos: "linux", goarch: "amd64", want: "linux-amd64"},
+		{goos: "linux", goarch: "amd64", alpine: true, want: "linux-amd64-alpine"},
+		{goos: "linux", goarch: "arm64", want: "linux-arm64"},
+		{goos: "linux", goarch: "arm", machine: "armv6l\n", want: "linux-armv6"},
+		{goos: "linux", goarch: "arm", machine: "armv7l\n", want: "linux-armv7"},
+		{goos: "linux", goarch: "arm", machine: "armv7l\n", alpine: true, want: "linux-armv7-alpine"},
+	} {
+		got := postgres.BinariesPlatform(tc.goos, tc.goarch, tc.alpine, func() string { return tc.machine })
+		require.Equal(t, tc.want, got)
+	}
+}
+
+// TestStartEmbeddedPostgres_CannotKeepBinaries expects a start to succeed when
+// there is nowhere to keep the unpacked binaries.
+func TestStartEmbeddedPostgres_CannotKeepBinaries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to a read-only directory")
+	}
+
+	dir := useKeptBinariesDir(t)
+	parent := filepath.Dir(dir)
+	require.NoError(t, os.Chmod(parent, 0o555))
+	t.Cleanup(func() { os.Chmod(parent, 0o755) })
+	require.True(t, startAndCheckUnpacked(t))
+	require.NoDirExists(t, dir)
 }
