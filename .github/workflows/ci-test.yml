@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
+  # docker-latest.yml runs these jobs before it builds the image.
+  workflow_call:
 
 jobs:
   # The slow packages get their own jobs so that they run at the same time.
