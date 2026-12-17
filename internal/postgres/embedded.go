@@ -111,7 +111,10 @@ func StartEmbeddedPostgres(config *EmbeddedPostgresConfig) (*EmbeddedPostgres, e
 	var err error
 	for attempt := 1; attempt <= embeddedStartAttempts; attempt++ {
 		var embeddedPG *EmbeddedPostgres
-		embeddedPG, err = startEmbeddedPostgresOnce(config)
+		// The last attempt unpacks the binaries again, in case the kept copy is
+		// what makes the launch fail.
+		useKeptBinaries := attempt < embeddedStartAttempts
+		embeddedPG, err = startEmbeddedPostgresOnce(config, useKeptBinaries)
 		if err == nil {
 			return embeddedPG, nil
 		}
@@ -124,7 +127,7 @@ func StartEmbeddedPostgres(config *EmbeddedPostgresConfig) (*EmbeddedPostgres, e
 
 // startEmbeddedPostgresOnce performs a single launch attempt on a fresh port
 // and runtime directory.
-func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig) (*EmbeddedPostgres, error) {
+func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig, useKeptBinaries bool) (*EmbeddedPostgres, error) {
 	// Create unique runtime path and schema name
 	tempSchema := GenerateTempSchemaName()
 	runtimePath := filepath.Join(os.TempDir(), tempSchema)
@@ -135,6 +138,18 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig) (*EmbeddedPostgre
 		return nil, fmt.Errorf("failed to find available port: %w", err)
 	}
 
+	// Run from the injected binaries or the kept copy. With neither, let
+	// embedded-postgres unpack its archive into the runtime directory.
+	binDir := binariesPath
+	keptDir := extractedBinariesDir(config.Version)
+	if binDir == "" && useKeptBinaries && hasExtractedBinaries(keptDir) {
+		binDir = keptDir
+	}
+	unpack := binDir == ""
+	if unpack {
+		binDir = runtimePath
+	}
+
 	// Configure embedded postgres
 	pgConfig := embeddedpostgres.DefaultConfig().
 		Version(config.Version).
@@ -143,7 +158,7 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig) (*EmbeddedPostgre
 		Password(config.Password).
 		Port(uint32(port)).
 		RuntimePath(runtimePath).
-		BinariesPath(binariesPath).
+		BinariesPath(binDir).
 		DataPath(filepath.Join(runtimePath, "data")).
 		Logger(io.Discard). // Suppress embedded-postgres startup logs
 		StartParameters(map[string]string{
@@ -159,9 +174,12 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig) (*EmbeddedPostgre
 	// Create and start PostgreSQL instance
 	instance := embeddedpostgres.NewDatabase(pgConfig)
 	if err := instance.Start(); err != nil {
-		stopOrphanedPostmaster(runtimePath)
+		stopOrphanedPostmaster(binDir, runtimePath)
 		os.RemoveAll(runtimePath)
 		return nil, fmt.Errorf("failed to start embedded PostgreSQL: %w", err)
+	}
+	if unpack {
+		saveExtractedBinaries(runtimePath, keptDir)
 	}
 
 	// Build connection config
@@ -423,15 +441,12 @@ func installUntilFixpoint(names []string, install func(name string) error) map[s
 }
 
 // stopOrphanedPostmaster stops a postmaster that a failed launch may have left
-// running under runtimePath. When "pg_ctl start -w" gives up waiting, the
-// library returns an error but the server keeps running, and its own Stop
-// refuses to act because it never marked the instance as started. Best
-// effort: with no server running, pg_ctl stop fails fast and that is fine.
-func stopOrphanedPostmaster(runtimePath string) {
-	binDir := binariesPath
-	if binDir == "" {
-		binDir = runtimePath // embedded-postgres extracts the binaries here by default
-	}
+// running under runtimePath, using the pg_ctl in binDir. When "pg_ctl start -w"
+// gives up waiting, the library returns an error but the server keeps running,
+// and its own Stop refuses to act because it never marked the instance as
+// started. Best effort: with no server running, pg_ctl stop fails fast and that
+// is fine.
+func stopOrphanedPostmaster(binDir, runtimePath string) {
 	pgCtl := filepath.Join(binDir, "bin", "pg_ctl")
 	_ = exec.Command(pgCtl, "stop", "-w", "-m", "immediate", "-D", filepath.Join(runtimePath, "data")).Run()
 }

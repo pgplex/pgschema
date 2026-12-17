@@ -5,6 +5,7 @@ var (
 	FindAvailablePort            = &findAvailablePort
 	MapToEmbeddedPostgresVersion = mapToEmbeddedPostgresVersion
 	StopOrphanedPostmaster       = stopOrphanedPostmaster
+	ExtractedBinariesDir         = &extractedBinariesDir
 )
 
 // RuntimePath exposes the instance's runtime directory to tests.
