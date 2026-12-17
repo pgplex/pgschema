@@ -94,6 +94,13 @@ func ValidateSSLMode(mode string) error {
 	}
 }
 
+// maxInspectionConns caps the connections one schema inspection opens. The
+// inspector runs up to 11 queries at once, and without a cap each one opens its
+// own connection, which costs more than it saves when the server is nearby.
+// Over a slow link, four connections stay within a few percent of no cap, while
+// one or two are clearly slower.
+const maxInspectionConns = 4
+
 // GetIRFromDatabase gets the IR from a database with ignore configuration.
 // managedSchema is the logical schema this IR represents when it differs
 // from schemaName - the schema actually being connected to and introspected
@@ -120,6 +127,11 @@ func GetIRFromDatabase(host string, port int, db, user, password, sslmode, schem
 		return nil, err
 	}
 	defer conn.Close()
+
+	// Keep as many idle connections as open ones: the default of two would
+	// close and reopen connections between the inspector's query groups.
+	conn.SetMaxOpenConns(maxInspectionConns)
+	conn.SetMaxIdleConns(maxInspectionConns)
 
 	ctx := context.Background()
 
