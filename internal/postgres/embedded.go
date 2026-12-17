@@ -179,7 +179,8 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig, useKeptBinaries b
 		return nil, fmt.Errorf("failed to start embedded PostgreSQL: %w", err)
 	}
 	if unpack {
-		saveExtractedBinaries(runtimePath, keptDir)
+		// Having skipped the kept copy means that servers failed to start from it
+		saveExtractedBinaries(runtimePath, keptDir, !useKeptBinaries)
 	}
 
 	// Build connection config

@@ -6,6 +6,7 @@ var (
 	MapToEmbeddedPostgresVersion = mapToEmbeddedPostgresVersion
 	StopOrphanedPostmaster       = stopOrphanedPostmaster
 	ExtractedBinariesDir         = &extractedBinariesDir
+	BinariesPlatform             = binariesPlatform
 )
 
 // RuntimePath exposes the instance's runtime directory to tests.

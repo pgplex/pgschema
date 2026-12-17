@@ -173,7 +173,7 @@ func TestStartEmbeddedPostgres_ReusesUnpackedBinaries(t *testing.T) {
 }
 
 // TestStartEmbeddedPostgres_BrokenKeptBinaries expects a start to succeed even
-// when the kept binaries do not work.
+// when the kept binaries do not work, and to replace them for the next start.
 func TestStartEmbeddedPostgres_BrokenKeptBinaries(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
@@ -182,7 +182,46 @@ func TestStartEmbeddedPostgres_BrokenKeptBinaries(t *testing.T) {
 	dir := useKeptBinariesDir(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "bin"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bin", "pg_ctl"), []byte("broken"), 0o755))
+	require.True(t, startAndCheckUnpacked(t), "the broken copy should not be used")
+
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "neither the broken nor a temporary copy should be left behind")
+	require.False(t, startAndCheckUnpacked(t), "next start should use the replaced copy")
+}
+
+// TestStartEmbeddedPostgres_IncompleteKeptBinaries expects a directory without
+// binaries in it to be replaced by a usable copy.
+func TestStartEmbeddedPostgres_IncompleteKeptBinaries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	dir := useKeptBinariesDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "share"), 0o755))
 	require.True(t, startAndCheckUnpacked(t))
+	require.False(t, startAndCheckUnpacked(t), "next start should use the replaced copy")
+}
+
+// TestBinariesPlatform expects platforms whose binaries do not run on each
+// other's systems to get different names.
+func TestBinariesPlatform(t *testing.T) {
+	for _, tc := range []struct {
+		goos, goarch, machine string
+		alpine                bool
+		want                  string
+	}{
+		{goos: "darwin", goarch: "arm64", want: "darwin-arm64"},
+		{goos: "linux", goarch: "amd64", want: "linux-amd64"},
+		{goos: "linux", goarch: "amd64", alpine: true, want: "linux-amd64-alpine"},
+		{goos: "linux", goarch: "arm64", want: "linux-arm64"},
+		{goos: "linux", goarch: "arm", machine: "armv6l\n", want: "linux-armv6"},
+		{goos: "linux", goarch: "arm", machine: "armv7l\n", want: "linux-armv7"},
+		{goos: "linux", goarch: "arm", machine: "armv7l\n", alpine: true, want: "linux-armv7-alpine"},
+	} {
+		got := postgres.BinariesPlatform(tc.goos, tc.goarch, tc.alpine, func() string { return tc.machine })
+		require.Equal(t, tc.want, got)
+	}
 }
 
 // TestStartEmbeddedPostgres_CannotKeepBinaries expects a start to succeed when

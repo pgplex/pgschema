@@ -5,8 +5,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/pgplex/pgschema/internal/logger"
 )
@@ -23,12 +25,40 @@ var extractedBinariesDir = func(version PostgresVersion) string {
 	if err != nil {
 		return ""
 	}
+	_, err = os.Stat("/etc/alpine-release")
+	platform := binariesPlatform(runtime.GOOS, runtime.GOARCH, err == nil, func() string {
+		machine, _ := exec.Command("uname", "-m").Output()
+		return string(machine)
+	})
 	return filepath.Join(home, ".embedded-postgres-go",
-		fmt.Sprintf("pgschema-extracted-%s-%s-%s", runtime.GOOS, runtime.GOARCH, version))
+		fmt.Sprintf("pgschema-extracted-%s-%s", platform, version))
 }
 
-// hasExtractedBinaries reports whether dir holds unpacked binaries. A directory
-// that exists is complete, because saveExtractedBinaries renames it into place.
+// binariesPlatform names the platform that binaries are built for. Like
+// embedded-postgres, it tells apart the Linux builds that do not run on each
+// other's systems, which can share a home directory: Alpine (musl) and others,
+// and 32-bit ARM v6 and v7.
+func binariesPlatform(goos, goarch string, alpine bool, machine func() string) string {
+	platform := goos + "-" + goarch
+	if goos != "linux" {
+		return platform
+	}
+	if goarch == "arm" {
+		switch name := machine(); {
+		case strings.HasPrefix(name, "armv7"):
+			platform += "v7"
+		case strings.HasPrefix(name, "armv6"):
+			platform += "v6"
+		}
+	}
+	if alpine {
+		platform += "-alpine"
+	}
+	return platform
+}
+
+// hasExtractedBinaries reports whether dir holds unpacked binaries. They are
+// complete, because saveExtractedBinaries renames them into place.
 func hasExtractedBinaries(dir string) bool {
 	if dir == "" {
 		return false
@@ -38,41 +68,50 @@ func hasExtractedBinaries(dir string) bool {
 }
 
 // saveExtractedBinaries copies the binaries that embedded-postgres unpacked into
-// runtimePath to dir. Best effort: without the copy, the next start unpacks the
-// archive again.
-func saveExtractedBinaries(runtimePath, dir string) {
-	if dir == "" {
+// runtimePath to dir. An existing copy is kept unless replace is set, which is
+// for a copy that servers failed to start from. Best effort: without a copy, the
+// next start unpacks the archive again.
+func saveExtractedBinaries(runtimePath, dir string, replace bool) {
+	if dir == "" || (!replace && hasExtractedBinaries(dir)) {
 		return
 	}
-	if _, err := os.Stat(dir); err == nil {
-		return
-	}
-	if err := copyBinaries(runtimePath, dir); err != nil {
+	if err := copyBinaries(runtimePath, dir, replace); err != nil {
 		logger.Get().Debug("could not keep the unpacked PostgreSQL binaries", "dir", dir, "error", err)
 	}
 }
 
-func copyBinaries(runtimePath, dir string) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+func copyBinaries(runtimePath, dir string, replace bool) error {
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
 	// Copy to a temporary sibling and rename it, so that other processes only
-	// ever see a complete copy. If one of them got there first, the rename
-	// fails and its copy stays.
-	tmp, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+".tmp-")
+	// ever see a complete copy.
+	work, err := os.MkdirTemp(parent, filepath.Base(dir)+".tmp-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer os.RemoveAll(work)
+	fresh := filepath.Join(work, "new")
 	for _, name := range []string{"bin", "lib", "share"} {
-		if err := copyTree(filepath.Join(runtimePath, name), filepath.Join(tmp, name)); err != nil {
+		if err := copyTree(filepath.Join(runtimePath, name), filepath.Join(fresh, name)); err != nil {
 			return err
 		}
 	}
-	if err := os.Chmod(tmp, 0o755); err != nil {
+
+	// Another process may have saved its copy in the meantime
+	if !replace && hasExtractedBinaries(dir) {
+		return nil
+	}
+	old := filepath.Join(work, "old")
+	if err := os.Rename(dir, old); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return os.Rename(tmp, dir)
+	if err := os.Rename(fresh, dir); err != nil {
+		_ = os.Rename(old, dir) // put back what was there, if anything
+		return err
+	}
+	return nil
 }
 
 // copyTree copies a directory, keeping symlinks (os.CopyFS rejects them).
