@@ -303,11 +303,15 @@ func testPlanOutputs(t *testing.T, container *struct {
 		os.Setenv("PGSCHEMA_TEST_TIME", "1970-01-01T00:00:00Z")
 		defer os.Unsetenv("PGSCHEMA_TEST_TIME")
 	}
-	// Test SQL format
-	sqlFormattedOutput, err := generatePlanSQLFormatted(containerHost, portMapped, dbName, container.User, container.Password, "public", schemaFile)
+
+	// Build the plan once and render it in every format, as the plan command does
+	migrationPlan, err := generatePlan(containerHost, portMapped, dbName, container.User, container.Password, "public", schemaFile)
 	if err != nil {
-		t.Fatalf("Failed to generate plan SQL formatted output: %v", err)
+		t.Fatalf("Failed to generate plan: %v", err)
 	}
+
+	// Test SQL format
+	sqlFormattedOutput := migrationPlan.ToSQL(plan.SQLFormatRaw)
 
 	if *generate {
 		// Generate mode: write actual output to expected file
@@ -337,10 +341,7 @@ func testPlanOutputs(t *testing.T, container *struct {
 	}
 
 	// Test human-readable format
-	humanOutput, err := generatePlanHuman(containerHost, portMapped, dbName, container.User, container.Password, "public", schemaFile)
-	if err != nil {
-		t.Fatalf("Failed to generate plan human output: %v", err)
-	}
+	humanOutput := migrationPlan.HumanColored(false)
 
 	if *generate {
 		// Generate mode: write actual output to expected file
@@ -370,14 +371,14 @@ func testPlanOutputs(t *testing.T, container *struct {
 	}
 
 	// Test JSON format
-	jsonOutput, err := generatePlanJSON(containerHost, portMapped, dbName, container.User, container.Password, "public", schemaFile)
+	jsonOutput, err := migrationPlan.ToJSONWithDebug(false)
 	if err != nil {
 		t.Fatalf("Failed to generate plan JSON output: %v", err)
 	}
 
 	if *generate {
 		// Generate mode: write actual output to expected file
-		err := os.WriteFile(planJSONFile, []byte(jsonOutput), 0644)
+		err := os.WriteFile(planJSONFile, []byte(jsonOutput+"\n"), 0644)
 		if err != nil {
 			t.Fatalf("Failed to write expected JSON output file %s: %v", planJSONFile, err)
 		}
@@ -443,10 +444,9 @@ func applySchemaChanges(host string, port int, database, user, password, schema,
 	return apply.ApplyMigration(config, sharedEmbeddedPG)
 }
 
-// generatePlanOutput generates plan output by calling GeneratePlan directly with shared embedded postgres
-func generatePlanOutput(host string, port int, database, user, password, schema, schemaFile, outputFlag string, extraArgs ...string) (string, error) {
-	// Create plan configuration with shared embedded postgres for performance
-	config := &planCmd.PlanConfig{
+// generatePlan builds a migration plan by calling GeneratePlan directly with shared embedded postgres
+func generatePlan(host string, port int, database, user, password, schema, schemaFile string) (*plan.Plan, error) {
+	return planCmd.GeneratePlan(&planCmd.PlanConfig{
 		Host:            host,
 		Port:            port,
 		DB:              database,
@@ -455,63 +455,16 @@ func generatePlanOutput(host string, port int, database, user, password, schema,
 		Schema:          schema,
 		File:            schemaFile,
 		ApplicationName: "pgschema",
-	}
-
-	// Generate the plan (reuse shared embedded postgres for performance)
-	migrationPlan, err := planCmd.GeneratePlan(config, sharedEmbeddedPG)
-	if err != nil {
-		return "", err
-	}
-
-	// Format output based on the requested format
-	var output string
-	switch outputFlag {
-	case "--output-human":
-		// Check for --no-color in extraArgs
-		useColor := true
-		for _, arg := range extraArgs {
-			if arg == "--no-color" {
-				useColor = false
-				break
-			}
-		}
-		output = migrationPlan.HumanColored(useColor)
-	case "--output-json":
-		// Check for --debug in extraArgs
-		debug := false
-		for _, arg := range extraArgs {
-			if arg == "--debug" {
-				debug = true
-				break
-			}
-		}
-		jsonOutput, err := migrationPlan.ToJSONWithDebug(debug)
-		if err != nil {
-			return "", fmt.Errorf("failed to generate JSON output: %w", err)
-		}
-		output = jsonOutput + "\n"
-	case "--output-sql":
-		output = migrationPlan.ToSQL(plan.SQLFormatRaw)
-	default:
-		return "", fmt.Errorf("unknown output format: %s", outputFlag)
-	}
-
-	return output, nil
-}
-
-// generatePlanHuman generates plan human-readable output
-func generatePlanHuman(host string, port int, database, user, password, schema, schemaFile string) (string, error) {
-	return generatePlanOutput(host, port, database, user, password, schema, schemaFile, "--output-human", "--no-color")
-}
-
-// generatePlanJSON generates plan JSON output
-func generatePlanJSON(host string, port int, database, user, password, schema, schemaFile string) (string, error) {
-	return generatePlanOutput(host, port, database, user, password, schema, schemaFile, "--output-json")
+	}, sharedEmbeddedPG)
 }
 
 // generatePlanSQLFormatted generates plan SQL output
 func generatePlanSQLFormatted(host string, port int, database, user, password, schema, schemaFile string) (string, error) {
-	return generatePlanOutput(host, port, database, user, password, schema, schemaFile, "--output-sql")
+	migrationPlan, err := generatePlan(host, port, database, user, password, schema, schemaFile)
+	if err != nil {
+		return "", err
+	}
+	return migrationPlan.ToSQL(plan.SQLFormatRaw), nil
 }
 
 // matchesFilter checks if a relative path matches the given filter pattern
