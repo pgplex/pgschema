@@ -59,7 +59,13 @@ jobs:
             done
           done
 
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-test.yml
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -84,22 +90,6 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: "1.24"
-
-      # Restore-only: the cache-postgres job is the only writer of this cache.
-      - name: Restore embedded PostgreSQL binaries
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.embedded-postgres-go/*.txz
-          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: embedded-postgres-${{ runner.os }}-
-
-      - name: Run integration tests
-        run: go test -v ./...
 
       - name: Extract metadata
         id: meta
