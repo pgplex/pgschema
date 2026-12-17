@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -72,29 +71,6 @@ func TestPlanAndApply(t *testing.T) {
 
 	ctx := context.Background()
 	testDataRoot := "../testdata/diff"
-
-	// Start a single PostgreSQL container for all test cases
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
 
 	// Get test filter from environment variable
 	testFilter := os.Getenv("PGSCHEMA_TEST_FILTER")
@@ -177,11 +153,59 @@ func TestPlanAndApply(t *testing.T) {
 		t.Fatalf("No test cases found matching filter: %s", testFilter)
 	}
 
-	// Run all test cases using the shared container
+	conn, _, _, _, _, _ := testutil.ConnectToPostgres(t, sharedEmbeddedPG)
+	defer conn.Close()
+	majorVersion, err := testutil.GetMajorVersion(conn)
+	if err != nil {
+		t.Fatalf("Failed to detect PostgreSQL version: %v", err)
+	}
+
+	// Set a fixed timestamp in generate mode to ensure deterministic output
+	if *generate {
+		t.Setenv("PGSCHEMA_TEST_TIME", "1970-01-01T00:00:00Z")
+	}
+
+	// Run the test cases in parallel. Each one has a pair of servers to itself
+	// while it runs, because roles are shared by all databases of a server and
+	// a plan server holds one desired state at a time.
+	servers := make(chan *planAndApplyServers, planAndApplyWorkers)
+	for i := range planAndApplyWorkers {
+		s := &planAndApplyServers{}
+		if i == 0 {
+			s.planDB = sharedEmbeddedPG // already running
+		}
+		t.Cleanup(s.stop)
+		servers <- s
+	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			runPlanAndApplyTest(t, ctx, container, tc)
+			// If this version cannot run the test, ShouldSkipTest stops it here
+			testutil.ShouldSkipTest(t, tc.name, majorVersion)
+			t.Parallel()
+
+			s := <-servers
+			// Runs last, after the target server has been reset
+			t.Cleanup(func() { servers <- s })
+			runPlanAndApplyTest(t, ctx, s, tc)
 		})
+	}
+}
+
+// planAndApplyWorkers is the number of test cases that run at the same time.
+// It matches the CPU count of the CI runners; go test -parallel can lower it.
+const planAndApplyWorkers = 4
+
+// planAndApplyServers is the pair of servers used by one test case at a time.
+// The servers start on first use, so a filtered run starts only what it needs.
+type planAndApplyServers struct {
+	target testutil.SharedPostgres
+	planDB *postgres.EmbeddedPostgres
+}
+
+func (s *planAndApplyServers) stop() {
+	s.target.Stop()
+	if s.planDB != nil && s.planDB != sharedEmbeddedPG {
+		s.planDB.Stop()
 	}
 }
 
@@ -196,37 +220,11 @@ type testCase struct {
 }
 
 // runPlanAndApplyTest executes a single plan and apply test case with test-specific database
-func runPlanAndApplyTest(t *testing.T, ctx context.Context, container *struct {
-	Conn     *sql.DB
-	Host     string
-	Port     int
-	DBName   string
-	User     string
-	Password string
-}, tc testCase) {
-	// Detect PostgreSQL version and skip tests if needed
-	majorVersion, err := testutil.GetMajorVersion(container.Conn)
-	if err != nil {
-		t.Fatalf("Failed to detect PostgreSQL version: %v", err)
+func runPlanAndApplyTest(t *testing.T, ctx context.Context, servers *planAndApplyServers, tc testCase) {
+	if servers.planDB == nil {
+		servers.planDB = testutil.SetupPostgres(t)
 	}
-
-	// Check if this test should be skipped for this PostgreSQL version
-	// If skipped, ShouldSkipTest will call t.Skipf() and stop execution
-	testutil.ShouldSkipTest(t, tc.name, majorVersion)
-
-	containerHost := container.Host
-	portMapped := container.Port
-	// Create a unique database name for this test case (replace invalid chars)
-	dbName := "test_" + strings.ReplaceAll(strings.ReplaceAll(tc.name, "/", "_"), "-", "_")
-	// PostgreSQL identifiers are limited to 63 characters
-	if len(dbName) > 63 {
-		dbName = dbName[:63]
-	}
-
-	// Create test-specific database
-	if err := createDatabase(ctx, containerHost, portMapped, dbName); err != nil {
-		t.Fatalf("Failed to create test database %s: %v", dbName, err)
-	}
+	conn, host, port, dbName, user, password := servers.target.CreateDatabase(t)
 
 	// STEP 0: Execute optional setup.sql (for cross-schema setup, extension types, etc.)
 	if _, err := os.Stat(tc.setupFile); err == nil {
@@ -236,13 +234,13 @@ func runPlanAndApplyTest(t *testing.T, ctx context.Context, container *struct {
 		}
 		if len(strings.TrimSpace(string(setupContent))) > 0 {
 			// Execute setup.sql to target database
-			if err := executeSQL(ctx, containerHost, portMapped, dbName, string(setupContent)); err != nil {
+			if _, err := conn.ExecContext(ctx, string(setupContent)); err != nil {
 				t.Fatalf("Failed to execute setup.sql to target database: %v", err)
 			}
 
-			// Also execute setup.sql to shared embedded postgres instance
+			// Also execute setup.sql on the plan server
 			// This ensures both databases have the setup objects available
-			embeddedConn, _, _, _, _, _ := testutil.ConnectToPostgres(t, sharedEmbeddedPG)
+			embeddedConn, _, _, _, _, _ := testutil.ConnectToPostgres(t, servers.planDB)
 			defer embeddedConn.Close()
 			if _, err := embeddedConn.ExecContext(ctx, string(setupContent)); err != nil {
 				t.Fatalf("Failed to execute setup.sql to embedded postgres: %v", err)
@@ -258,7 +256,7 @@ func runPlanAndApplyTest(t *testing.T, ctx context.Context, container *struct {
 
 	// Execute old.sql if it has content
 	if len(strings.TrimSpace(string(oldContent))) > 0 {
-		if err := executeSQL(ctx, containerHost, portMapped, dbName, string(oldContent)); err != nil {
+		if _, err := conn.ExecContext(ctx, string(oldContent)); err != nil {
 			t.Fatalf("Failed to execute old.sql: %v", err)
 		}
 	}
@@ -266,17 +264,21 @@ func runPlanAndApplyTest(t *testing.T, ctx context.Context, container *struct {
 	// STEP 2: Test plan command with new.sql as target
 	// Note: setup.sql has already been executed to both databases in STEP 0,
 	// so we only need to use new.sql for plan and apply operations
-	testPlanOutputs(t, container, dbName, tc.newFile, tc.planSQLFile, tc.planJSONFile, tc.planTXTFile)
+	migrationPlan, err := generatePlan(host, port, dbName, user, password, "public", tc.newFile, servers.planDB)
+	if err != nil {
+		t.Fatalf("Failed to generate plan: %v", err)
+	}
+	testPlanOutputs(t, migrationPlan, tc.planSQLFile, tc.planJSONFile, tc.planTXTFile)
 
 	if !*generate {
 		// STEP 3: Apply the migration using apply command
-		err = applySchemaChanges(containerHost, portMapped, dbName, container.User, container.Password, "public", tc.newFile)
+		err = applySchemaChanges(host, port, dbName, user, password, "public", tc.newFile, servers.planDB)
 		if err != nil {
 			t.Fatalf("Failed to apply schema changes using pgschema apply: %v", err)
 		}
 
 		// STEP 4: Test idempotency - plan should produce no changes
-		secondPlanOutput, err := generatePlanSQLFormatted(containerHost, portMapped, dbName, container.User, container.Password, "public", tc.newFile)
+		secondPlanOutput, err := generatePlanSQLFormatted(host, port, dbName, user, password, "public", tc.newFile, servers.planDB)
 		if err != nil {
 			t.Fatalf("Failed to generate plan SQL for idempotency check: %v", err)
 		}
@@ -287,29 +289,9 @@ func runPlanAndApplyTest(t *testing.T, ctx context.Context, container *struct {
 	}
 }
 
-// testPlanOutputs tests all plan output formats against expected files
-func testPlanOutputs(t *testing.T, container *struct {
-	Conn     *sql.DB
-	Host     string
-	Port     int
-	DBName   string
-	User     string
-	Password string
-}, dbName, schemaFile, planSQLFile, planJSONFile, planTXTFile string) {
-	containerHost := container.Host
-	portMapped := container.Port
-	// Set fixed timestamp for generate mode to ensure deterministic output
-	if *generate {
-		os.Setenv("PGSCHEMA_TEST_TIME", "1970-01-01T00:00:00Z")
-		defer os.Unsetenv("PGSCHEMA_TEST_TIME")
-	}
-
-	// Build the plan once and render it in every format, as the plan command does
-	migrationPlan, err := generatePlan(containerHost, portMapped, dbName, container.User, container.Password, "public", schemaFile)
-	if err != nil {
-		t.Fatalf("Failed to generate plan: %v", err)
-	}
-
+// testPlanOutputs renders the plan in every output format, as the plan command
+// does, and compares each with its expected file
+func testPlanOutputs(t *testing.T, migrationPlan *plan.Plan, planSQLFile, planJSONFile, planTXTFile string) {
 	// Test SQL format
 	sqlFormattedOutput := migrationPlan.ToSQL(plan.SQLFormatRaw)
 
@@ -423,7 +405,7 @@ func testPlanOutputs(t *testing.T, container *struct {
 }
 
 // applySchemaChanges applies schema changes using the ApplyMigration API directly
-func applySchemaChanges(host string, port int, database, user, password, schema, schemaFile string) error {
+func applySchemaChanges(host string, port int, database, user, password, schema, schemaFile string, provider postgres.DesiredStateProvider) error {
 	// Create apply configuration
 	config := &apply.ApplyConfig{
 		Host:            host,
@@ -440,12 +422,12 @@ func applySchemaChanges(host string, port int, database, user, password, schema,
 		ApplicationName: "pgschema",
 	}
 
-	// Call ApplyMigration API directly with shared embedded postgres
-	return apply.ApplyMigration(config, sharedEmbeddedPG)
+	// Call ApplyMigration API directly
+	return apply.ApplyMigration(config, provider)
 }
 
-// generatePlan builds a migration plan by calling GeneratePlan directly with shared embedded postgres
-func generatePlan(host string, port int, database, user, password, schema, schemaFile string) (*plan.Plan, error) {
+// generatePlan builds a migration plan by calling GeneratePlan directly
+func generatePlan(host string, port int, database, user, password, schema, schemaFile string, provider postgres.DesiredStateProvider) (*plan.Plan, error) {
 	return planCmd.GeneratePlan(&planCmd.PlanConfig{
 		Host:            host,
 		Port:            port,
@@ -455,55 +437,16 @@ func generatePlan(host string, port int, database, user, password, schema, schem
 		Schema:          schema,
 		File:            schemaFile,
 		ApplicationName: "pgschema",
-	}, sharedEmbeddedPG)
+	}, provider)
 }
 
 // generatePlanSQLFormatted generates plan SQL output
-func generatePlanSQLFormatted(host string, port int, database, user, password, schema, schemaFile string) (string, error) {
-	migrationPlan, err := generatePlan(host, port, database, user, password, schema, schemaFile)
+func generatePlanSQLFormatted(host string, port int, database, user, password, schema, schemaFile string, provider postgres.DesiredStateProvider) (string, error) {
+	migrationPlan, err := generatePlan(host, port, database, user, password, schema, schemaFile, provider)
 	if err != nil {
 		return "", err
 	}
 	return migrationPlan.ToSQL(plan.SQLFormatRaw), nil
-}
-
-// matchesFilter checks if a relative path matches the given filter pattern
-// createDatabase creates a test-specific database using the shared container
-func createDatabase(ctx context.Context, host string, port int, dbName string) error {
-	// Connect to postgres database to create the test database
-	dsn := fmt.Sprintf("postgres://testuser:testpass@%s:%d/postgres?sslmode=disable", host, port)
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return fmt.Errorf("failed to connect to postgres database: %v", err)
-	}
-	defer db.Close()
-
-	// Create the test database
-	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE %s", dbName))
-	if err != nil {
-		return fmt.Errorf("failed to create database %s: %v", dbName, err)
-	}
-
-	return nil
-}
-
-// executeSQL executes SQL statements in the specified database
-func executeSQL(ctx context.Context, host string, port int, dbName string, sqlContent string) error {
-	// Connect to the specific test database
-	dsn := fmt.Sprintf("postgres://testuser:testpass@%s:%d/%s?sslmode=disable", host, port, dbName)
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return fmt.Errorf("failed to connect to database %s: %v", dbName, err)
-	}
-	defer db.Close()
-
-	// Execute the SQL
-	_, err = db.ExecContext(ctx, sqlContent)
-	if err != nil {
-		return fmt.Errorf("failed to execute SQL in database %s: %v", dbName, err)
-	}
-
-	return nil
 }
 
 // matchesFilter checks if a relative path matches the given filter pattern

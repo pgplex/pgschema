@@ -49,11 +49,11 @@ func TestIssue449RepeatPlanIdempotency(t *testing.T) {
 			t.Fatalf("Failed to write desired state file: %v", err)
 		}
 
-		if err := applySchemaChanges(host, port, dbname, user, password, schema, desiredStateFile); err != nil {
+		if err := applySchemaChanges(host, port, dbname, user, password, schema, desiredStateFile, sharedEmbeddedPG); err != nil {
 			t.Fatalf("Failed to apply desired state: %v", err)
 		}
 
-		replanOutput, err := generatePlanSQLFormatted(host, port, dbname, user, password, schema, desiredStateFile)
+		replanOutput, err := generatePlanSQLFormatted(host, port, dbname, user, password, schema, desiredStateFile, sharedEmbeddedPG)
 		if err != nil {
 			t.Fatalf("Failed to generate repeat plan: %v", err)
 		}
