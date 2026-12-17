@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/plan"
-	"github.com/pgplex/pgschema/testutil"
 )
 
 // TestDumpCommand_Issue580MultiFileIncludeOrder verifies that the \i include
@@ -28,11 +27,7 @@ func TestDumpCommand_Issue580MultiFileIncludeOrder(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	ctx := context.Background()
 	setup := `
@@ -175,10 +170,7 @@ func TestDumpCommand_MultiFileForeignKeyOrder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 
 	const setup = `
@@ -268,12 +260,7 @@ COMMENT ON TABLE records IS 'Records with circular references';
 				Host: host, Port: port, DB: dbname, User: user, Password: password,
 				Schema: "public", SSLMode: "disable", File: mainPath,
 			}
-			provider, err := plan.CreateDesiredStateProvider(planConfig)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer provider.Stop()
-			migrationPlan, err := plan.GeneratePlan(planConfig, provider)
+			migrationPlan, err := plan.GeneratePlan(planConfig, sharedPlanDB.Server(t))
 			if err != nil {
 				t.Fatalf("Follow-up plan failed: %v", err)
 			}
@@ -333,10 +320,7 @@ func TestDumpCommand_MultiFileConstraintComments(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 
 	const setup = `
@@ -415,12 +399,7 @@ COMMENT ON CONSTRAINT orders_event_fk ON orders IS 'deferred foreign key';
 				Host: host, Port: port, DB: dbname, User: user, Password: password,
 				Schema: "public", SSLMode: "disable", File: mainPath,
 			}
-			provider, err := plan.CreateDesiredStateProvider(planConfig)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer provider.Stop()
-			migrationPlan, err := plan.GeneratePlan(planConfig, provider)
+			migrationPlan, err := plan.GeneratePlan(planConfig, sharedPlanDB.Server(t))
 			if err != nil {
 				t.Fatalf("Follow-up plan failed: %v", err)
 			}

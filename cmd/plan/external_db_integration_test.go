@@ -20,17 +20,9 @@ func TestExternalDatabase_BasicFunctionality(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 
-	// Setup: Create two embedded postgres instances
-	// One serves as "target" database, one serves as "external plan" database
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-
-	externalPlanDB := testutil.SetupPostgres(t)
-	defer externalPlanDB.Stop()
-
-	// Get connection details
-	targetHost, targetPort, targetDatabase, targetUser, targetPassword := targetDB.GetConnectionDetails()
-	planHost, planPort, planDatabase, planUser, planPassword := externalPlanDB.GetConnectionDetails()
+	// One server hosts the "target" database, the other the "external plan" database
+	_, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
+	_, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 
 	// Create test schema file
 	schemaSQL := `
@@ -98,10 +90,7 @@ func TestExternalDatabase_VersionMismatch(t *testing.T) {
 
 	// This test would require two different PostgreSQL versions, which is complex to setup
 	// For now, we just verify that version detection works
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-
-	targetHost, targetPort, targetDatabase, targetUser, targetPassword := targetDB.GetConnectionDetails()
+	_, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
 
 	// Detect version from target database
 	pgVersion, _, err := postgres.DetectPostgresVersionAndExtensionsFromDB(
@@ -128,22 +117,14 @@ func TestExternalDatabase_ExtensionSchemaMismatch(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-
-	externalPlanDB := testutil.SetupPostgres(t)
-	defer externalPlanDB.Stop()
-
 	// Install citext into schema "exts" on the target, but "public" on the plan database
-	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := testutil.ConnectToPostgres(t, targetDB)
-	defer targetConn.Close()
+	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
 	_, err := targetConn.Exec("CREATE SCHEMA exts")
 	require.NoError(t, err)
 	_, err = targetConn.Exec("CREATE EXTENSION citext SCHEMA exts")
 	require.NoError(t, err)
 
-	planConn, planHost, planPort, planDatabase, planUser, planPassword := testutil.ConnectToPostgres(t, externalPlanDB)
-	defer planConn.Close()
+	planConn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 	_, err = planConn.Exec("CREATE EXTENSION citext SCHEMA public")
 	require.NoError(t, err)
 
@@ -187,15 +168,9 @@ func TestExternalDatabase_CleanupOnError(t *testing.T) {
 	}
 
 	// Setup external plan database
-	externalPlanDB := testutil.SetupPostgres(t)
-	defer externalPlanDB.Stop()
-
-	planHost, planPort, planDatabase, planUser, planPassword := externalPlanDB.GetConnectionDetails()
+	conn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 
 	// Detect the actual major version from the embedded database
-	conn, _, _, _, _, _ := testutil.ConnectToPostgres(t, externalPlanDB)
-	defer conn.Close()
-
 	majorVersion, err := testutil.GetMajorVersion(conn)
 	require.NoError(t, err, "should detect PostgreSQL major version")
 
@@ -241,15 +216,9 @@ func TestExternalDatabase_SchemaIsolation(t *testing.T) {
 	}
 
 	// Setup external plan database
-	externalPlanDB := testutil.SetupPostgres(t)
-	defer externalPlanDB.Stop()
-
-	planHost, planPort, planDatabase, planUser, planPassword := externalPlanDB.GetConnectionDetails()
+	conn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 
 	// Detect the actual major version from the embedded database
-	conn, _, _, _, _, _ := testutil.ConnectToPostgres(t, externalPlanDB)
-	defer conn.Close()
-
 	majorVersion, err := testutil.GetMajorVersion(conn)
 	require.NoError(t, err, "should detect PostgreSQL major version")
 
@@ -294,13 +263,7 @@ func TestExternalDatabase_ExtensionOperatorInPublicPlansClean(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-	planDB := testutil.SetupPostgres(t)
-	defer planDB.Stop()
-
-	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := testutil.ConnectToPostgres(t, targetDB)
-	defer targetConn.Close()
+	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
 	// Operators pgschema does not manage, present on both databases:
 	//   - public.+(integer, integer) duplicates pg_catalog's and is reachable
 	//     only qualified: a fully shadowed name, kept as OPERATOR(public.+).
@@ -337,8 +300,7 @@ CREATE MATERIALIZED VIEW mv AS SELECT id, h -> 'a' AS ha FROM t;
 	_, err := targetConn.Exec(setupSQL + schemaSQL)
 	require.NoError(t, err)
 
-	planConn, planHost, planPort, planDatabase, planUser, planPassword := testutil.ConnectToPostgres(t, planDB)
-	defer planConn.Close()
+	planConn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 	_, err = planConn.Exec(setupSQL)
 	require.NoError(t, err)
 

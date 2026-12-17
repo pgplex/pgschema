@@ -14,8 +14,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-
-	"github.com/pgplex/pgschema/testutil"
 )
 
 const qualifySchemaSetupSQL = `
@@ -51,11 +49,7 @@ func TestDumpCommand_QualifySchemaTypeReferences(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	if _, err := conn.ExecContext(context.Background(), qualifySchemaSetupSQL); err != nil {
 		t.Fatalf("Failed to set up schema: %v", err)

@@ -17,7 +17,6 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/util"
-	"github.com/pgplex/pgschema/testutil"
 )
 
 // TestDumpCommand_PermissionSuite verifies that pgschema handles permission errors properly
@@ -29,11 +28,8 @@ func TestDumpCommand_PermissionSuite(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Start single PostgreSQL container for all permission tests
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Connection used to create the databases and roles of the permission tests
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	// Create container struct to match old API for minimal changes
 	container := &struct {

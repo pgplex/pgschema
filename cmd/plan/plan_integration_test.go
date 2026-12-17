@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	internalplan "github.com/pgplex/pgschema/internal/plan"
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
@@ -22,11 +21,8 @@ func TestPlanCommand_DatabaseIntegration(t *testing.T) {
 	ctx := context.Background()
 	var err error
 
-	// Start PostgreSQL container
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create a database for this test
+	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
 
 	// Create container struct to match old API for minimal changes
 	container := &struct {
@@ -137,11 +133,8 @@ func TestPlanCommand_OutputFormats(t *testing.T) {
 	ctx := context.Background()
 	var err error
 
-	// Start PostgreSQL container
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create a database for this test
+	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
 
 	// Create container struct to match old API for minimal changes
 	container := &struct {
@@ -250,11 +243,8 @@ func TestPlanCommand_SchemaFiltering(t *testing.T) {
 	ctx := context.Background()
 	var err error
 
-	// Start PostgreSQL container
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create a database for this test
+	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
 
 	// Create container struct to match old API for minimal changes
 	container := &struct {
@@ -361,11 +351,8 @@ func TestPlanCommand_EmptyDatabase(t *testing.T) {
 
 	var err error
 
-	// Start PostgreSQL container with empty database
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	// Create an empty database for this test
+	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
 
 	// Create container struct to match old API for minimal changes
 	container := &struct {

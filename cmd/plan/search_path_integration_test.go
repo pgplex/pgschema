@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/dump"
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -14,10 +13,7 @@ func TestPlan_EmptySearchPathEntries(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	target := testutil.SetupPostgres(t)
-	defer target.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, target)
-	defer db.Close()
+	db, host, port, name, user, password := sharedTarget.CreateDatabase(t)
 	_, err := db.ExecContext(context.Background(), `
 		CREATE SCHEMA extensions;
 		CREATE FUNCTION public.demo_fn() RETURNS integer

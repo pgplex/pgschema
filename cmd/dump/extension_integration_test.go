@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/ir"
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,10 +15,7 @@ func TestDumpExtensionMembers(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	pg := testutil.SetupPostgres(t)
-	defer pg.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, pg)
-	defer db.Close()
+	db, host, port, name, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 	// Catalog inspection and view creation do not execute pg_stat_statements,
 	// so the bundled extension needs no shared_preload_libraries modification.
@@ -59,10 +55,7 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	pg := testutil.SetupPostgres(t)
-	defer pg.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, pg)
-	defer db.Close()
+	db, host, port, name, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 	_, err := db.ExecContext(ctx, `
 		CREATE ROLE extension_reader;
@@ -124,10 +117,7 @@ func TestDumpExtensionPartitionOverrides(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	pg := testutil.SetupPostgres(t)
-	defer pg.Stop()
-	db, host, port, name, user, password := testutil.ConnectToPostgres(t, pg)
-	defer db.Close()
+	db, host, port, name, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 	_, err := db.ExecContext(ctx, `CREATE SCHEMA extension595; CREATE EXTENSION hstore SCHEMA extension595;`)
 	require.NoError(t, err)

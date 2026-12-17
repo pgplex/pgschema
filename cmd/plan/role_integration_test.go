@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,10 +24,7 @@ func TestEmbeddedPlanDB_StubsReferencedRoles(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, targetDB)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
 
 	// Every role-bearing statement dump can emit: object GRANT, column GRANT,
 	// policy TO, and ALTER DEFAULT PRIVILEGES with both a grantor and a grantee.

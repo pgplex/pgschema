@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,11 +12,7 @@ func TestDumpCommand_Issue732IdentitySequenceOptions(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	pg := testutil.SetupPostgres(t)
-	defer pg.Stop()
-
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, pg)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	ctx := context.Background()
 	const setup = `

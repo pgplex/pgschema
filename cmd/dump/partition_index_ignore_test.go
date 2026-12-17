@@ -8,17 +8,13 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/internal/include"
-	"github.com/pgplex/pgschema/testutil"
 )
 
 func TestDumpCommand_IgnoredPartitionIndexes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	source := testutil.SetupPostgres(t)
-	defer source.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, source)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	const setup = `
 CREATE TABLE events (bucket int, id int) PARTITION BY RANGE (bucket);
@@ -153,10 +149,7 @@ func TestDumpCommand_IgnoredConstraintIndexDescendant(t *testing.T) {
 	if err := os.WriteFile("pgschema.toml", []byte("[ignore]\ntables = [\"events_leaf\"]\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	source := testutil.SetupPostgres(t)
-	defer source.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, source)
-	defer conn.Close()
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 	const setup = `
 CREATE TABLE events (bucket int, id int) PARTITION BY RANGE (bucket);
 CREATE TABLE events_mid PARTITION OF events FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (id);

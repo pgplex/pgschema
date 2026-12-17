@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/ir"
-	"github.com/pgplex/pgschema/testutil"
 )
 
 // TestAggregateIdentityArgsQuotedSchema verifies that an aggregate over a
@@ -19,11 +18,7 @@ func TestAggregateIdentityArgsQuotedSchema(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-
-	conn, _, _, _, _, _ := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
+	conn, _, _, _, _, _ := sharedPG.CreateDatabase(t)
 
 	ctx := context.Background()
 	setup := `
