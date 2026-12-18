@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pgplex/pgschema/internal/logger"
 	"github.com/pgplex/pgschema/ir"
 )
@@ -20,10 +22,14 @@ type ConnectionConfig struct {
 	User            string
 	Password        string
 	SSLMode         string
+	SSLCert         string
+	SSLKey          string
+	SSLRootCert     string
 	ApplicationName string
 }
 
-// Connect establishes a database connection using the provided configuration
+// Connect uses the supplied password and certificate paths, including empty
+// values. Call WithTargetEnv first to inherit target credential defaults.
 func Connect(config *ConnectionConfig) (*sql.DB, error) {
 	log := logger.Get()
 
@@ -36,12 +42,15 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 		"application_name", config.ApplicationName,
 	)
 
-	dsn := buildDSN(config)
-	conn, err := sql.Open("pgx", dsn)
+	parsed, err := pgx.ParseConfig(buildDSN(config))
 	if err != nil {
-		log.Debug("Database connection failed", "error", err)
-		return nil, fmt.Errorf("failed to connect to database: %w", err)
+		// pgx includes the DSN in parse errors, even for credential file errors.
+		if parseErr, ok := err.(*pgconn.ParseConfigError); ok {
+			parseErr.ConnString = "[redacted]"
+		}
+		return nil, fmt.Errorf("invalid database connection: %w", err)
 	}
+	conn := stdlib.OpenDB(*parsed)
 
 	// Test the connection with a timeout to fail fast if the database is unreachable
 	pingCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -58,23 +67,29 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 
 // buildDSN constructs a PostgreSQL connection string from connection parameters
 func buildDSN(config *ConnectionConfig) string {
-	var parts []string
-
-	parts = append(parts, fmt.Sprintf("host=%s", config.Host))
-	parts = append(parts, fmt.Sprintf("port=%d", config.Port))
-	parts = append(parts, fmt.Sprintf("dbname=%s", config.Database))
-	parts = append(parts, fmt.Sprintf("user=%s", config.User))
-
-	if config.Password != "" {
-		parts = append(parts, fmt.Sprintf("password=%s", config.Password))
+	quote := func(value string) string {
+		value = strings.ReplaceAll(value, "\\", "\\\\")
+		return "'" + strings.ReplaceAll(value, "'", "\\'") + "'"
 	}
-
-	if config.SSLMode != "" {
-		parts = append(parts, fmt.Sprintf("sslmode=%s", config.SSLMode))
+	mode := config.SSLMode
+	if mode == "" {
+		mode = "prefer"
 	}
-
+	// Explicit empty values mask target PG* credentials when pgx parses a
+	// separate plan database connection in the same process.
+	parts := []string{
+		"host=" + quote(config.Host),
+		fmt.Sprintf("port=%d", config.Port),
+		"dbname=" + quote(config.Database),
+		"user=" + quote(config.User),
+		"password=" + quote(config.Password),
+		"sslmode=" + quote(mode),
+		"sslcert=" + quote(config.SSLCert),
+		"sslkey=" + quote(config.SSLKey),
+		"sslrootcert=" + quote(config.SSLRootCert),
+	}
 	if config.ApplicationName != "" {
-		parts = append(parts, fmt.Sprintf("application_name=%s", config.ApplicationName))
+		parts = append(parts, "application_name="+quote(config.ApplicationName))
 	}
 
 	// Set connect_timeout to fail fast if the database is unreachable.
@@ -107,12 +122,8 @@ const maxInspectionConns = 4
 // (see Inspector.SetManagedSchema). Pass "" when they're the same, which is
 // every caller except the desired-state/temp-schema comparison path.
 func GetIRFromDatabase(host string, port int, db, user, password, sslmode, schemaName, applicationName string, ignoreConfig *ir.IgnoreConfig, managedSchema string) (*ir.IR, error) {
-	if sslmode == "" {
-		sslmode = "prefer"
-	}
-
 	// Build database connection
-	config := &ConnectionConfig{
+	config := ConnectionConfig{
 		Host:            host,
 		Port:            port,
 		Database:        db,
@@ -120,8 +131,13 @@ func GetIRFromDatabase(host string, port int, db, user, password, sslmode, schem
 		Password:        password,
 		SSLMode:         sslmode,
 		ApplicationName: applicationName,
-	}
+	}.WithTargetEnv()
 
+	return GetIRFromConnection(&config, schemaName, ignoreConfig, managedSchema)
+}
+
+// GetIRFromConnection inspects a database using the complete connection configuration.
+func GetIRFromConnection(config *ConnectionConfig, schemaName string, ignoreConfig *ir.IgnoreConfig, managedSchema string) (*ir.IR, error) {
 	conn, err := Connect(config)
 	if err != nil {
 		return nil, err

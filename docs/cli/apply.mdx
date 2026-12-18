@@ -118,8 +118,18 @@ pgschema apply --host localhost --db myapp --user postgres --password mypassword
   SSL mode for database connection (env: PGSSLMODE)
 
   Valid values: `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`
+</ParamField>
 
-  For `verify-ca` and `verify-full` modes, you can configure certificate paths using standard PostgreSQL environment variables (`PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY`).
+<ParamField path="--sslcert" type="string">
+  Client certificate path, used with `--sslkey` (env: PGSSLCERT)
+</ParamField>
+
+<ParamField path="--sslkey" type="string">
+  Client private key path (env: PGSSLKEY)
+</ParamField>
+
+<ParamField path="--sslrootcert" type="string">
+  Root CA certificate for verifying the server (env: PGSSLROOTCERT)
 </ParamField>
 
 <ParamField path="--schema" type="string" default="public">

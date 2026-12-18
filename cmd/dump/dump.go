@@ -35,8 +35,11 @@ type DumpConfig struct {
 	MultiFile     bool
 	File          string
 	NoComments    bool
-	SSLMode       string
 	QualifySchema bool
+	SSLMode       string
+
+	// TargetConnection replaces all flat target connection fields when set.
+	TargetConnection *util.ConnectionConfig
 }
 
 var DumpCmd = &cobra.Command{
@@ -60,6 +63,7 @@ func init() {
 	DumpCmd.Flags().BoolVar(&noComments, "no-comments", false, "Do not output object comment headers")
 	DumpCmd.Flags().BoolVar(&qualifySchema, "qualify-schema", false, "Always schema-qualify object identifiers and type references in the dump, even for the target schema (function/procedure parameter and return types are not yet qualified)")
 	DumpCmd.Flags().StringVar(&sslmode, "sslmode", "prefer", "SSL mode for database connection (disable, allow, prefer, require, verify-ca, verify-full) (env: PGSSLMODE)")
+	util.AddCertificateFlags(DumpCmd, "", "PG")
 }
 
 // ExecuteDump executes the dump operation with the given configuration
@@ -79,7 +83,20 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 	ignoreConfig := projectConfig.Ignore
 
 	// Get IR from database using the shared utility
-	schemaIR, err := util.GetIRFromDatabase(config.Host, config.Port, config.DB, config.User, config.Password, config.SSLMode, config.Schema, "pgschema", ignoreConfig, "")
+	target := config.TargetConnection
+	if target == nil {
+		resolved := util.ConnectionConfig{
+			Host:            config.Host,
+			Port:            config.Port,
+			Database:        config.DB,
+			User:            config.User,
+			Password:        config.Password,
+			SSLMode:         config.SSLMode,
+			ApplicationName: "pgschema",
+		}.WithTargetEnv()
+		target = &resolved
+	}
+	schemaIR, err := util.GetIRFromConnection(target, config.Schema, ignoreConfig, "")
 	if err != nil {
 		return "", fmt.Errorf("failed to get database schema: %w", err)
 	}
@@ -108,40 +125,25 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 }
 
 func runDump(cmd *cobra.Command, args []string) error {
-	// Derive final password: use flag if provided, otherwise check environment variable
-	finalPassword := password
-	if finalPassword == "" {
-		if envPassword := os.Getenv("PGPASSWORD"); envPassword != "" {
-			finalPassword = envPassword
-		}
-	}
-
-	// Derive final sslmode: use flag if explicitly set, otherwise check environment variable
-	finalSSLMode := sslmode
-	if cmd == nil || !cmd.Flags().Changed("sslmode") {
-		if envSSLMode := os.Getenv("PGSSLMODE"); envSSLMode != "" {
-			finalSSLMode = envSSLMode
-		}
-	}
-
-	// Validate sslmode
-	if err := util.ValidateSSLMode(finalSSLMode); err != nil {
+	target, err := util.TargetFromFlags(cmd, util.ConnectionConfig{
+		Host:            host,
+		Port:            port,
+		Database:        db,
+		User:            user,
+		Password:        password,
+		SSLMode:         sslmode,
+		ApplicationName: "pgschema",
+	})
+	if err != nil {
 		return err
 	}
-
-	// Create config from command-line flags
 	config := &DumpConfig{
-		Host:          host,
-		Port:          port,
-		DB:            db,
-		User:          user,
-		Password:      finalPassword,
-		Schema:        schema,
-		MultiFile:     multiFile,
-		File:          file,
-		NoComments:    noComments,
-		SSLMode:       finalSSLMode,
-		QualifySchema: qualifySchema,
+		TargetConnection: target,
+		Schema:           schema,
+		MultiFile:        multiFile,
+		File:             file,
+		NoComments:       noComments,
+		QualifySchema:    qualifySchema,
 	}
 
 	// Execute dump

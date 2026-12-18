@@ -73,6 +73,8 @@ func init() {
 
 	// SSL mode flag
 	PlanCmd.Flags().StringVar(&planSSLMode, "sslmode", "prefer", "SSL mode for database connection (disable, allow, prefer, require, verify-ca, verify-full) (env: PGSSLMODE)")
+	util.AddCertificateFlags(PlanCmd, "", "PG")
+	util.AddCertificateFlags(PlanCmd, "plan-", "PGSCHEMA_PLAN_")
 
 	// Output flags
 	PlanCmd.Flags().StringVar(&outputHuman, "output-human", "", "Output human-readable format to stdout or file path")
@@ -84,66 +86,35 @@ func init() {
 }
 
 func runPlan(cmd *cobra.Command, args []string) error {
-	// Apply environment variables to plan database flags
-	util.ApplyPlanDBEnvVars(cmd, &planDBHost, &planDBDatabase, &planDBUser, &planDBPassword, &planDBPort, &planDBSSLMode)
-
-	// Validate plan database flags if plan-host is provided
-	if err := util.ValidatePlanDBFlags(planDBHost, planDBDatabase, planDBUser); err != nil {
-		return err
-	}
-
-	// Derive final password: use provided password or check environment variable
-	finalPassword := planPassword
-	if finalPassword == "" {
-		if envPassword := os.Getenv("PGPASSWORD"); envPassword != "" {
-			finalPassword = envPassword
-		}
-	}
-
-	// Derive final sslmode: use flag if explicitly set, otherwise check environment variable
-	finalSSLMode := planSSLMode
-	if cmd == nil || !cmd.Flags().Changed("sslmode") {
-		if envSSLMode := os.Getenv("PGSSLMODE"); envSSLMode != "" {
-			finalSSLMode = envSSLMode
-		}
-	}
-
-	// Derive final plan database password
-	finalPlanPassword := planDBPassword
-	if finalPlanPassword == "" {
-		if envPassword := os.Getenv("PGSCHEMA_PLAN_PASSWORD"); envPassword != "" {
-			finalPlanPassword = envPassword
-		}
-	}
-
-	// Validate sslmode values
-	if err := util.ValidateSSLMode(finalSSLMode); err != nil {
-		return err
-	}
-	if planDBHost != "" {
-		if err := util.ValidateSSLMode(planDBSSLMode); err != nil {
-			return fmt.Errorf("plan database: %w", err)
-		}
-	}
-
-	// Create plan configuration
-	config := &PlanConfig{
+	target, err := util.TargetFromFlags(cmd, util.ConnectionConfig{
 		Host:            planHost,
 		Port:            planPort,
-		DB:              planDB,
+		Database:        planDB,
 		User:            planUser,
-		Password:        finalPassword,
-		Schema:          planSchema,
-		File:            planFile,
+		Password:        planPassword,
+		SSLMode:         planSSLMode,
 		ApplicationName: "pgschema",
-		SSLMode:         finalSSLMode,
-		// Plan database configuration
-		PlanDBHost:     planDBHost,
-		PlanDBPort:     planDBPort,
-		PlanDBDatabase: planDBDatabase,
-		PlanDBUser:     planDBUser,
-		PlanDBPassword: finalPlanPassword,
-		PlanDBSSLMode:  planDBSSLMode,
+	})
+	if err != nil {
+		return err
+	}
+	config := &PlanConfig{
+		TargetConnection: target,
+		ApplicationName:  target.ApplicationName,
+		Schema:           planSchema,
+		File:             planFile,
+	}
+	config.PlanDBConnection, err = util.PlanDBFromFlags(cmd, util.ConnectionConfig{
+		Host:            planDBHost,
+		Port:            planDBPort,
+		Database:        planDBDatabase,
+		User:            planDBUser,
+		Password:        planDBPassword,
+		SSLMode:         planDBSSLMode,
+		ApplicationName: target.ApplicationName,
+	})
+	if err != nil {
+		return err
 	}
 
 	// Create desired state provider (embedded postgres or external database)
@@ -185,14 +156,52 @@ type PlanConfig struct {
 	Schema          string
 	File            string
 	ApplicationName string
+	SSLMode         string
+
+	// TargetConnection replaces all flat target connection fields when set.
+	TargetConnection *util.ConnectionConfig
+
 	// Plan database configuration (optional - for external database)
 	PlanDBHost     string
 	PlanDBPort     int
 	PlanDBDatabase string
 	PlanDBUser     string
 	PlanDBPassword string
-	SSLMode        string
 	PlanDBSSLMode  string
+
+	// PlanDBConnection replaces all flat external plan database fields when set.
+	PlanDBConnection *util.ConnectionConfig
+}
+
+// TargetConfig returns a copy so callers can safely reuse their configuration.
+func (c *PlanConfig) TargetConfig() util.ConnectionConfig {
+	if c.TargetConnection != nil {
+		return *c.TargetConnection
+	}
+	return util.ConnectionConfig{
+		Host:            c.Host,
+		Port:            c.Port,
+		Database:        c.DB,
+		User:            c.User,
+		Password:        c.Password,
+		SSLMode:         c.SSLMode,
+		ApplicationName: c.ApplicationName,
+	}.WithTargetEnv()
+}
+
+func (c *PlanConfig) externalConnection() (util.ConnectionConfig, bool) {
+	if c.PlanDBConnection != nil {
+		return *c.PlanDBConnection, true
+	}
+	return util.ConnectionConfig{
+		Host:            c.PlanDBHost,
+		Port:            c.PlanDBPort,
+		Database:        c.PlanDBDatabase,
+		User:            c.PlanDBUser,
+		Password:        c.PlanDBPassword,
+		SSLMode:         c.PlanDBSSLMode,
+		ApplicationName: c.ApplicationName,
+	}, c.PlanDBHost != ""
 }
 
 // CreateDesiredStateProvider creates either an embedded PostgreSQL instance or connects to an external database
@@ -201,14 +210,8 @@ func CreateDesiredStateProvider(config *PlanConfig) (postgres.DesiredStateProvid
 	// Detect target database PostgreSQL version (needed for both embedded and external)
 	// and its extension installation schemas (needed for the external database's
 	// extension schema consistency check, issue #518) in a single connection.
-	pgVersion, targetExtensions, err := postgres.DetectPostgresVersionAndExtensionsFromDB(
-		config.Host,
-		config.Port,
-		config.DB,
-		config.User,
-		config.Password,
-		config.SSLMode,
-	)
+	target := config.TargetConfig()
+	pgVersion, targetExtensions, err := postgres.DetectPostgresVersionAndExtensions(&target)
 	if err != nil {
 		return nil, fmt.Errorf("failed to detect PostgreSQL version: %w", err)
 	}
@@ -221,15 +224,9 @@ func CreateDesiredStateProvider(config *PlanConfig) (postgres.DesiredStateProvid
 		return nil, fmt.Errorf("failed to parse PostgreSQL version %s: %w", pgVersion, err)
 	}
 
-	// If plan-host is provided, use external database
-	if config.PlanDBHost != "" {
+	if external, ok := config.externalConnection(); ok {
 		externalConfig := &postgres.ExternalDatabaseConfig{
-			Host:               config.PlanDBHost,
-			Port:               config.PlanDBPort,
-			Database:           config.PlanDBDatabase,
-			Username:           config.PlanDBUser,
-			Password:           config.PlanDBPassword,
-			SSLMode:            config.PlanDBSSLMode,
+			Connection:         &external,
 			TargetMajorVersion: targetMajorVersion,
 			TargetExtensions:   targetExtensions,
 		}
@@ -245,7 +242,8 @@ func CreateDesiredStateProvider(config *PlanConfig) (postgres.DesiredStateProvid
 // targetExtensions (name -> schema) are installed into the instance before the
 // desired state is applied so extension types resolve without CREATE EXTENSION.
 func CreateEmbeddedPostgresForPlan(config *PlanConfig, pgVersion postgres.PostgresVersion, targetExtensions map[string]string) (*postgres.EmbeddedPostgres, error) {
-	if config.User == "" {
+	target := config.TargetConfig()
+	if target.User == "" {
 		return nil, fmt.Errorf("target database user must not be empty when creating embedded postgres")
 	}
 
@@ -257,7 +255,7 @@ func CreateEmbeddedPostgresForPlan(config *PlanConfig, pgVersion postgres.Postgr
 	embeddedConfig := &postgres.EmbeddedPostgresConfig{
 		Version:    pgVersion,
 		Database:   "pgschema_temp",
-		Username:   config.User,
+		Username:   target.User,
 		Password:   "pgschema",
 		Extensions: targetExtensions,
 	}
@@ -267,6 +265,22 @@ func CreateEmbeddedPostgresForPlan(config *PlanConfig, pgVersion postgres.Postgr
 	}
 
 	return embeddedPG, nil
+}
+
+func (c *PlanConfig) providerConnection(provider postgres.DesiredStateProvider) util.ConnectionConfig {
+	if c.PlanDBConnection != nil {
+		return *c.PlanDBConnection
+	}
+	if external, ok := provider.(*postgres.ExternalDatabase); ok {
+		return external.ConnectionConfig()
+	}
+	// Legacy providers expose only the endpoint and login details.
+	cfg, external := c.externalConnection()
+	if !external {
+		cfg = util.ConnectionConfig{SSLMode: "disable", ApplicationName: c.ApplicationName}
+	}
+	cfg.Host, cfg.Port, cfg.Database, cfg.User, cfg.Password = provider.GetConnectionDetails()
+	return cfg
 }
 
 // GeneratePlan generates a migration plan from configuration.
@@ -292,7 +306,8 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	desiredState = stripNoEffectStatements(warningWriter, desiredState)
 
 	// Get current state from target database
-	currentStateIR, err := util.GetIRFromDatabase(config.Host, config.Port, config.DB, config.User, config.Password, config.SSLMode, config.Schema, config.ApplicationName, ignoreConfig, "")
+	target := config.TargetConfig()
+	currentStateIR, err := util.GetIRFromConnection(&target, config.Schema, ignoreConfig, "")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current state from database: %w", err)
 	}
@@ -304,21 +319,11 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 
 	ctx := context.Background()
-	targetConnCfg := &util.ConnectionConfig{
-		Host:            config.Host,
-		Port:            config.Port,
-		Database:        config.DB,
-		User:            config.User,
-		Password:        config.Password,
-		SSLMode:         config.SSLMode,
-		ApplicationName: config.ApplicationName,
-	}
-
 	// Clone ignored FK targets from the target database into the plan SQL so
 	// REFERENCES auth.users (and same-schema ignored tables) can apply without
 	// those tables appearing in the desired schema file (issue #548).
 	if ignoreConfig != nil {
-		desiredState, err = prependIgnoredTableStubs(ctx, targetConnCfg, ignoreConfig, config.Schema, desiredState)
+		desiredState, err = prependIgnoredTableStubs(ctx, &target, ignoreConfig, config.Schema, desiredState)
 		if err != nil {
 			return nil, fmt.Errorf("failed to stub ignored foreign key targets: %w", err)
 		}
@@ -326,14 +331,14 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Stub cross-schema partition parents so PARTITION OF references resolve
 	// in the plan database (issue #552).
-	desiredState, partitionParents, err := prependPartitionParentStubs(ctx, targetConnCfg, config.Schema, desiredState)
+	desiredState, partitionParents, err := prependPartitionParentStubs(ctx, &target, config.Schema, desiredState)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stub cross-schema partition parents: %w", err)
 	}
 
 	// Roles are cluster-global and unmanaged: the provider stubs the ones the
 	// schema references, but only roles the target has (issue #450).
-	if err := validateReferencedRoles(ctx, targetConnCfg, desiredState); err != nil {
+	if err := validateReferencedRoles(ctx, &target, desiredState); err != nil {
 		return nil, err
 	}
 
@@ -343,7 +348,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 
 	// Inspect the provider database to get desired state IR
-	providerHost, providerPort, providerDB, providerUsername, providerPassword := provider.GetConnectionDetails()
+	inspection := config.providerConnection(provider)
 
 	// Get the temporary schema name where desired state SQL was applied.
 	// Both embedded and external database providers use temporary schemas with unique timestamps
@@ -353,22 +358,13 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		schemaToInspect = config.Schema
 	}
 
-	// For embedded postgres, always use "disable" since it starts without SSL configured.
-	// For external plan databases, use the configured PlanDBSSLMode (defaulting to "prefer").
-	providerSSLMode := "disable"
-	if config.PlanDBHost != "" {
-		providerSSLMode = config.PlanDBSSLMode
-		if providerSSLMode == "" {
-			providerSSLMode = "prefer"
-		}
-	}
 	// managedSchema is config.Schema (not schemaToInspect): when the provider
 	// uses a temporary comparison schema, schemaToInspect is that temp
 	// schema's literal name, but config.Schema is the real schema it stands
 	// in for - the Inspector needs both to correctly scope extension-owned
 	// type handling to the real schema, not the temp one (PR #608 review
 	// feedback; see Inspector.SetManagedSchema).
-	desiredStateIR, err := util.GetIRFromDatabase(providerHost, providerPort, providerDB, providerUsername, providerPassword, providerSSLMode, schemaToInspect, config.ApplicationName, ignoreConfig, config.Schema)
+	desiredStateIR, err := util.GetIRFromConnection(&inspection, schemaToInspect, ignoreConfig, config.Schema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get desired state: %w", err)
 	}
@@ -1104,4 +1100,9 @@ func ResetFlags() {
 	planDBPassword = ""
 	planSSLMode = "prefer"
 	planDBSSLMode = "prefer"
+	for _, name := range []string{"sslcert", "sslkey", "sslrootcert", "plan-sslcert", "plan-sslkey", "plan-sslrootcert"} {
+		flag := PlanCmd.Flags().Lookup(name)
+		flag.Changed = false
+		_ = flag.Value.Set(flag.DefValue)
+	}
 }

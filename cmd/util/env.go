@@ -1,9 +1,11 @@
 package util
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -80,6 +82,9 @@ func PreRunEWithEnvVarsAndConnectionAndApp(dbPtr, userPtr *string, hostPtr *stri
 // ApplyPlanDBEnvVars applies environment variables to plan database connection parameters
 // This is used in the plan command to populate plan-* flags from PGSCHEMA_PLAN_* environment variables
 func ApplyPlanDBEnvVars(cmd *cobra.Command, hostPtr, dbPtr, userPtr, passwordPtr *string, portPtr *int, sslmodePtr *string) {
+	if cmd == nil {
+		cmd = &cobra.Command{}
+	}
 	// Apply environment variables if flags were not explicitly set
 	if GetEnvWithDefault("PGSCHEMA_PLAN_HOST", "") != "" && !cmd.Flags().Changed("plan-host") {
 		*hostPtr = GetEnvWithDefault("PGSCHEMA_PLAN_HOST", "")
@@ -114,4 +119,65 @@ func ValidatePlanDBFlags(planHost, planDB, planUser string) error {
 		}
 	}
 	return nil
+}
+
+// AddCertificateFlags registers the libpq certificate paths for a target or plan database.
+func AddCertificateFlags(cmd *cobra.Command, prefix, envPrefix string) {
+	flags := cmd.Flags()
+	flags.String(prefix+"sslcert", "", "Client certificate path (env: "+envPrefix+"SSLCERT)")
+	flags.String(prefix+"sslkey", "", "Client private key path (env: "+envPrefix+"SSLKEY)")
+	flags.String(prefix+"sslrootcert", "", "Root CA certificate path (env: "+envPrefix+"SSLROOTCERT)")
+}
+
+// certificatePaths resolves each flag independently, including explicit empty values.
+func certificatePaths(cmd *cobra.Command, prefix, envPrefix string) (cert, key, root string) {
+	path := func(name string) string {
+		if cmd != nil && cmd.Flags().Changed(prefix+name) {
+			return cmd.Flags().Lookup(prefix + name).Value.String()
+		}
+		return os.Getenv(envPrefix + strings.ToUpper(name))
+	}
+	return path("sslcert"), path("sslkey"), path("sslrootcert")
+}
+
+// WithTargetEnv preserves the credential defaults used by legacy target helpers.
+func (c ConnectionConfig) WithTargetEnv() ConnectionConfig {
+	return c.targetCredentials(nil)
+}
+
+func (c ConnectionConfig) targetCredentials(cmd *cobra.Command) ConnectionConfig {
+	c.Password = cmp.Or(c.Password, os.Getenv("PGPASSWORD"))
+	cert, key, root := certificatePaths(cmd, "", "PG")
+	c.SSLCert = cmp.Or(c.SSLCert, cert)
+	c.SSLKey = cmp.Or(c.SSLKey, key)
+	c.SSLRootCert = cmp.Or(c.SSLRootCert, root)
+	return c
+}
+
+// TargetFromFlags resolves target credentials and SSL mode for dump, plan and apply.
+func TargetFromFlags(cmd *cobra.Command, c ConnectionConfig) (*ConnectionConfig, error) {
+	if cmd == nil || !cmd.Flags().Changed("sslmode") {
+		c.SSLMode = GetEnvWithDefault("PGSSLMODE", c.SSLMode)
+	}
+	if err := ValidateSSLMode(c.SSLMode); err != nil {
+		return nil, err
+	}
+	c = c.targetCredentials(cmd)
+	return &c, nil
+}
+
+// PlanDBFromFlags returns nil when the command uses embedded PostgreSQL.
+func PlanDBFromFlags(cmd *cobra.Command, c ConnectionConfig) (*ConnectionConfig, error) {
+	ApplyPlanDBEnvVars(cmd, &c.Host, &c.Database, &c.User, &c.Password, &c.Port, &c.SSLMode)
+	if c.Host == "" {
+		return nil, nil
+	}
+	if err := ValidatePlanDBFlags(c.Host, c.Database, c.User); err != nil {
+		return nil, err
+	}
+	if err := ValidateSSLMode(c.SSLMode); err != nil {
+		return nil, fmt.Errorf("plan database: %w", err)
+	}
+	c.SSLCert, c.SSLKey, c.SSLRootCert = certificatePaths(cmd, "plan-", "PGSCHEMA_PLAN_")
+	return &c, nil
 }

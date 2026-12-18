@@ -16,11 +16,7 @@ import (
 // It creates temporary schemas with timestamp suffixes to avoid conflicts.
 type ExternalDatabase struct {
 	db                 *sql.DB
-	host               string
-	port               int
-	database           string
-	username           string
-	password           string
+	connection         util.ConnectionConfig
 	tempSchema         string   // Temporary schema name with timestamp suffix
 	targetMajorVersion int      // Expected major version (from target database)
 	stubRoles          []string // Roles created for ALTER DEFAULT PRIVILEGES (issue #553)
@@ -36,12 +32,14 @@ type ExternalDatabase struct {
 
 // ExternalDatabaseConfig holds configuration for connecting to an external database
 type ExternalDatabaseConfig struct {
-	Host               string
-	Port               int
-	Database           string
-	Username           string
-	Password           string
-	SSLMode            string
+	Host     string
+	Port     int
+	Database string
+	Username string
+	Password string
+	SSLMode  string
+	// Connection replaces the legacy flat connection fields.
+	Connection         *util.ConnectionConfig
 	TargetMajorVersion int // Expected major version to match
 	// TargetExtensions maps extension name to its installation schema on the
 	// target database. Optional: when populated (typically from querying the
@@ -53,29 +51,26 @@ type ExternalDatabaseConfig struct {
 	TargetExtensions map[string]string
 }
 
-// sslModeOrDefault returns the configured SSL mode, defaulting to "prefer" if empty
-func (c *ExternalDatabaseConfig) sslModeOrDefault() string {
-	if c.SSLMode == "" {
-		return "prefer"
-	}
-	return c.SSLMode
-}
-
 // NewExternalDatabase creates a new external database connection for desired state validation.
 // It validates the connection, checks version compatibility, and generates a temporary schema name.
 func NewExternalDatabase(config *ExternalDatabaseConfig) (*ExternalDatabase, error) {
 	// Build connection config
-	connConfig := &util.ConnectionConfig{
-		Host:     config.Host,
-		Port:     config.Port,
-		Database: config.Database,
-		User:     config.Username,
-		Password: config.Password,
-		SSLMode:  config.sslModeOrDefault(),
+	var connConfig util.ConnectionConfig
+	if config.Connection != nil {
+		connConfig = *config.Connection
+	} else {
+		connConfig = util.ConnectionConfig{
+			Host:     config.Host,
+			Port:     config.Port,
+			Database: config.Database,
+			User:     config.Username,
+			Password: config.Password,
+			SSLMode:  config.SSLMode,
+		}
 	}
 
 	// Connect to database
-	db, err := util.Connect(connConfig)
+	db, err := util.Connect(&connConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to external database: %w", err)
 	}
@@ -107,11 +102,7 @@ func NewExternalDatabase(config *ExternalDatabaseConfig) (*ExternalDatabase, err
 
 	return &ExternalDatabase{
 		db:                 db,
-		host:               config.Host,
-		port:               config.Port,
-		database:           config.Database,
-		username:           config.Username,
-		password:           config.Password,
+		connection:         connConfig,
 		tempSchema:         tempSchema,
 		targetMajorVersion: config.TargetMajorVersion,
 		targetExtensions:   config.TargetExtensions,
@@ -120,7 +111,13 @@ func NewExternalDatabase(config *ExternalDatabaseConfig) (*ExternalDatabase, err
 
 // GetConnectionDetails returns all connection details needed to connect to the external database
 func (ed *ExternalDatabase) GetConnectionDetails() (host string, port int, database, username, password string) {
-	return ed.host, ed.port, ed.database, ed.username, ed.password
+	c := ed.connection
+	return c.Host, c.Port, c.Database, c.User, c.Password
+}
+
+// ConnectionConfig returns a copy for inspecting the same external database.
+func (ed *ExternalDatabase) ConnectionConfig() util.ConnectionConfig {
+	return ed.connection
 }
 
 // GetSchemaName returns the temporary schema name used for desired state validation
@@ -282,18 +279,18 @@ func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql 
 			continue
 		}
 		if created {
-			grantSQL := fmt.Sprintf("GRANT %s TO %s", quoteIdent(role), quoteIdent(ed.username))
+			grantSQL := fmt.Sprintf("GRANT %s TO %s", quoteIdent(role), quoteIdent(ed.connection.User))
 			if _, err := util.ExecContextWithLogging(ctx, conn, grantSQL, "grant stub role membership"); err != nil {
-				return fmt.Errorf("failed to grant role %s to %s: %w", role, ed.username, err)
+				return fmt.Errorf("failed to grant role %s to %s: %w", role, ed.connection.User, err)
 			}
 			continue
 		}
 		var isMember bool
-		if err := conn.QueryRowContext(ctx, "SELECT pg_has_role($1, $2, 'MEMBER')", ed.username, role).Scan(&isMember); err != nil {
-			return fmt.Errorf("failed to check whether %q is a member of role %q: %w", ed.username, role, err)
+		if err := conn.QueryRowContext(ctx, "SELECT pg_has_role($1, $2, 'MEMBER')", ed.connection.User, role).Scan(&isMember); err != nil {
+			return fmt.Errorf("failed to check whether %q is a member of role %q: %w", ed.connection.User, role, err)
 		}
 		if !isMember {
-			return fmt.Errorf("role %q already exists in the plan database and the plan user %q is not a member of it; grant membership manually or use a plan user that is already a member of that role", role, ed.username)
+			return fmt.Errorf("role %q already exists in the plan database and the plan user %q is not a member of it; grant membership manually or use a plan user that is already a member of that role", role, ed.connection.User)
 		}
 	}
 
@@ -323,7 +320,7 @@ func (ed *ExternalDatabase) Stop() error {
 		// Clean up stub roles we created for ALTER DEFAULT PRIVILEGES (issue #553).
 		// Only roles we actually created are tracked, so this won't touch pre-existing roles.
 		for _, role := range ed.stubRoles {
-			_, _ = ed.db.ExecContext(ctx, fmt.Sprintf("REVOKE %s FROM %s", quoteIdent(role), quoteIdent(ed.username)))
+			_, _ = ed.db.ExecContext(ctx, fmt.Sprintf("REVOKE %s FROM %s", quoteIdent(role), quoteIdent(ed.connection.User)))
 			_, _ = ed.db.ExecContext(ctx, fmt.Sprintf("DROP ROLE IF EXISTS %s", quoteIdent(role)))
 		}
 	}

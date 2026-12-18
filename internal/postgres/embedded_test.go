@@ -126,6 +126,15 @@ func TestStopOrphanedPostmaster(t *testing.T) {
 	require.Error(t, err, "nothing should be listening on the server's port")
 }
 
+func TestDetectPostgresVersionFromDBUsesTargetEnvironment(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "missing key.pem")
+	t.Setenv("PGSSLROOTCERT", "")
+	t.Setenv("PGSSLCERT", "client.crt")
+	t.Setenv("PGSSLKEY", key)
+	_, _, err := postgres.DetectPostgresVersionAndExtensionsFromDB("localhost", 1, "db", "user", "", "require")
+	require.ErrorContains(t, err, key)
+}
+
 // useKeptBinariesDir makes the test keep unpacked binaries in a directory of
 // its own, which does not exist yet.
 func useKeptBinariesDir(t *testing.T) string {

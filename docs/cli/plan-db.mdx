@@ -246,6 +246,18 @@ CREATE TABLE orders (
   Environment variable: `PGSCHEMA_PLAN_SSLMODE`
 </ParamField>
 
+<ParamField path="--plan-sslcert" type="string">
+  Client certificate (env: PGSCHEMA_PLAN_SSLCERT)
+</ParamField>
+
+<ParamField path="--plan-sslkey" type="string">
+  Client private key (env: PGSCHEMA_PLAN_SSLKEY)
+</ParamField>
+
+<ParamField path="--plan-sslrootcert" type="string">
+  Root CA certificate for verifying the server (env: PGSCHEMA_PLAN_SSLROOTCERT)
+</ParamField>
+
 ### Using Environment Variables
 
 <CodeGroup>
