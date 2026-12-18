@@ -26,7 +26,10 @@ func availablePartitionIndexes(tables []*ir.Table) map[ir.IndexRef]bool {
 
 // validatePartitionIndexDependencies rejects filtered index families before any
 // dump statements are generated. Migration generation still honors filtering.
-func validatePartitionIndexDependencies(schema *ir.IR) error {
+// A dump covers targetSchema only: partitions and attached indexes in another
+// schema belong to that schema's dump, where PARTITION OF clones and attaches
+// the parent's indexes, so they are not required here.
+func validatePartitionIndexDependencies(schema *ir.IR, targetSchema string) error {
 	indexes := make(map[ir.IndexRef]*ir.Index)
 	var keys []ir.IndexRef
 	var tables []*ir.Table
@@ -57,13 +60,16 @@ func validatePartitionIndexDependencies(schema *ir.IR) error {
 	available := availablePartitionIndexes(tables)
 	for _, key := range keys {
 		for _, child := range indexes[key].AttachedPartitions {
+			if child.Schema != targetSchema {
+				continue
+			}
 			if !available[child] {
 				return fmt.Errorf("cannot dump index %s: attached index %s is excluded; adjust [ignore] in pgschema.toml to include the child index, its table, and any owning constraint",
 					ir.QuoteIdentifier(key.Schema)+"."+ir.QuoteIdentifier(key.Name),
 					ir.QuoteIdentifier(child.Schema)+"."+ir.QuoteIdentifier(child.Name))
 			}
 			if table := constraintIndexes[child]; table != nil {
-				if err := validateConstraintIndexPartitions(key, child, table, tablesByName); err != nil {
+				if err := validateConstraintIndexPartitions(key, child, table, tablesByName, targetSchema); err != nil {
 					return err
 				}
 			}
@@ -75,7 +81,8 @@ func validatePartitionIndexDependencies(schema *ir.IR) error {
 // Constraint generation recursively creates an index on every table partition.
 // An attached constraint-owned index therefore requires all of those tables,
 // including descendants whose inherited constraints are not separate IR objects.
-func validateConstraintIndexPartitions(parent, child ir.IndexRef, table *ir.Table, tables map[string]*ir.Table) error {
+// Partitions outside targetSchema are left to their own schema's dump.
+func validateConstraintIndexPartitions(parent, child ir.IndexRef, table *ir.Table, tables map[string]*ir.Table, targetSchema string) error {
 	pending := []*ir.Table{table}
 	seen := make(map[string]bool)
 	for len(pending) > 0 {
@@ -87,6 +94,9 @@ func validateConstraintIndexPartitions(parent, child ir.IndexRef, table *ir.Tabl
 		}
 		seen[key] = true
 		for _, partition := range current.AllPartitionChildren {
+			if partition.Schema != targetSchema {
+				continue
+			}
 			next := tables[partition.Schema+"."+partition.Name]
 			if next == nil || next.IsExternal {
 				return fmt.Errorf("cannot dump index %s: attached constraint-backed index %s requires excluded partition table %s; adjust [ignore] in pgschema.toml to include the partition table",
@@ -262,10 +272,16 @@ func planPartitionIndexCreation(addedTables []*ir.Table, desiredTables map[strin
 		}
 		plan.markHierarchy(added[root], root)
 	}
+	// Only children created alongside their parent are attached explicitly.
+	// A dump leaves children in other schemas to PARTITION OF in their own
+	// schema's dump; migrations already fall back to recursive creation when
+	// a child is missing.
 	for parent, index := range plan.indexes {
 		plan.children[parent] = make(map[ir.IndexRef]bool)
 		for _, child := range index.AttachedPartitions {
-			plan.children[parent][child] = true
+			if available[child] {
+				plan.children[parent][child] = true
+			}
 		}
 	}
 	// ParentIndex also preserves standalone edges in IR without transient
