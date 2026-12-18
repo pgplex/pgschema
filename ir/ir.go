@@ -81,6 +81,7 @@ type Table struct {
 	PartitionBound    string                 `json:"partition_bound,omitempty"`     // Partition bound expression (e.g. "FOR VALUES IN (1, 2)" or "DEFAULT")
 	LikeClauses       []LikeClause           `json:"like_clauses,omitempty"`        // LIKE clauses in CREATE TABLE
 	Unlogged          bool                   `json:"unlogged,omitempty"`            // True for UNLOGGED tables
+	StorageParameters []string               `json:"storage_parameters,omitempty"`  // Explicit table and toast.* options, sorted by name.
 	// AllConstraintNames records every constraint name present on the table in
 	// the database, including constraints not represented in the IR (NOT NULL
 	// constraints on PG18+, redundant CHECK (col IS NOT NULL) constraints,

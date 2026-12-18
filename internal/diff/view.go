@@ -683,13 +683,30 @@ func generateViewOptionChangesSQL(diff *viewDiff, targetSchema string, collector
 		viewKeyword = "MATERIALIZED VIEW"
 	}
 
+	for _, change := range relationOptionChanges(diff.Old.Options, diff.New.Options) {
+		collector.collect(&diffContext{
+			Type:                diffType,
+			Operation:           DiffOperationAlter,
+			Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+			Source:              diff,
+			CanRunInTransaction: true,
+		}, fmt.Sprintf("ALTER %s %s %s;", viewKeyword, viewName, change))
+	}
+}
+
+// relationOptionChanges returns SET and RESET clauses in the inspector's
+// deterministic order for tables, views and materialized views.
+func relationOptionChanges(oldOptions, newOptions []string) []string {
+	if len(oldOptions) == 0 && len(newOptions) == 0 {
+		return nil
+	}
 	// Build maps from "key=value" slices for comparison
-	oldMap := optionsToMap(diff.Old.Options)
-	newMap := optionsToMap(diff.New.Options)
+	oldMap := optionsToMap(oldOptions)
+	newMap := optionsToMap(newOptions)
 
 	// Collect options to SET (added or changed)
 	var setOptions []string
-	for _, opt := range diff.New.Options {
+	for _, opt := range newOptions {
 		key := optionKey(opt)
 		if oldMap[key] != newMap[key] {
 			setOptions = append(setOptions, opt)
@@ -698,36 +715,21 @@ func generateViewOptionChangesSQL(diff *viewDiff, targetSchema string, collector
 
 	// Collect options to RESET (removed)
 	var resetOptions []string
-	for _, opt := range diff.Old.Options {
+	for _, opt := range oldOptions {
 		key := optionKey(opt)
 		if _, exists := newMap[key]; !exists {
 			resetOptions = append(resetOptions, key)
 		}
 	}
 
-	path := fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name)
-
+	var changes []string
 	if len(setOptions) > 0 {
-		sql := fmt.Sprintf("ALTER %s %s SET (%s);", viewKeyword, viewName, strings.Join(setOptions, ", "))
-		collector.collect(&diffContext{
-			Type:                diffType,
-			Operation:           DiffOperationAlter,
-			Path:                path,
-			Source:              diff,
-			CanRunInTransaction: true,
-		}, sql)
+		changes = append(changes, "SET ("+strings.Join(setOptions, ", ")+")")
 	}
-
 	if len(resetOptions) > 0 {
-		sql := fmt.Sprintf("ALTER %s %s RESET (%s);", viewKeyword, viewName, strings.Join(resetOptions, ", "))
-		collector.collect(&diffContext{
-			Type:                diffType,
-			Operation:           DiffOperationAlter,
-			Path:                path,
-			Source:              diff,
-			CanRunInTransaction: true,
-		}, sql)
+		changes = append(changes, "RESET ("+strings.Join(resetOptions, ", ")+")")
 	}
+	return changes
 }
 
 // optionsToMap converts a []string of "key=value" options to a map[string]string.

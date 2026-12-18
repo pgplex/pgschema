@@ -4490,10 +4490,18 @@ SELECT
     t.table_name,
     t.table_type,
     COALESCE(d.description, '') AS table_comment,
-    c.relpersistence::text AS relpersistence
+    c.relpersistence::text AS relpersistence,
+    ARRAY(
+        SELECT format('%I=%L', option_name, option_value)
+        FROM pg_catalog.pg_options_to_table(c.reloptions)
+        UNION ALL
+        SELECT format('toast.%I=%L', option_name, option_value)
+        FROM pg_catalog.pg_options_to_table(toast.reloptions)
+    )::text[] AS storage_parameters
 FROM information_schema.tables t
 LEFT JOIN pg_namespace n ON n.nspname = t.table_schema
 LEFT JOIN pg_class c ON c.relname = t.table_name AND c.relnamespace = n.oid
+LEFT JOIN pg_class toast ON toast.oid = c.reltoastrelid
 LEFT JOIN pg_description d ON d.objoid = c.oid AND d.classoid = 'pg_class'::regclass AND d.objsubid = 0
 WHERE
     t.table_schema = $1
@@ -4511,11 +4519,12 @@ ORDER BY t.table_name
 `
 
 type GetTablesForSchemaRow struct {
-	TableSchema    interface{}    `db:"table_schema" json:"table_schema"`
-	TableName      interface{}    `db:"table_name" json:"table_name"`
-	TableType      interface{}    `db:"table_type" json:"table_type"`
-	TableComment   sql.NullString `db:"table_comment" json:"table_comment"`
-	Relpersistence sql.NullString `db:"relpersistence" json:"relpersistence"`
+	TableSchema       interface{}    `db:"table_schema" json:"table_schema"`
+	TableName         interface{}    `db:"table_name" json:"table_name"`
+	TableType         interface{}    `db:"table_type" json:"table_type"`
+	TableComment      sql.NullString `db:"table_comment" json:"table_comment"`
+	Relpersistence    sql.NullString `db:"relpersistence" json:"relpersistence"`
+	StorageParameters []string       `db:"storage_parameters" json:"storage_parameters"`
 }
 
 // GetTablesForSchema retrieves all tables in a specific schema with metadata
@@ -4534,6 +4543,7 @@ func (q *Queries) GetTablesForSchema(ctx context.Context, dollar_1 sql.NullStrin
 			&i.TableType,
 			&i.TableComment,
 			&i.Relpersistence,
+			pq.Array(&i.StorageParameters),
 		); err != nil {
 			return nil, err
 		}

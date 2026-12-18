@@ -1,0 +1,44 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.2",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "b8415aff11aa711454acd8ec72235cd3276cc7cfdeec31172d2f42015de4ace6"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS events_new PARTITION OF events FOR VALUES FROM (10) TO (20) WITH (fillfactor='90');",
+          "type": "table",
+          "operation": "create",
+          "path": "public.events_new"
+        },
+        {
+          "sql": "CREATE UNLOGGED TABLE IF NOT EXISTS staging (\n    payload text\n) WITH (fillfactor='75', toast.autovacuum_enabled='false');",
+          "type": "table",
+          "operation": "create",
+          "path": "public.staging"
+        },
+        {
+          "sql": "ALTER TABLE events_old RESET (fillfactor);",
+          "type": "table",
+          "operation": "alter",
+          "path": "public.events_old"
+        },
+        {
+          "sql": "ALTER TABLE orders SET (autovacuum_vacuum_scale_factor='0.01', fillfactor='80', toast.autovacuum_enabled='true');",
+          "type": "table",
+          "operation": "alter",
+          "path": "public.orders"
+        },
+        {
+          "sql": "ALTER TABLE orders RESET (autovacuum_enabled);",
+          "type": "table",
+          "operation": "alter",
+          "path": "public.orders"
+        }
+      ]
+    }
+  ]
+}

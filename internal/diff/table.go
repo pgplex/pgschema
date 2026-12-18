@@ -543,6 +543,8 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 		diff.PersistenceChanged = true
 	}
 
+	diff.StorageChanges = relationOptionChanges(oldTable.StorageParameters, newTable.StorageParameters)
+
 	// Check for partition parent or bound changes (#639)
 	diffPartition(diff, oldTable, newTable)
 
@@ -558,6 +560,7 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 		len(diff.DroppedTriggers) == 0 && len(diff.ModifiedTriggers) == 0 &&
 		len(diff.AddedPolicies) == 0 && len(diff.DroppedPolicies) == 0 &&
 		len(diff.ModifiedPolicies) == 0 && len(diff.RLSChanges) == 0 &&
+		len(diff.StorageChanges) == 0 &&
 		!diff.CommentChanged && !diff.PersistenceChanged && !diff.PartitionChanged &&
 		!diff.InheritsChanged {
 		return nil
@@ -1130,9 +1133,13 @@ func generateTableSQL(table *ir.Table, targetSchema string, qualifySchema bool, 
 	// forced qualification is on).
 	tableName := ir.QualifyEntityNameWithQuotesMode(table.Schema, table.Name, targetSchema, qualifySchema)
 
-	partitionClause := ""
+	tableSuffix := ""
 	if table.IsPartitioned && table.PartitionStrategy != "" && table.PartitionKey != "" {
-		partitionClause = fmt.Sprintf(" PARTITION BY %s (%s)", table.PartitionStrategy, table.PartitionKey)
+		tableSuffix = fmt.Sprintf(" PARTITION BY %s (%s)", table.PartitionStrategy, table.PartitionKey)
+	}
+
+	if len(table.StorageParameters) > 0 {
+		tableSuffix += " WITH (" + strings.Join(table.StorageParameters, ", ") + ")"
 	}
 
 	// Partition children: emit PARTITION OF instead of standalone CREATE TABLE.
@@ -1198,9 +1205,9 @@ func generateTableSQL(table *ir.Table, targetSchema string, qualifySchema bool, 
 		var sql string
 		if len(allParts) > 0 {
 			sql = fmt.Sprintf("%s %s PARTITION OF %s (\n%s\n) %s%s;",
-				createPrefix, tableName, parentName, strings.Join(allParts, ",\n"), table.PartitionBound, partitionClause)
+				createPrefix, tableName, parentName, strings.Join(allParts, ",\n"), table.PartitionBound, tableSuffix)
 		} else {
-			sql = fmt.Sprintf("%s %s PARTITION OF %s %s%s;", createPrefix, tableName, parentName, table.PartitionBound, partitionClause)
+			sql = fmt.Sprintf("%s %s PARTITION OF %s %s%s;", createPrefix, tableName, parentName, table.PartitionBound, tableSuffix)
 		}
 		return append([]string{sql}, added...), created, deferred
 	}
@@ -1250,7 +1257,7 @@ func generateTableSQL(table *ir.Table, targetSchema string, qualifySchema bool, 
 
 	parts = append(parts, strings.Join(columnParts, ",\n"))
 
-	parts = append(parts, ")"+inheritsClauseSQL(table, targetSchema, qualifySchema)+partitionClause+";")
+	parts = append(parts, ")"+inheritsClauseSQL(table, targetSchema, qualifySchema)+tableSuffix+";")
 
 	return append([]string{strings.Join(parts, "\n")}, added...), created, deferred
 }
@@ -2211,6 +2218,17 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			}
 			collector.collect(context, sql)
 		}
+	}
+
+	for _, change := range td.StorageChanges {
+		tableName := getTableNameWithSchema(td.Table.Schema, td.Table.Name, targetSchema)
+		collector.collect(&diffContext{
+			Type:                DiffTypeTable,
+			Operation:           DiffOperationAlter,
+			Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+			Source:              td.Table,
+			CanRunInTransaction: true,
+		}, fmt.Sprintf("ALTER TABLE %s %s;", tableName, change))
 	}
 
 	// Handle table comment changes

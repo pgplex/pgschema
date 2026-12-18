@@ -61,10 +61,18 @@ SELECT
     t.table_name,
     t.table_type,
     COALESCE(d.description, '') AS table_comment,
-    c.relpersistence::text AS relpersistence
+    c.relpersistence::text AS relpersistence,
+    ARRAY(
+        SELECT format('%I=%L', option_name, option_value)
+        FROM pg_catalog.pg_options_to_table(c.reloptions)
+        UNION ALL
+        SELECT format('toast.%I=%L', option_name, option_value)
+        FROM pg_catalog.pg_options_to_table(toast.reloptions)
+    )::text[] AS storage_parameters
 FROM information_schema.tables t
 LEFT JOIN pg_namespace n ON n.nspname = t.table_schema
 LEFT JOIN pg_class c ON c.relname = t.table_name AND c.relnamespace = n.oid
+LEFT JOIN pg_class toast ON toast.oid = c.reltoastrelid
 LEFT JOIN pg_description d ON d.objoid = c.oid AND d.classoid = 'pg_class'::regclass AND d.objsubid = 0
 WHERE
     t.table_schema = $1

@@ -474,6 +474,9 @@ func (i *Inspector) buildTables(ctx context.Context, schema *IR, targetSchema st
 			Policies:    make(map[string]*RLSPolicy),
 		}
 
+		// Catalog order reflects the order of SET operations. Keep fingerprints stable.
+		slices.Sort(table.StorageParameters)
+		t.StorageParameters = table.StorageParameters
 		dbSchema.SetTable(tableName, t)
 	}
 
