@@ -78,7 +78,7 @@ pgschema understands the following `CREATE TABLE` features:
   - FOREIGN KEY references with referential actions (CASCADE, RESTRICT, SET NULL, SET DEFAULT)
   - CHECK constraints with arbitrary expressions
   - DEFERRABLE constraints with INITIALLY DEFERRED option
-- **Storage parameters**: `WITH (fillfactor=80, toast.autovacuum_enabled=false)` on tables and leaf partitions. Changes use `ALTER TABLE SET` and omitted settings use `RESET`.
+- **Storage parameters** (opt-in): `WITH (fillfactor=80, toast.autovacuum_enabled=false)` on tables and leaf partitions. Changes use `ALTER TABLE SET` and omitted settings use `RESET`.
 - **Partitioning**: PARTITION BY RANGE, LIST, or HASH
 - **Inheritance**: INHERITS from one or more parent tables
 - **Row-level security**: RLS policies (handled separately)
@@ -86,7 +86,8 @@ pgschema understands the following `CREATE TABLE` features:
 - **Triggers**: Created via separate CREATE TRIGGER statements
 
 <Note>
-  When upgrading, check the first plan for `RESET` statements before using automatic approval. To keep settings tuned directly in PostgreSQL, copy them from `pgschema dump` into your schema files.
+  By default, pgschema ignores table storage parameters. To manage them, set `manage_table_storage_parameters = true` at the top of `pgschema.toml`, before any section headers.
+  After enabling it, review the first plan for `RESET` statements. To keep settings tuned directly in PostgreSQL, copy them from `pgschema dump` into your schema files.
 </Note>
 
 ## Canonical Format

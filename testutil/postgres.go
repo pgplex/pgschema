@@ -117,6 +117,7 @@ func ParseSQLToIRWithSetup(t *testing.T, embeddedPG *postgres.EmbeddedPostgres, 
 
 	// Inspect the database to get IR
 	inspector := ir.NewInspector(conn, nil)
+	inspector.ManageTableStorageParameters = true
 	irResult, err := inspector.BuildIR(ctx, schema)
 	if err != nil {
 		t.Fatalf("Failed to inspect embedded PostgreSQL: %v", err)

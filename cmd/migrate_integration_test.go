@@ -13,10 +13,13 @@ import (
 	"github.com/google/go-cmp/cmp"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pgplex/pgschema/cmd/apply"
+	"github.com/pgplex/pgschema/cmd/dump"
 	planCmd "github.com/pgplex/pgschema/cmd/plan"
+	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/internal/postgres"
 	"github.com/pgplex/pgschema/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -37,6 +40,61 @@ func TestMain(m *testing.M) {
 	defer sharedEmbeddedPG.Stop()
 
 	m.Run()
+}
+
+func TestTableStorageParameters(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	t.Chdir(t.TempDir())
+	var target testutil.SharedPostgres
+	t.Cleanup(target.Stop)
+	conn, host, port, db, user, password := target.CreateDatabase(t)
+	cfg := &util.ConnectionConfig{Host: host, Port: port, Database: db, User: user, Password: password}
+	exec := func(sql string) {
+		t.Helper()
+		_, err := conn.Exec(sql)
+		require.NoError(t, err)
+	}
+	getPlan := func() *plan.Plan {
+		t.Helper()
+		p, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
+		require.NoError(t, err)
+		return p
+	}
+	getDump := func() string {
+		t.Helper()
+		sql, err := dump.ExecuteDump(&dump.DumpConfig{TargetConnection: cfg, Schema: "public", NoComments: true})
+		require.NoError(t, err)
+		return sql
+	}
+
+	exec("CREATE TABLE orders (id integer) WITH (fillfactor=80, parallel_workers=2)")
+	require.NoError(t, os.WriteFile("schema.sql", []byte("CREATE TABLE orders (id integer);"), 0600))
+	initial := getPlan()
+	require.False(t, initial.HasAnyChanges())
+	require.NotContains(t, getDump(), "fillfactor")
+
+	require.NoError(t, os.WriteFile(util.ConfigFileName, []byte("manage_table_storage_parameters = true\n"), 0600))
+	saved := getPlan()
+	require.Contains(t, saved.ToSQL(plan.SQLFormatRaw), "RESET (fillfactor, parallel_workers)")
+	require.Contains(t, getDump(), "fillfactor='80'")
+
+	// Reordering catalog entries alone must not invalidate a saved plan.
+	exec("ALTER TABLE orders RESET (fillfactor)")
+	exec("ALTER TABLE orders SET (fillfactor=80)")
+	require.Equal(t, saved.SourceFingerprint.Hash, getPlan().SourceFingerprint.Hash)
+	exec("ALTER TABLE orders SET (fillfactor=85)")
+	require.NotEqual(t, saved.SourceFingerprint.Hash, getPlan().SourceFingerprint.Hash)
+	err := apply.ApplyMigration(&apply.ApplyConfig{
+		TargetConnection: cfg, Schema: "public", Plan: saved, AutoApprove: true, Quiet: true,
+	}, nil)
+	require.ErrorContains(t, err, "schema fingerprint mismatch")
+
+	require.NoError(t, os.WriteFile(util.ConfigFileName, []byte("manage_table_storage_parameters = false\n"), 0600))
+	disabled := getPlan()
+	require.False(t, disabled.HasAnyChanges())
+	require.Equal(t, initial.SourceFingerprint.Hash, disabled.SourceFingerprint.Hash)
 }
 
 // TestPlanAndApply tests the complete CLI (plan and apply) workflow using test cases
@@ -70,14 +128,17 @@ func TestPlanAndApply(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	testDataRoot := "../testdata/diff"
+	testDataRoot, err := filepath.Abs("../testdata/diff")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Get test filter from environment variable
 	testFilter := os.Getenv("PGSCHEMA_TEST_FILTER")
 
 	// Collect all test cases first
 	var testCases []testCase
-	err := filepath.Walk(testDataRoot, func(path string, info os.FileInfo, err error) error {
+	err = filepath.Walk(testDataRoot, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -181,7 +242,15 @@ func TestPlanAndApply(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// If this version cannot run the test, ShouldSkipTest stops it here
 			testutil.ShouldSkipTest(t, tc.name, majorVersion)
-			t.Parallel()
+			// Fixtures with project settings need their own working directory.
+			dir := filepath.Dir(tc.newFile)
+			if _, err := os.Stat(filepath.Join(dir, "pgschema.toml")); err == nil {
+				t.Chdir(dir)
+			} else if os.IsNotExist(err) {
+				t.Parallel()
+			} else {
+				t.Fatal(err)
+			}
 
 			s := <-servers
 			// Runs last, after the target server has been reset

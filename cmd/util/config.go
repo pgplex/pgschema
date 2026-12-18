@@ -24,9 +24,11 @@ const (
 	configDocsURL = "https://www.pgschema.com/cli/ignore"
 )
 
-// Config represents the structure of pgschema.toml. Each top-level TOML table
-// maps to one field.
+// Config represents the structure of pgschema.toml.
 type Config struct {
+	// ManageTableStorageParameters includes table WITH options in dumps, plans and fingerprints.
+	ManageTableStorageParameters bool `toml:"manage_table_storage_parameters"`
+
 	// Ignore lists the objects excluded from dump, plan, and apply. It is nil
 	// when the file has no [ignore] table.
 	Ignore *ir.IgnoreConfig `toml:"ignore,omitempty"`
