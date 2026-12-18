@@ -97,6 +97,65 @@ func TestTableStorageParameters(t *testing.T) {
 	require.Equal(t, initial.SourceFingerprint.Hash, disabled.SourceFingerprint.Hash)
 }
 
+// Existing projects can tune tables outside pgschema, even between plan and apply.
+func TestTableStorageParametersBackwardCompatibility(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	var target testutil.SharedPostgres
+	t.Cleanup(target.Stop)
+	for _, tc := range []struct {
+		name    string
+		config  string
+		options string
+	}{
+		{name: "no config"},
+		{name: "existing config", config: "[ignore]\ntables = ['unmanaged']\n"},
+		{name: "explicitly disabled", config: "manage_table_storage_parameters = false\n", options: " WITH (fillfactor=70)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(util.ConfigFileName, []byte(tc.config), 0600))
+			}
+			conn, host, port, db, user, password := target.CreateDatabase(t)
+			_, err := conn.Exec(`
+				CREATE TABLE orders (id integer, note text)
+					WITH (fillfactor=80, toast.autovacuum_enabled=false);
+				INSERT INTO orders VALUES (1, 'keep me')`)
+			require.NoError(t, err)
+
+			desired := "CREATE TABLE orders (id integer, note text, status text)" + tc.options + ";"
+			require.NoError(t, os.WriteFile("schema.sql", []byte(desired), 0600))
+			saved, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
+			require.NoError(t, err)
+			sql := saved.ToSQL(plan.SQLFormatRaw)
+			require.NotContains(t, sql, "fillfactor")
+			require.NotContains(t, sql, "autovacuum_enabled")
+
+			_, err = conn.Exec("ALTER TABLE orders SET (fillfactor=85)")
+			require.NoError(t, err)
+			require.NoError(t, apply.ApplyMigration(&apply.ApplyConfig{
+				TargetConnection: &util.ConnectionConfig{Host: host, Port: port, Database: db, User: user, Password: password},
+				Schema:           "public", Plan: saved, AutoApprove: true, Quiet: true,
+			}, nil))
+
+			// Check the row, new column and live catalog independently of pgschema's inspector.
+			var note, tableOptions, toastOptions string
+			err = conn.QueryRow(`
+				SELECT o.note, c.reloptions::text, toast.reloptions::text
+				FROM orders o
+				JOIN pg_class c ON c.oid = o.tableoid
+				JOIN pg_class toast ON toast.oid = c.reltoastrelid
+				WHERE o.id = 1 AND o.status IS NULL`).Scan(&note, &tableOptions, &toastOptions)
+			require.NoError(t, err)
+			require.Equal(t, "keep me", note)
+			require.Equal(t, "{fillfactor=85}", tableOptions)
+			require.Equal(t, "{autovacuum_enabled=false}", toastOptions)
+		})
+	}
+}
+
 // TestPlanAndApply tests the complete CLI (plan and apply) workflow using test cases
 // from testdata/diff/. This test exercises the full end-to-end CLI commands that
 // users will execute, providing comprehensive validation of the plan and apply workflow.
