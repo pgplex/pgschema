@@ -186,16 +186,15 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		return fmt.Errorf("either config.Plan or config.File must be provided")
 	}
 
-	// Load ignore configuration for fingerprint validation
+	// Load project configuration for fingerprint validation
 	projectConfig, err := util.LoadConfig()
 	if err != nil {
 		return err
 	}
-	ignoreConfig := projectConfig.Ignore
 
 	// Validate schema fingerprint if plan has one
 	if migrationPlan.SourceFingerprint != nil {
-		err := validateSchemaFingerprint(migrationPlan, &target, config.Schema, ignoreConfig)
+		err := validateSchemaFingerprint(migrationPlan, &target, config.Schema, projectConfig)
 		if err != nil {
 			return err
 		}
@@ -414,10 +413,9 @@ func RunApply(cmd *cobra.Command, args []string) error {
 }
 
 // validateSchemaFingerprint validates that the current database schema matches the expected fingerprint
-func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.ConnectionConfig, schema string, ignoreConfig *ir.IgnoreConfig) error {
-	// Get current state from target database with ignore config
-	// This ensures ignored objects are excluded from fingerprint calculation
-	currentStateIR, err := util.GetIRFromConnection(target, schema, ignoreConfig, "")
+func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.ConnectionConfig, schema string, projectConfig *util.Config) error {
+	// Inspect the same schema properties used during planning.
+	currentStateIR, err := projectConfig.InspectDatabase(target, schema, "")
 	if err != nil {
 		return fmt.Errorf("failed to get current database state for fingerprint validation: %w", err)
 	}

@@ -287,7 +287,7 @@ func (c *PlanConfig) providerConnection(provider postgres.DesiredStateProvider) 
 // The caller must provide a non-nil provider instance for validating the desired state schema.
 // The caller is responsible for managing the provider lifecycle (creation and cleanup).
 func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*plan.Plan, error) {
-	// Load ignore configuration
+	// Load project configuration
 	projectConfig, err := util.LoadConfig()
 	if err != nil {
 		return nil, err
@@ -307,7 +307,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Get current state from target database
 	target := config.TargetConfig()
-	currentStateIR, err := util.GetIRFromConnection(&target, config.Schema, ignoreConfig, "")
+	currentStateIR, err := projectConfig.InspectDatabase(&target, config.Schema, "")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current state from database: %w", err)
 	}
@@ -364,7 +364,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	// in for - the Inspector needs both to correctly scope extension-owned
 	// type handling to the real schema, not the temp one (PR #608 review
 	// feedback; see Inspector.SetManagedSchema).
-	desiredStateIR, err := util.GetIRFromConnection(&inspection, schemaToInspect, ignoreConfig, config.Schema)
+	desiredStateIR, err := projectConfig.InspectDatabase(&inspection, schemaToInspect, config.Schema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get desired state: %w", err)
 	}

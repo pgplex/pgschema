@@ -75,12 +75,11 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 		config.MultiFile = false
 	}
 
-	// Load ignore configuration
+	// Load project configuration
 	projectConfig, err := util.LoadConfig()
 	if err != nil {
 		return "", err
 	}
-	ignoreConfig := projectConfig.Ignore
 
 	// Get IR from database using the shared utility
 	target := config.TargetConnection
@@ -96,7 +95,7 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 		}.WithTargetEnv()
 		target = &resolved
 	}
-	schemaIR, err := util.GetIRFromConnection(target, config.Schema, ignoreConfig, "")
+	schemaIR, err := projectConfig.InspectDatabase(target, config.Schema, "")
 	if err != nil {
 		return "", fmt.Errorf("failed to get database schema: %w", err)
 	}

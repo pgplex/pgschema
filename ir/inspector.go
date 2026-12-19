@@ -37,6 +37,9 @@ const (
 
 // Inspector builds IR from database queries
 type Inspector struct {
+	// ManageTableStorageParameters includes table WITH options in the schema IR.
+	ManageTableStorageParameters bool
+
 	// db is the connection wrapped in tracingDB, so every query is attributed
 	// to the BuildIR step that issued it (see trace.go).
 	db           queries.DBTX
@@ -474,6 +477,11 @@ func (i *Inspector) buildTables(ctx context.Context, schema *IR, targetSchema st
 			Policies:    make(map[string]*RLSPolicy),
 		}
 
+		if i.ManageTableStorageParameters {
+			// Catalog order reflects the order of SET operations. Keep fingerprints stable.
+			slices.Sort(table.StorageParameters)
+			t.StorageParameters = table.StorageParameters
+		}
 		dbSchema.SetTable(tableName, t)
 	}
 

@@ -555,6 +555,7 @@ type tableDiff struct {
 	OldComment         string
 	NewComment         string
 	PersistenceChanged bool
+	StorageChanges     []string
 	// PartitionChanged is set when the partition parent or bound differs. The
 	// old parent (empty when the table stood alone) names the DETACH; the new
 	// parent and bound come from Table. See partition.go. (#639)

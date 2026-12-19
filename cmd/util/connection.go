@@ -138,6 +138,11 @@ func GetIRFromDatabase(host string, port int, db, user, password, sslmode, schem
 
 // GetIRFromConnection inspects a database using the complete connection configuration.
 func GetIRFromConnection(config *ConnectionConfig, schemaName string, ignoreConfig *ir.IgnoreConfig, managedSchema string) (*ir.IR, error) {
+	return Config{Ignore: ignoreConfig}.InspectDatabase(config, schemaName, managedSchema)
+}
+
+// InspectDatabase builds the schema IR using the project's inspection settings.
+func (project Config) InspectDatabase(config *ConnectionConfig, schemaName, managedSchema string) (*ir.IR, error) {
 	conn, err := Connect(config)
 	if err != nil {
 		return nil, err
@@ -152,7 +157,8 @@ func GetIRFromConnection(config *ConnectionConfig, schemaName string, ignoreConf
 	ctx := context.Background()
 
 	// Build IR using the IR system with ignore config
-	inspector := ir.NewInspector(conn, ignoreConfig)
+	inspector := ir.NewInspector(conn, project.Ignore)
+	inspector.ManageTableStorageParameters = project.ManageTableStorageParameters
 	if managedSchema != "" {
 		inspector.SetManagedSchema(managedSchema)
 	}
