@@ -1,0 +1,15 @@
+/* Mintlify sets white text on every banner element in its utilities layer. */
+@layer utilities {
+  html:not(.dark) #banner,
+  html:not(.dark) #banner * {
+    color: #01051c !important;
+  }
+
+  html:not(.dark) #banner a:hover {
+    text-decoration-color: currentColor;
+  }
+
+  html:not(.dark) #banner button:hover {
+    background-color: #cfe3ff;
+  }
+}

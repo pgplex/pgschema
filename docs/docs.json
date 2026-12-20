@@ -11,6 +11,14 @@
     "dark": "#CF2F2A"
   },
   "favicon": "/favicon.ico",
+  "banner": {
+    "content": "Catch risky schema changes early. [Try\u00a0SQLBat\u00a0with\u00a0pgschema\u00a0→](https://sqlbat.com/docs/integrations/pgschema)",
+    "color": {
+      "light": "#E7F1FF",
+      "dark": "#193C70"
+    },
+    "dismissible": true
+  },
   "navigation": {
     "tabs": [
       {
