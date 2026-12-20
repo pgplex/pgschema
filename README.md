@@ -3,7 +3,7 @@
 > 
 > Brought to you by [Bytebase](https://www.bytebase.com/), open-source database governance platform.
 
-![](https://raw.githubusercontent.com/pgplex/website/refs/heads/main/public/banner-pgschema.png)
+[![Try SQLBat, the best companion for pgschema. Catch risky schema changes before you merge.](docs/images/sqlbat.webp)](https://sqlbat.com/docs/integrations/pgschema)
 
 <a href="https://www.star-history.com/?repos=pgplex%2Fpgschema&type=date&legend=top-left">
  <picture>
