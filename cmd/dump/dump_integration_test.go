@@ -752,3 +752,76 @@ func compareSchemaOutputs(t *testing.T, actualOutput, expectedOutput string, tes
 		}
 	}
 }
+
+// TestDumpCommand_CrossSchemaPartitions dumps a hierarchy whose partitions sit
+// in another schema. Each schema's dump must succeed on its own, and replaying
+// the parent schema's dump and then the partitions' must rebuild the catalog:
+// every index valid, every partition index attached, and both dumps unchanged.
+func TestDumpCommand_CrossSchemaPartitions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	setup, err := os.ReadFile("../../testdata/dump/cross_schema_partitions/setup.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas := []string{"app", "app_parts"}
+	dumpAll := func(host string, port int, dbname, user, password string) []string {
+		var dumps []string
+		for _, schema := range schemas {
+			output, err := ExecuteDump(&DumpConfig{
+				Host: host, Port: port, DB: dbname, User: user, Password: password, Schema: schema,
+			})
+			if err != nil {
+				t.Fatalf("Dump of schema %s failed: %v", schema, err)
+			}
+			dumps = append(dumps, output)
+		}
+		return dumps
+	}
+
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
+	if _, err := conn.Exec(string(setup)); err != nil {
+		t.Fatalf("Failed to execute setup.sql: %v", err)
+	}
+	original := dumpAll(host, port, dbname, user, password)
+	if strings.Contains(original[0], "ATTACH PARTITION app_parts.") {
+		t.Fatalf("Schema app attaches indexes of schema app_parts:\n%s", original[0])
+	}
+
+	replay, rHost, rPort, rDB, rUser, rPassword := sharedPG.CreateDatabase(t)
+	for i, schema := range schemas {
+		statements := fmt.Sprintf("CREATE SCHEMA %s; SET search_path TO %s;\n%s", schema, schema, original[i])
+		if _, err := replay.Exec(statements); err != nil {
+			t.Fatalf("Replaying the dump of schema %s failed: %v\n%s", schema, err, original[i])
+		}
+	}
+	if _, err := replay.Exec("RESET search_path"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each index of app.events has one attached index per partition.
+	var invalid, unattached int
+	err = replay.QueryRow(`
+		SELECT
+			(SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+				JOIN pg_namespace n ON n.oid = c.relnamespace
+				WHERE n.nspname IN ('app', 'app_parts') AND NOT i.indisvalid),
+			(SELECT count(*) FROM pg_index pi
+				CROSS JOIN pg_inherits pt
+				WHERE pi.indrelid = 'app.events'::regclass AND pt.inhparent = 'app.events'::regclass
+				AND NOT EXISTS (
+					SELECT FROM pg_inherits ii JOIN pg_index ci ON ci.indexrelid = ii.inhrelid
+					WHERE ii.inhparent = pi.indexrelid AND ci.indrelid = pt.inhrelid))`,
+	).Scan(&invalid, &unattached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if invalid != 0 || unattached != 0 {
+		t.Fatalf("Replay left %d invalid indexes and %d partitions without an attached index", invalid, unattached)
+	}
+
+	for i, dump := range dumpAll(rHost, rPort, rDB, rUser, rPassword) {
+		compareSchemaOutputs(t, dump, original[i], "cross_schema_partitions_"+schemas[i])
+	}
+}
