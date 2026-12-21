@@ -3,8 +3,6 @@ title: "Introduction"
 description: "Declarative schema migration for Postgres"
 ---
 
-import { AsciinemaPlayer } from '/snippets/asciinema-player.mdx';
-
 <img 
   className="block dark:hidden" 
   src="/logo/light.png" 
@@ -26,9 +24,7 @@ import { AsciinemaPlayer } from '/snippets/asciinema-player.mdx';
 
 Think of it as Terraform for your Postgres schemas - declare your desired state, generate plan, preview changes, and apply them with confidence.
 
-Watch in action:
-
-<AsciinemaPlayer recordingId="vXHygDMUkGYsF6nmz2h0ONEQC" title="pgschema workflow demo" height="550px" />
+![Dump the schema, add a name column to users in schema.sql, then preview and apply the change with pgschema.](/images/workflow.svg)
 
 ## Why pgschema?
 

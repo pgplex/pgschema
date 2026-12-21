@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="580" viewBox="0 0 720 464">
+  <title>Adding a column with pgschema</title>
+  <desc>Dump the users table, add name text to schema.sql, review the generated ALTER TABLE statement, and apply the change.</desc>
+  <style>
+    text { font: 21px Menlo, Consolas, "Liberation Mono", monospace; fill: #e6edf5 }
+    .header text { font: 600 17px system-ui, sans-serif; fill: #a2afc2 }
+    .header .brand { font-size: 21px; fill: #f6f8fa }
+    .keyword { fill: #c1a5ff }
+    .type { fill: #8ed5ff }
+    .prompt { fill: #ff9485; font-weight: bold }
+    .added { fill: #76e4af }
+    .flag { fill: #a2afc2 }
+
+    .confirm { opacity: 0 }
+
+    /* The unanimated image shows the complete workflow. */
+    @media (prefers-reduced-motion: no-preference) {
+      .dump, .edit, .plan, .apply, .insert, .tail, .plan-command, .ddl, .apply-command, .confirm, .answer, .success {
+        animation: 9s infinite both;
+      }
+      .dump { animation-name: dump }
+      .edit { animation-name: edit }
+      .plan { animation-name: plan }
+      .apply { animation-name: apply }
+      .insert { animation-name: insert }
+      .tail { animation-name: shift }
+      .plan-command { animation-name: plan-command }
+      .ddl { animation-name: ddl }
+      .apply-command { animation-name: apply-command }
+      .confirm { animation-name: confirm }
+      .answer { animation-name: answer }
+      .success { animation-name: success }
+      @keyframes dump { 0%, 15% { fill: #ff9485 } 17%, 100% { fill: #a2afc2 } }
+      @keyframes edit { 0%, 15%, 32%, 100% { fill: #a2afc2 } 17%, 30% { fill: #ff9485 } }
+      @keyframes plan { 0%, 30%, 59%, 100% { fill: #a2afc2 } 32%, 57% { fill: #ff9485 } }
+      @keyframes apply { 0%, 57% { fill: #a2afc2 } 59%, 100% { fill: #ff9485 } }
+      @keyframes shift { 0%, 15%, 100% { transform: translateY(-28px) } 17%, 98% { transform: translateY(0) } }
+      @keyframes insert { 0%, 17%, 100% { opacity: 0 } 19%, 98% { opacity: 1 } }
+      @keyframes plan-command { 0%, 31%, 100% { opacity: 0 } 33%, 98% { opacity: 1 } }
+      @keyframes ddl { 0%, 42%, 100% { opacity: 0 } 44%, 98% { opacity: 1 } }
+      @keyframes apply-command { 0%, 58%, 100% { opacity: 0 } 60%, 98% { opacity: 1 } }
+      @keyframes confirm { 0%, 69%, 82%, 100% { opacity: 0 } 71%, 81% { opacity: 1 } }
+      @keyframes answer { 0%, 75% { opacity: 0 } 76%, 100% { opacity: 1 } }
+      @keyframes success { 0%, 82%, 100% { opacity: 0 } 84%, 98% { opacity: 1 } }
+
+      /* Reveal one monospace character per step. */
+      #column rect { animation: type-column 9s infinite }
+      #plan rect { animation: type-plan 9s infinite }
+      #apply rect { animation: type-apply 9s infinite }
+      @keyframes type-column {
+        0%, 18% { transform: scaleX(0); animation-timing-function: steps(10) }
+        26%, 100% { transform: scaleX(1) }
+      }
+      @keyframes type-plan {
+        0%, 31% { transform: scaleX(0); animation-timing-function: steps(31) }
+        41%, 100% { transform: scaleX(1) }
+      }
+      @keyframes type-apply {
+        0%, 58% { transform: scaleX(0); animation-timing-function: steps(32) }
+        68%, 100% { transform: scaleX(1) }
+      }
+    }
+  </style>
+  <defs>
+    <clipPath id="column"><rect width="127" height="28"/></clipPath>
+    <clipPath id="plan"><rect width="393" height="28"/></clipPath>
+    <clipPath id="apply"><rect width="406" height="28"/></clipPath>
+    <linearGradient id="logo" x2="1" y2="1">
+      <stop stop-color="#ffb1a6"/><stop offset=".5" stop-color="#f4473c"/><stop offset="1" stop-color="#cf2f2a"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="720" height="464" rx="16" fill="#10151e"/>
+  <g class="header">
+    <path fill="url(#logo)" transform="translate(27 17) scale(.32)" d="M20 0 0 34.6H40Z M58 78 78 43.4H38Z"/>
+    <text class="brand" x="61" y="36">pgschema</text>
+    <text class="dump" x="333" y="36">Dump</text>
+    <text class="edit" x="442" y="36">Edit</text>
+    <text class="plan" x="535" y="36">Plan</text>
+    <text class="apply" x="631" y="36">Apply</text>
+    <path d="M410 25l5 5-5 5 M504 25l5 5-5 5 M600 25l5 5-5 5" fill="none" stroke="#63728a" stroke-width="2"/>
+  </g>
+  <path stroke="#2c3645" d="M0 59.5h720"/>
+  <text x="28" y="99"><tspan class="prompt">$</tspan> pgschema dump &gt; schema.sql</text>
+
+  <!-- schema.sql -->
+  <rect x="24" y="120" width="672" height="194" rx="9" fill="#1a2230"/>
+  <text x="53" y="151"><tspan class="keyword">CREATE TABLE IF NOT EXISTS</tspan> users (</text>
+  <text x="103" y="179">id <tspan class="type">integer</tspan>,</text>
+  <text x="103" y="207">email <tspan class="type">text</tspan> <tspan class="keyword">NOT NULL</tspan>,</text>
+  <g class="insert">
+    <rect x="24" y="214" width="672" height="28" fill="#173a35"/>
+    <text class="added" x="31" y="235">+</text>
+    <g transform="translate(103 214)" clip-path="url(#column)">
+      <text y="21" class="added" textLength="126" lengthAdjust="spacingAndGlyphs">name text,</text>
+    </g>
+  </g>
+  <g class="tail">
+    <text x="103" y="263"><tspan class="keyword">CONSTRAINT</tspan> users_pkey <tspan class="keyword">PRIMARY KEY</tspan> (id)</text>
+    <text x="53" y="291">);</text>
+  </g>
+
+  <g class="plan-command">
+    <text class="prompt" x="28" y="351">$</text>
+    <g transform="translate(53 330)" clip-path="url(#plan)">
+      <text y="21" textLength="392" lengthAdjust="spacingAndGlyphs">pgschema plan <tspan class="flag">--file</tspan> schema.sql</text>
+    </g>
+  </g>
+  <text class="ddl" x="53" y="379"><tspan class="keyword">ALTER TABLE</tspan> users <tspan class="keyword">ADD COLUMN</tspan> <tspan class="added">name text</tspan>;</text>
+  <g class="apply-command">
+    <text class="prompt" x="28" y="415">$</text>
+    <g transform="translate(53 394)" clip-path="url(#apply)">
+      <text y="21" textLength="405" lengthAdjust="spacingAndGlyphs">pgschema apply <tspan class="flag">--file</tspan> schema.sql</text>
+    </g>
+  </g>
+  <text class="confirm" x="53" y="443">Do you want to apply these changes? (yes/no): <tspan class="answer added">yes</tspan></text>
+  <text class="success added" x="53" y="443">Changes applied successfully!</text>
+</svg>

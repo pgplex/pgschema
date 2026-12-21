@@ -25,9 +25,7 @@ pgschema dump → edit schema.sql → pgschema plan → pgschema apply
 
 See more details in the [introduction blog post](https://www.pgschema.com/blog/pgschema-postgres-declarative-schema-migration-like-terraform).
 
-Watch in action:
-
-[![asciicast](https://asciinema.org/a/vXHygDMUkGYsF6nmz2h0ONEQC.svg)](https://asciinema.org/a/vXHygDMUkGYsF6nmz2h0ONEQC)
+![Dump the schema, add a name column to users in schema.sql, then preview and apply the change with pgschema.](docs/images/workflow.svg)
 
 ## Why pgschema
 

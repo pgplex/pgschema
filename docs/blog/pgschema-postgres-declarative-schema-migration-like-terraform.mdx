@@ -3,8 +3,6 @@ title: "pgschema: Postgres Declarative Schema Migration, like Terraform"
 description: "Introducing pgschema, a declarative schema migration tool for PostgreSQL with Terraform-style plan-review-apply workflow, no migration table, and comprehensive support for all schema objects."
 ---
 
-import { AsciinemaPlayer } from '/snippets/asciinema-player.mdx';
-
 ## Introduction
 
 ![pgschema logo](/logo/light.png)
@@ -122,7 +120,7 @@ The tool automatically:
 
 ## Declarative Workflow
 
-<AsciinemaPlayer recordingId="vXHygDMUkGYsF6nmz2h0ONEQC" title="pgschema workflow demo" height="550px" />
+![Dump the schema, add a name column to users in schema.sql, then preview and apply the change with pgschema.](/images/workflow.svg)
 
 This workflow mirrors Terraform's approach and fits [GitOps](/workflow/gitops) nicely:
 
