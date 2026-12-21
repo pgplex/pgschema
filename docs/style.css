@@ -13,3 +13,8 @@
     background-color: #cfe3ff;
   }
 }
+
+/* Mintlify rounds Markdown images by default. */
+img[src$="/images/workflow.svg"] {
+  border-radius: 0;
+}

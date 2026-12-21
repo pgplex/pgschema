@@ -71,7 +71,7 @@
     </linearGradient>
   </defs>
 
-  <rect width="720" height="464" rx="16" fill="#10151e"/>
+  <rect width="720" height="464" fill="#10151e"/>
   <!-- Original pgschema logo from pgplex/public/icons/pgschema-full.svg, with the dark theme wordmark. -->
   <g transform="translate(21 10.8) scale(.32)" aria-label="pgschema">
     <path fill="url(#logo)" d="M41 21 21 55.6h40Z M79 99 99 64.4H59Z"/>
@@ -89,7 +89,7 @@
   <text x="28" y="99"><tspan class="prompt">$</tspan> pgschema dump &gt; schema.sql</text>
 
   <!-- schema.sql -->
-  <rect x="24" y="120" width="672" height="194" rx="9" fill="#1a2230"/>
+  <rect x="24" y="120" width="672" height="194" fill="#1a2230"/>
   <text x="53" y="151"><tspan class="keyword">CREATE TABLE IF NOT EXISTS</tspan> users (</text>
   <text x="103" y="179">id <tspan class="type">integer</tspan>,</text>
   <text x="103" y="207">email <tspan class="type">text</tspan> <tspan class="keyword">NOT NULL</tspan>,</text>
