@@ -52,7 +52,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 			continue
 		}
 
-		// Check if only LEAKPROOF, PARALLEL or ROWS attributes changed (not the function body/definition)
+		// Check if only LEAKPROOF, PARALLEL, COST or ROWS attributes changed (not the function body/definition)
 		onlyAttributesChanged := functionsEqualExceptAttributes(oldFunc, newFunc)
 
 		if onlyAttributesChanged {
@@ -86,6 +86,27 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 						qualifyEntityName(newFunc.Schema, newFunc.Name, targetSchema),
 						newFunc.GetArguments())
 				}
+
+				context := &diffContext{
+					Type:                DiffTypeFunction,
+					Operation:           DiffOperationAlter,
+					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Source:              diff,
+					CanRunInTransaction: true,
+				}
+				collector.collect(context, stmt)
+			}
+
+			// Check COST changes; an empty Cost means the default of the language
+			if oldFunc.Cost != newFunc.Cost {
+				cost := newFunc.Cost
+				if cost == "" {
+					cost = newFunc.DefaultCost()
+				}
+				stmt := fmt.Sprintf("ALTER FUNCTION %s(%s) COST %s;",
+					qualifyEntityName(newFunc.Schema, newFunc.Name, targetSchema),
+					newFunc.GetArguments(),
+					cost)
 
 				context := &diffContext{
 					Type:                DiffTypeFunction,
@@ -284,6 +305,11 @@ func generateFunctionSQL(function *ir.Function, targetSchema string, qualifySche
 	}
 	// Note: Don't output PARALLEL UNSAFE (it's the default)
 
+	// Add COST estimate when not the default of the language
+	if function.Cost != "" {
+		stmt.WriteString(fmt.Sprintf("\nCOST %s", function.Cost))
+	}
+
 	// Add ROWS estimate for set-returning functions when not the default (1000)
 	if function.Rows != "" {
 		stmt.WriteString(fmt.Sprintf("\nROWS %s", function.Rows))
@@ -428,7 +454,7 @@ func formatFunctionParameter(param *ir.Parameter, includeDefault bool, targetSch
 	return part
 }
 
-// functionsEqualExceptAttributes compares two functions ignoring the LEAKPROOF, PARALLEL and ROWS attributes
+// functionsEqualExceptAttributes compares two functions ignoring the LEAKPROOF, PARALLEL, COST and ROWS attributes
 // Used to determine if ALTER FUNCTION can be used instead of CREATE OR REPLACE
 func functionsEqualExceptAttributes(old, new *ir.Function) bool {
 	if old.Schema != new.Schema {
@@ -458,7 +484,7 @@ func functionsEqualExceptAttributes(old, new *ir.Function) bool {
 	if !setConfigEqual(old.SetConfig, new.SetConfig) {
 		return false
 	}
-	// Note: We intentionally do NOT compare IsLeakproof, Parallel or Rows here
+	// Note: We intentionally do NOT compare IsLeakproof, Parallel, Cost or Rows here
 	// That's the whole point - we want to detect when only those attributes changed
 
 	// Compare using normalized Parameters array
@@ -491,6 +517,9 @@ func functionsEqual(old, new *ir.Function) bool {
 		return false
 	}
 	if old.IsSecurityDefiner != new.IsSecurityDefiner {
+		return false
+	}
+	if old.Cost != new.Cost {
 		return false
 	}
 	if old.Rows != new.Rows {
@@ -543,6 +572,9 @@ func functionsEqualExceptComment(old, new *ir.Function) bool {
 		return false
 	}
 	if old.IsSecurityDefiner != new.IsSecurityDefiner {
+		return false
+	}
+	if old.Cost != new.Cost {
 		return false
 	}
 	if old.Rows != new.Rows {

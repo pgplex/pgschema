@@ -2225,6 +2225,8 @@ SELECT
     p.proretset AS returns_set,
     -- Planner row estimate for set-returning functions (ROWS n); text so it round-trips as pg_dump prints it
     p.prorows::text AS result_rows,
+    -- Planner cost estimate (COST n), text for the same reason
+    p.procost::text AS execution_cost,
     COALESCE(p.proconfig, '{}') AS set_config
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
@@ -2287,6 +2289,7 @@ type GetFunctionsForSchemaRow struct {
 	ParallelMode               interface{}    `db:"parallel_mode" json:"parallel_mode"`
 	ReturnsSet                 bool           `db:"returns_set" json:"returns_set"`
 	ResultRows                 sql.NullString `db:"result_rows" json:"result_rows"`
+	ExecutionCost              sql.NullString `db:"execution_cost" json:"execution_cost"`
 	SetConfig                  []string       `db:"set_config" json:"set_config"`
 }
 
@@ -2319,6 +2322,7 @@ func (q *Queries) GetFunctionsForSchema(ctx context.Context, dollar_1 sql.NullSt
 			&i.ParallelMode,
 			&i.ReturnsSet,
 			&i.ResultRows,
+			&i.ExecutionCost,
 			pq.Array(&i.SetConfig),
 		); err != nil {
 			return nil, err
