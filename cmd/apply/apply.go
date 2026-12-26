@@ -232,13 +232,22 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		fmt.Println("\nApplying changes...")
 	}
 
-	conn, err := util.Connect(&target)
+	db, err := util.Connect(&target)
 	if err != nil {
 		return fmt.Errorf("failed to connect to database: %w", err)
 	}
-	defer conn.Close()
+	defer db.Close()
 
 	ctx := context.Background()
+
+	// Run everything on one session. The pool would silently reconnect after a
+	// lost connection, dropping the SET values below; without search_path, the
+	// plan's unqualified DDL would then land in the wrong schema.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to open database session: %w", err)
+	}
+	defer conn.Close()
 
 	// Set lock timeout before executing changes
 	if config.LockTimeout != "" {
@@ -435,7 +444,7 @@ func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.Connection
 }
 
 // executeGroup executes all steps in a group, handling directives separately from SQL statements
-func executeGroup(ctx context.Context, conn *sql.DB, group plan.ExecutionGroup, groupNum int, quiet bool, retry lockRetryConfig) error {
+func executeGroup(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, groupNum int, quiet bool, retry lockRetryConfig) error {
 	// Check if this group has directives
 	hasDirectives := false
 
@@ -459,7 +468,7 @@ func executeGroup(ctx context.Context, conn *sql.DB, group plan.ExecutionGroup, 
 }
 
 // executeGroupConcatenated concatenates all SQL statements and executes them in an implicit transaction
-func executeGroupConcatenated(ctx context.Context, conn *sql.DB, group plan.ExecutionGroup, groupNum int, quiet bool, retry lockRetryConfig) error {
+func executeGroupConcatenated(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, groupNum int, quiet bool, retry lockRetryConfig) error {
 	var sqlStatements []string
 
 	// Collect all SQL statements
@@ -496,7 +505,7 @@ func executeGroupConcatenated(ctx context.Context, conn *sql.DB, group plan.Exec
 }
 
 // executeGroupIndividually executes statements individually without transactions
-func executeGroupIndividually(ctx context.Context, conn *sql.DB, group plan.ExecutionGroup, groupNum int, quiet bool) error {
+func executeGroupIndividually(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, groupNum int, quiet bool) error {
 	for stepIdx, step := range group.Steps {
 		if step.Directive != nil {
 			// Handle directive execution
@@ -531,7 +540,7 @@ type lockRetryConfig struct {
 // (capped at lockRetryMaxBackoff) when the failure is a PostgreSQL
 // lock_not_available error (SQLSTATE 55P03), i.e. the statement could not
 // acquire a lock within --lock-timeout. Any other error is returned immediately.
-func execWithLockTimeoutRetry(ctx context.Context, conn *sql.DB, sqlStmt, description string, retry lockRetryConfig, quiet bool) (sql.Result, error) {
+func execWithLockTimeoutRetry(ctx context.Context, conn *sql.Conn, sqlStmt, description string, retry lockRetryConfig, quiet bool) (sql.Result, error) {
 	backoff := retry.Backoff
 
 	for attempt := 0; ; attempt++ {
