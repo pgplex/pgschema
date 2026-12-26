@@ -1437,6 +1437,10 @@ func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema
 			Rows:                rows,
 			SetConfig:           setConfig,
 		}
+		// Like pg_dump, keep COST only when it differs from the default.
+		if cost := fn.ExecutionCost.String; cost != "0" && cost != function.DefaultCost() {
+			function.Cost = cost
+		}
 
 		// Use name(arguments) as key to support function overloading
 		// This allows multiple functions with the same name but different signatures

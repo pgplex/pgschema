@@ -1,0 +1,38 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.0.2",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "f11e0a365f651187a76652eee5d7e38ae78fd39c0fe70b71855b8e83b4f22ef8"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER FUNCTION geo_distance(numeric, numeric) COST 10000;",
+          "type": "function",
+          "operation": "alter",
+          "path": "public.geo_distance"
+        },
+        {
+          "sql": "ALTER FUNCTION normalize_name(text) COST 100;",
+          "type": "function",
+          "operation": "alter",
+          "path": "public.normalize_name"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION score(\n    value integer\n)\nRETURNS integer\nLANGUAGE sql\nVOLATILE\nCOST 0.5\nAS $$\n    SELECT value + 1;\n$$;",
+          "type": "function",
+          "operation": "alter",
+          "path": "public.score"
+        },
+        {
+          "sql": "ALTER FUNCTION text_length(text) COST 1;",
+          "type": "function",
+          "operation": "alter",
+          "path": "public.text_length"
+        }
+      ]
+    }
+  ]
+}
