@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/ir"
+	"github.com/spf13/cobra"
 )
 
 // writeConfig writes content to a pgschema.toml in a fresh temp directory and
@@ -24,7 +25,7 @@ func writeConfig(t *testing.T, content string) string {
 func TestLoadConfig_FileNotExists(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	config, err := LoadConfig()
+	config, err := LoadConfig("")
 	if err != nil {
 		t.Fatalf("LoadConfig() should not error when file doesn't exist, got: %v", err)
 	}
@@ -42,7 +43,7 @@ func TestLoadConfig_CurrentDirectory(t *testing.T) {
 		t.Fatalf("Failed to write test file: %v", err)
 	}
 
-	config, err := LoadConfig()
+	config, err := LoadConfig("")
 	if err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
 	}
@@ -68,9 +69,9 @@ privileges = ["deploy_bot", "admin_*", "!admin_super"]
 default_privileges = ["deploy_bot"]
 `)
 
-	config, err := LoadConfigFromPath(path)
+	config, err := LoadConfig(path)
 	if err != nil {
-		t.Fatalf("LoadConfigFromPath() error = %v", err)
+		t.Fatalf("LoadConfig() error = %v", err)
 	}
 
 	want := &ir.IgnoreConfig{
@@ -114,9 +115,9 @@ tables = ["temp_*"]
 # Other object types are not listed
 `)
 
-	config, err := LoadConfigFromPath(path)
+	config, err := LoadConfig(path)
 	if err != nil {
-		t.Fatalf("LoadConfigFromPath() error = %v", err)
+		t.Fatalf("LoadConfig() error = %v", err)
 	}
 
 	want := &ir.IgnoreConfig{Tables: []string{"temp_*"}}
@@ -136,12 +137,12 @@ func TestLoadConfig_Empty(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			config, err := LoadConfigFromPath(writeConfig(t, tt.content))
+			config, err := LoadConfig(writeConfig(t, tt.content))
 			if err != nil {
-				t.Fatalf("LoadConfigFromPath() should not error, got: %v", err)
+				t.Fatalf("LoadConfig() should not error, got: %v", err)
 			}
 			if config == nil {
-				t.Fatal("LoadConfigFromPath() returned nil config")
+				t.Fatal("LoadConfig() returned nil config")
 			}
 			// Nothing is ignored, whether Ignore is nil or empty.
 			if config.Ignore.ShouldIgnoreTable("users") {
@@ -156,15 +157,15 @@ func TestLoadConfig_InvalidTOML(t *testing.T) {
 tables = ["temp_*"  # Missing closing brackets
 `)
 
-	config, err := LoadConfigFromPath(path)
+	config, err := LoadConfig(path)
 	if err == nil {
-		t.Fatal("LoadConfigFromPath() should return error for invalid TOML")
+		t.Fatal("LoadConfig() should return error for invalid TOML")
 	}
 	if !strings.Contains(err.Error(), path) {
 		t.Errorf("error %q should mention the file path %q", err.Error(), path)
 	}
 	if config != nil {
-		t.Error("LoadConfigFromPath() should return nil config for invalid TOML")
+		t.Error("LoadConfig() should return nil config for invalid TOML")
 	}
 }
 
@@ -194,15 +195,15 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			config, err := LoadConfigFromPath(writeConfig(t, tt.content))
+			config, err := LoadConfig(writeConfig(t, tt.content))
 			if err == nil {
-				t.Fatal("LoadConfigFromPath() should return error for unknown keys")
+				t.Fatal("LoadConfig() should return error for unknown keys")
 			}
 			if !strings.Contains(err.Error(), tt.wantKey) {
 				t.Errorf("error %q should mention %q", err.Error(), tt.wantKey)
 			}
 			if config != nil {
-				t.Error("LoadConfigFromPath() should return nil config for unknown keys")
+				t.Error("LoadConfig() should return nil config for unknown keys")
 			}
 		})
 	}
@@ -213,12 +214,12 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 func TestLoadConfig_LegacyNestedSection(t *testing.T) {
 	path := writeConfig(t, "[ignore.views]\npatterns = [\"batch_stack_v\"]\n")
 
-	config, err := LoadConfigFromPath(path)
+	config, err := LoadConfig(path)
 	if err == nil {
-		t.Fatal("LoadConfigFromPath() should return error for [ignore.views] sections")
+		t.Fatal("LoadConfig() should return error for [ignore.views] sections")
 	}
 	if config != nil {
-		t.Error("LoadConfigFromPath() should return nil config for [ignore.views] sections")
+		t.Error("LoadConfig() should return nil config for [ignore.views] sections")
 	}
 }
 
@@ -247,9 +248,9 @@ func TestLoadConfig_LegacyIgnoreFile(t *testing.T) {
 				}
 			}
 
-			config, err := LoadConfigFromPath(configPath)
+			config, err := LoadConfig(configPath)
 			if err == nil {
-				t.Fatal("LoadConfigFromPath() should return error when .pgschemaignore exists")
+				t.Fatal("LoadConfig() should return error when .pgschemaignore exists")
 			}
 			for _, want := range []string{legacyPath, "no longer supported as of pgschema 2.0.0", "[ignore]", ConfigFileName} {
 				if !strings.Contains(err.Error(), want) {
@@ -257,7 +258,7 @@ func TestLoadConfig_LegacyIgnoreFile(t *testing.T) {
 				}
 			}
 			if config != nil {
-				t.Error("LoadConfigFromPath() should return nil config when .pgschemaignore exists")
+				t.Error("LoadConfig() should return nil config when .pgschemaignore exists")
 			}
 		})
 	}
@@ -272,15 +273,15 @@ func TestLoadConfig_LegacyIgnoreFileDanglingSymlink(t *testing.T) {
 		t.Skipf("symlinks not supported: %v", err)
 	}
 
-	config, err := LoadConfigFromPath(filepath.Join(dir, ConfigFileName))
+	config, err := LoadConfig(filepath.Join(dir, ConfigFileName))
 	if err == nil {
-		t.Fatal("LoadConfigFromPath() should return error for a dangling .pgschemaignore symlink")
+		t.Fatal("LoadConfig() should return error for a dangling .pgschemaignore symlink")
 	}
 	if !strings.Contains(err.Error(), "no longer supported") {
 		t.Errorf("error %q should be the migration error", err.Error())
 	}
 	if config != nil {
-		t.Error("LoadConfigFromPath() should return nil config for a dangling .pgschemaignore symlink")
+		t.Error("LoadConfig() should return nil config for a dangling .pgschemaignore symlink")
 	}
 }
 
@@ -294,15 +295,15 @@ func TestLoadConfig_LegacyIgnoreFileLookupError(t *testing.T) {
 		t.Fatalf("Failed to write test file: %v", err)
 	}
 
-	config, err := LoadConfigFromPath(filepath.Join(notDir, ConfigFileName))
+	config, err := LoadConfig(filepath.Join(notDir, ConfigFileName))
 	if err == nil {
-		t.Fatal("LoadConfigFromPath() should return error when the .pgschemaignore lookup fails")
+		t.Fatal("LoadConfig() should return error when the .pgschemaignore lookup fails")
 	}
 	if !strings.Contains(err.Error(), ".pgschemaignore") {
 		t.Errorf("error %q should mention .pgschemaignore", err.Error())
 	}
 	if config != nil {
-		t.Error("LoadConfigFromPath() should return nil config when the .pgschemaignore lookup fails")
+		t.Error("LoadConfig() should return nil config when the .pgschemaignore lookup fails")
 	}
 }
 
@@ -315,14 +316,131 @@ func TestLoadConfig_DanglingSymlink(t *testing.T) {
 		t.Skipf("symlinks not supported: %v", err)
 	}
 
-	config, err := LoadConfigFromPath(path)
+	config, err := LoadConfig(path)
 	if err == nil {
-		t.Fatal("LoadConfigFromPath() should return error for a dangling pgschema.toml symlink")
+		t.Fatal("LoadConfig() should return error for a dangling pgschema.toml symlink")
 	}
 	if !strings.Contains(err.Error(), path) {
 		t.Errorf("error %q should mention the file path %q", err.Error(), path)
 	}
 	if config != nil {
-		t.Error("LoadConfigFromPath() should return nil config for a dangling pgschema.toml symlink")
+		t.Error("LoadConfig() should return nil config for a dangling pgschema.toml symlink")
+	}
+}
+
+// A named config file replaces the default one instead of merging with it.
+func TestLoadConfig_ExplicitPath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(ConfigFileName, []byte("[ignore]\ntables = [\"default_*\"]\n"), 0644); err != nil {
+		t.Fatalf("Failed to write test file: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "fungi.toml")
+	if err := os.WriteFile(path, []byte("[ignore]\ntables = [\"named_*\"]\n"), 0644); err != nil {
+		t.Fatalf("Failed to write test file: %v", err)
+	}
+
+	config, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if !config.Ignore.ShouldIgnoreTable("named_table") {
+		t.Error("named_table should be ignored by the named config")
+	}
+	if config.Ignore.ShouldIgnoreTable("default_table") {
+		t.Error("default_table should NOT be ignored: pgschema.toml must not be read")
+	}
+}
+
+// Unlike the default pgschema.toml, a file named explicitly must exist: running
+// without its ignore rules would plan changes to the objects it hides.
+func TestLoadConfig_ExplicitPathMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.toml")
+
+	config, err := LoadConfig(path)
+	if err == nil {
+		t.Fatal("LoadConfig() should return error when the named file doesn't exist")
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Errorf("error %q should mention the file path %q", err.Error(), path)
+	}
+	if config != nil {
+		t.Error("LoadConfig() should return nil config when the named file doesn't exist")
+	}
+}
+
+func TestConfigFileFromFlag(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		want    string
+		wantErr bool
+	}{
+		{name: "not set"},
+		{name: "path", args: []string{"--config", "fungi.toml"}, want: "fungi.toml"},
+		{name: "explicitly empty", args: []string{"--config", ""}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			AddConfigFlag(cmd)
+			if err := cmd.ParseFlags(tt.args); err != nil {
+				t.Fatalf("ParseFlags() error = %v", err)
+			}
+
+			got, err := ConfigFileFromFlag(cmd)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ConfigFileFromFlag() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("ConfigFileFromFlag() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// The .pgschemaignore check must look in the directory the OS reads the config
+// from. Cleaning "link/.." lexically would check the wrong one.
+func TestLoadConfig_LegacyIgnoreFileThroughSymlink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join("conf", "subdir"), 0755); err != nil {
+		t.Fatalf("Failed to create test directory: %v", err)
+	}
+	if err := os.Symlink(filepath.Join("conf", "subdir"), "link"); err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+	for _, name := range []string{"fungi.toml", ".pgschemaignore"} {
+		if err := os.WriteFile(filepath.Join("conf", name), nil, 0644); err != nil {
+			t.Fatalf("Failed to write test file: %v", err)
+		}
+	}
+
+	// Not filepath.Join, which would clean the path.
+	_, err := LoadConfig("link/../fungi.toml")
+	if err == nil {
+		t.Fatal("LoadConfig() should return error for the .pgschemaignore next to the config")
+	}
+	if !strings.Contains(err.Error(), "no longer supported") {
+		t.Errorf("error %q should be the migration error", err.Error())
+	}
+}
+
+// The migration hint must name the selected config: rules moved to pgschema.toml
+// would not be read by a command run with --config.
+func TestLoadConfig_LegacyIgnoreFileHintNamesConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fungi.toml")
+	for _, name := range []string{path, filepath.Join(dir, ".pgschemaignore")} {
+		if err := os.WriteFile(name, nil, 0644); err != nil {
+			t.Fatalf("Failed to write test file: %v", err)
+		}
+	}
+
+	_, err := LoadConfig(path)
+	if err == nil {
+		t.Fatal("LoadConfig() should return error when .pgschemaignore exists")
+	}
+	if !strings.Contains(err.Error(), "[ignore] table of "+path) {
+		t.Errorf("error %q should point to %q", err.Error(), path)
 	}
 }

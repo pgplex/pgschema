@@ -172,6 +172,12 @@ pgschema apply --host staging-host --db myapp --user postgres --file current.sql
   By default, `pgschema` uses [smart qualification](#schema-qualification) and omits the schema prefix for objects in the dumped schema. With this flag, object names and references are schema-qualified (`schema.object`) — useful when the dump must resolve unambiguously regardless of `search_path`, or to simplify static analysis. A couple of positions are necessarily excepted (`CREATE INDEX` names, and same-schema type references) — see [Forced Qualification](#forced-qualification) below.
 </ParamField>
 
+<ParamField path="--config" type="string">
+  Path to the project configuration file. Defaults to `pgschema.toml` in the current directory, if present.
+
+  A file named with `--config` must exist, and it replaces the default file rather than merging with it.
+</ParamField>
+
 ## Ignoring Objects
 
 You can exclude specific database objects from dumps using the `[ignore]` table of `pgschema.toml`. See [Ignore](/cli/ignore) for complete documentation.

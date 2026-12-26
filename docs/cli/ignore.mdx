@@ -5,7 +5,7 @@ title: "Ignore"
 `pgschema` supports ignoring specific database objects using the `[ignore]` table of `pgschema.toml`, enabling gradual onboarding and selective schema management.
 
 <Warning>
-**Breaking change in 2.0.0.** pgschema 1.x read ignore rules from a separate `.pgschemaignore` file. Starting with 2.0.0, that file is no longer supported and ignore rules live in the `[ignore]` table of `pgschema.toml`. If a `.pgschemaignore` is present in the current directory, `dump`, `plan`, and `apply` stop with an error instead of running without your ignore rules. See [Migrating from .pgschemaignore](#migrating-from-pgschemaignore).
+**Breaking change in 2.0.0.** pgschema 1.x read ignore rules from a separate `.pgschemaignore` file. Starting with 2.0.0, that file is no longer supported and ignore rules live in the `[ignore]` table of `pgschema.toml`. If a `.pgschemaignore` is present next to the config file (the current directory, or the directory of the file named with `--config`), `dump`, `plan`, and `apply` stop with an error instead of running without your ignore rules. See [Migrating from .pgschemaignore](#migrating-from-pgschemaignore).
 </Warning>
 
 ## Overview
@@ -20,7 +20,7 @@ The `[ignore]` table allows you to exclude database objects from pgschema operat
 
 ## File Format
 
-`pgschema.toml` is pgschema's project configuration file. It is loaded automatically by `dump`, `plan`, and `apply` when present in the current directory.
+`pgschema.toml` is pgschema's project configuration file. It is loaded automatically by `dump`, `plan`, and `apply` when present in the current directory. Use `--config` to load a different file.
 
 Create a `pgschema.toml` file in your project directory and list the patterns to ignore under `[ignore]`, one key per object type:
 
@@ -45,9 +45,9 @@ Every key is optional. Unknown tables or keys are rejected, so a typo such as `t
 
 ## Migrating from .pgschemaignore
 
-pgschema 1.x read ignore rules from a separate `.pgschemaignore` file. pgschema 2.0.0 removes it: if one is present in the current directory, `dump`, `plan`, and `apply` stop with an error instead of running without your ignore rules.
+pgschema 1.x read ignore rules from a separate `.pgschemaignore` file. pgschema 2.0.0 removes it: if one is present next to the config file, `dump`, `plan`, and `apply` stop with an error instead of running without your ignore rules. The check runs in the current directory by default, or in the directory of the file named with `--config`.
 
-To migrate when upgrading to 2.0.0 or later, move each section into a key under `[ignore]` in `pgschema.toml`, then delete `.pgschemaignore`:
+To migrate when upgrading to 2.0.0 or later, move each section into a key under `[ignore]` in `pgschema.toml`, or in the file you pass to `--config`, then delete `.pgschemaignore`:
 
 <CodeGroup>
 ```toml .pgschemaignore (before)

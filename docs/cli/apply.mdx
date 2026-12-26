@@ -184,6 +184,14 @@ When using File Mode (`--file`), the apply command generates a plan internally u
   See [PostgreSQL application_name documentation](https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNECT-APPLICATION-NAME).
 </ParamField>
 
+<ParamField path="--config" type="string">
+  Path to the project configuration file. Defaults to `pgschema.toml` in the current directory, if present.
+
+  A file named with `--config` must exist, and it replaces the default file rather than merging with it.
+
+  With `--plan`, pass the same `--config` the plan was generated with. The [schema fingerprint](#schema-fingerprint-validation) covers only objects that are not ignored, so different ignore rules can fail the check.
+</ParamField>
+
 ## Ignoring Objects
 
 You can exclude specific database objects from schema application using the `[ignore]` table of `pgschema.toml`. See [Ignore](/cli/ignore) for complete documentation.
