@@ -161,10 +161,17 @@ func runDump(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Print output to stdout (only in single-file mode)
-	if output != "" {
-		fmt.Print(output)
+	// Single-file mode returns the dump; multi-file mode has already written its files.
+	if output == "" {
+		return nil
 	}
+	if config.File != "" {
+		if err := os.WriteFile(config.File, []byte(output), 0644); err != nil {
+			return fmt.Errorf("failed to write dump to %s: %w", config.File, err)
+		}
+		return nil
+	}
+	fmt.Print(output)
 
 	return nil
 }

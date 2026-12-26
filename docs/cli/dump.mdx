@@ -156,7 +156,7 @@ pgschema apply --host staging-host --db myapp --user postgres --file current.sql
 <ParamField path="--file" type="string">
   Output file path (required when --multi-file is used)
 
-  For single-file mode, this is optional (defaults to stdout).
+  For single-file mode, this is optional: the dump is written to this file, or to stdout when omitted.
   For multi-file mode, this specifies the main file path.
 </ParamField>
 
