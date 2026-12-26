@@ -194,6 +194,12 @@ func (d *sequenceDiff) generateAlterSequenceStatements(targetSchema string) []st
 	// Check for changes in sequence parameters
 	var alterParts []string
 
+	// Emit the type first: PostgreSQL moves bounds that are still at the old type's
+	// limits, and the MINVALUE/MAXVALUE below override that.
+	if newType := sequenceDataType(d.New); sequenceDataType(d.Old) != newType {
+		alterParts = append(alterParts, fmt.Sprintf("AS %s", newType))
+	}
+
 	if d.Old.Increment != d.New.Increment {
 		alterParts = append(alterParts, fmt.Sprintf("INCREMENT BY %d", d.New.Increment))
 	}
@@ -225,7 +231,8 @@ func (d *sequenceDiff) generateAlterSequenceStatements(targetSchema string) []st
 	}
 
 	if d.Old.StartValue != d.New.StartValue {
-		alterParts = append(alterParts, fmt.Sprintf("RESTART WITH %d", d.New.StartValue))
+		// Not RESTART: that moves the current value and leaves the start value unchanged.
+		alterParts = append(alterParts, fmt.Sprintf("START WITH %d", d.New.StartValue))
 	}
 
 	// Handle Cache changes
@@ -259,6 +266,14 @@ func (d *sequenceDiff) generateAlterSequenceStatements(targetSchema string) []st
 	return statements
 }
 
+// sequenceDataType returns the sequence's type, bigint when none is recorded.
+func sequenceDataType(seq *ir.Sequence) string {
+	if seq.DataType == "" {
+		return "bigint"
+	}
+	return seq.DataType
+}
+
 // sequencesEqual checks if two sequences are structurally equal
 func sequencesEqual(old, new *ir.Sequence) bool {
 	if old.Schema != new.Schema {
@@ -268,16 +283,7 @@ func sequencesEqual(old, new *ir.Sequence) bool {
 		return false
 	}
 
-	// Compare DataType (default is bigint if empty)
-	oldDataType := old.DataType
-	if oldDataType == "" {
-		oldDataType = "bigint"
-	}
-	newDataType := new.DataType
-	if newDataType == "" {
-		newDataType = "bigint"
-	}
-	if oldDataType != newDataType {
+	if sequenceDataType(old) != sequenceDataType(new) {
 		return false
 	}
 
