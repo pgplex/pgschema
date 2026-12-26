@@ -3,7 +3,9 @@ package postgres
 import (
 	"errors"
 	"fmt"
+	"math/rand"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -79,6 +81,202 @@ func TestSplitDollarQuotedSegments(t *testing.T) {
 				t.Errorf("splitDollarQuotedSegments(%q)\n  got:  %+v\n  want: %+v", tt.sql, result, tt.expected)
 			}
 		})
+	}
+}
+
+// A dollar-quote tag only opens a dollar-quoted block in code. Inside a string
+// literal, a quoted identifier or a comment it is ordinary text.
+func TestSplitDollarQuotedSegments_TagsOutsideCode(t *testing.T) {
+	unquoted := func(text string) []dollarQuotedSegment {
+		return []dollarQuotedSegment{{text: text, quoted: false}}
+	}
+	tests := []struct {
+		name     string
+		sql      string
+		segments []dollarQuotedSegment // nil: the whole input is one unquoted segment
+		stripped string                // stripSchemaQualifications(sql, "public")
+	}{
+		{
+			name:     "$$ inside two string literals",
+			sql:      "INSERT INTO t VALUES ('a $$ b'); INSERT INTO t VALUES ('c $$ public.x d'); SELECT public.fn();",
+			stripped: "INSERT INTO t VALUES ('a $$ b'); INSERT INTO t VALUES ('c $$ public.x d'); SELECT fn();",
+		},
+		{
+			name:     "$$ and $$$ as whole string literals",
+			sql:      "INSERT INTO r VALUES (1,'$$'); INSERT INTO public.r VALUES (2,'$$$');",
+			stripped: "INSERT INTO r VALUES (1,'$$'); INSERT INTO r VALUES (2,'$$$');",
+		},
+		{
+			name:     "$tag$ inside string literals",
+			sql:      "INSERT INTO t VALUES ('a $tag$ b'); SELECT public.fn(); INSERT INTO t VALUES ('c $tag$ public.x');",
+			stripped: "INSERT INTO t VALUES ('a $tag$ b'); SELECT fn(); INSERT INTO t VALUES ('c $tag$ public.x');",
+		},
+		{
+			name:     "$$ inside a string literal with a doubled quote",
+			sql:      "INSERT INTO t VALUES ('it''s $$ public.a'); SELECT public.fn(); INSERT INTO t VALUES ('$$');",
+			stripped: "INSERT INTO t VALUES ('it''s $$ public.a'); SELECT fn(); INSERT INTO t VALUES ('$$');",
+		},
+		{
+			name:     "$$ inside line comments",
+			sql:      "-- costs $$ here\nCREATE TABLE public.t (id int); -- more $$\nCREATE TABLE public.u (id int);",
+			stripped: "-- costs $$ here\nCREATE TABLE t (id int); -- more $$\nCREATE TABLE u (id int);",
+		},
+		{
+			name:     "$$ inside block comments",
+			sql:      "/* a $$ b */ CREATE TABLE public.t (id int); /* c $$ d */ CREATE TABLE public.u (id int);",
+			stripped: "/* a $$ b */ CREATE TABLE t (id int); /* c $$ d */ CREATE TABLE u (id int);",
+		},
+		{
+			name:     "$$ inside double-quoted identifiers",
+			sql:      `CREATE TABLE public."a $$ b" (id int); CREATE TABLE public.t (id int); CREATE TABLE public."c $$ d" (id int);`,
+			stripped: `CREATE TABLE "a $$ b" (id int); CREATE TABLE t (id int); CREATE TABLE "c $$ d" (id int);`,
+		},
+		{
+			name:     "$$ inside a double-quoted identifier with an escaped quote",
+			sql:      `SELECT "a "" $$ b" FROM public.t; SELECT "c $$" FROM public.u;`,
+			stripped: `SELECT "a "" $$ b" FROM t; SELECT "c $$" FROM u;`,
+		},
+		{
+			name:     "$$ inside escape strings with a backslash-escaped quote",
+			sql:      `INSERT INTO t VALUES (E'it\'s $$ public.a'); SELECT public.fn(); INSERT INTO t VALUES (E'\' $$ public.b');`,
+			stripped: `INSERT INTO t VALUES (E'it\'s $$ public.a'); SELECT fn(); INSERT INTO t VALUES (E'\' $$ public.b');`,
+		},
+		{
+			name: "function body after a string literal that contains $$",
+			sql:  "COMMENT ON TABLE public.t IS 'costs $$'; CREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$ SELECT public.g() $$;",
+			segments: []dollarQuotedSegment{
+				{text: "COMMENT ON TABLE public.t IS 'costs $$'; CREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS ", quoted: false},
+				{text: "$$ SELECT public.g() $$", quoted: true},
+				{text: ";", quoted: false},
+			},
+			stripped: "COMMENT ON TABLE t IS 'costs $$'; CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT public.g() $$;",
+		},
+		{
+			name: "function body after a comment and a quoted identifier that contain $$",
+			sql:  "-- price in $$\nCREATE FUNCTION public.\"f $$\"() RETURNS int LANGUAGE sql AS $body$ SELECT public.g() $body$;",
+			segments: []dollarQuotedSegment{
+				{text: "-- price in $$\nCREATE FUNCTION public.\"f $$\"() RETURNS int LANGUAGE sql AS ", quoted: false},
+				{text: "$body$ SELECT public.g() $body$", quoted: true},
+				{text: ";", quoted: false},
+			},
+			stripped: "-- price in $$\nCREATE FUNCTION \"f $$\"() RETURNS int LANGUAGE sql AS $body$ SELECT public.g() $body$;",
+		},
+		{
+			name: "quotes and comment markers inside a body do not hide its closing tag",
+			sql:  "CREATE FUNCTION public.f() RETURNS text LANGUAGE sql AS $$ SELECT 'don''t' || ' -- \" /* $$; SELECT public.g('$$');",
+			segments: []dollarQuotedSegment{
+				{text: "CREATE FUNCTION public.f() RETURNS text LANGUAGE sql AS ", quoted: false},
+				{text: "$$ SELECT 'don''t' || ' -- \" /* $$", quoted: true},
+				{text: "; SELECT public.g('$$');", quoted: false},
+			},
+			stripped: "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 'don''t' || ' -- \" /* $$; SELECT g('$$');",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := tt.segments
+			if want == nil {
+				want = unquoted(tt.sql)
+			}
+			if got := splitDollarQuotedSegments(tt.sql); !reflect.DeepEqual(got, want) {
+				t.Errorf("splitDollarQuotedSegments(%q)\n  got:  %+v\n  want: %+v", tt.sql, got, want)
+			}
+			if got := stripSchemaQualifications(tt.sql, "public"); got != tt.stripped {
+				t.Errorf("stripSchemaQualifications(%q, \"public\")\n  got:  %q\n  want: %q", tt.sql, got, tt.stripped)
+			}
+		})
+	}
+}
+
+// splitDollarQuotedSegmentsOnRawText is splitDollarQuotedSegments as it was
+// before it learned to skip strings, quoted identifiers and comments: opening
+// tags are found by a regular expression over the raw text.
+func splitDollarQuotedSegmentsOnRawText(sql string) []dollarQuotedSegment {
+	tagRe := regexp.MustCompile(`\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
+	var segments []dollarQuotedSegment
+
+	pos := 0
+	for pos < len(sql) {
+		loc := tagRe.FindStringIndex(sql[pos:])
+		if loc == nil {
+			segments = append(segments, dollarQuotedSegment{text: sql[pos:], quoted: false})
+			break
+		}
+
+		openStart := pos + loc[0]
+		openEnd := pos + loc[1]
+		tag := sql[openStart:openEnd]
+
+		if openStart > pos {
+			segments = append(segments, dollarQuotedSegment{text: sql[pos:openStart], quoted: false})
+		}
+
+		closeIdx := strings.Index(sql[openEnd:], tag)
+		if closeIdx == -1 {
+			segments = append(segments, dollarQuotedSegment{text: sql[openStart:], quoted: true})
+			pos = len(sql)
+		} else {
+			closeEnd := openEnd + closeIdx + len(tag)
+			segments = append(segments, dollarQuotedSegment{text: sql[openStart:closeEnd], quoted: true})
+			pos = closeEnd
+		}
+	}
+	return segments
+}
+
+// Text without a single quote, a double quote or a comment marker is split
+// exactly as before, including the cases where a $ follows an identifier
+// character or starts a parameter reference.
+func TestSplitDollarQuotedSegments_UnchangedWithoutQuotesOrComments(t *testing.T) {
+	inputs := []string{
+		"",
+		"$",
+		"$$",
+		"$$$",
+		"$$$$",
+		"SELECT $1 + $2 FROM t;",
+		"SELECT $1$$ body $$;",
+		"SELECT a$$ FROM t; SELECT b$$ FROM u;",
+		"SELECT tbl$1 FROM t;",
+		"SELECT my$col$name FROM t; SELECT other$col$ FROM u;",
+		"AS $a$ x $$ y $a$ z $$ w $$;",
+		"AS $1a$ body $1a$;",
+		"AS $_$ body $_$; AS $a1$ body $a1$;",
+		"AS $a$ body $b$ rest",
+	}
+
+	pieces := []string{
+		"a", "b", "E", "e", "_", "1", "7", " ", " ", "$", "$", "$", ";", ".", "\n",
+		"$$", "$a$", "$b$", "$tag$", "$1", "public.", "AS ",
+	}
+	rng := rand.New(rand.NewSource(20261226))
+	for range 5000 {
+		var sb strings.Builder
+		for n := rng.Intn(24); n > 0; n-- {
+			sb.WriteString(pieces[rng.Intn(len(pieces))])
+		}
+		inputs = append(inputs, sb.String())
+	}
+
+	blocks := 0
+	for _, sql := range inputs {
+		if strings.ContainsAny(sql, `'"`) || strings.Contains(sql, "--") || strings.Contains(sql, "/*") {
+			t.Fatalf("input %q has a quote or a comment marker", sql)
+		}
+		want := splitDollarQuotedSegmentsOnRawText(sql)
+		got := splitDollarQuotedSegments(sql)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("splitDollarQuotedSegments(%q)\n  got:  %+v\n  want: %+v", sql, got, want)
+		}
+		for _, seg := range want {
+			if seg.quoted {
+				blocks++
+			}
+		}
+	}
+	if blocks < 1000 {
+		t.Errorf("generated inputs hold only %d dollar-quoted blocks; the comparison would prove little", blocks)
 	}
 }
 

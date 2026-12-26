@@ -163,68 +163,75 @@ func mapCodePreservingStrings(text string, fn func(string) string) string {
 	}
 
 	for i < len(text) {
-		ch := text[i]
-
-		// Start of single-quoted string literal
-		if ch == '\'' {
+		if end := skipStringOrComment(text, i); end > i {
 			flushCode(i)
-			// E'...' is an escape string unless the E ends a longer identifier
-			// (bytes >= 0x80 are identifier characters too).
-			escapeString := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') &&
-				(i < 2 || !(isIdentChar(rune(text[i-2])) || text[i-2] >= 0x80))
-			i++ // skip opening quote
-			for i < len(text) {
-				if escapeString && text[i] == '\\' {
-					i = min(i+2, len(text)) // skip the backslash and the character it escapes
-				} else if text[i] == '\'' {
-					if i+1 < len(text) && text[i+1] == '\'' {
-						i += 2 // skip escaped ''
-					} else {
-						i++ // skip closing quote
-						break
-					}
-				} else {
-					i++
-				}
-			}
+			i = end
 			flushLiteral(i)
 			continue
 		}
-
-		// Start of line comment (--)
-		if ch == '-' && i+1 < len(text) && text[i+1] == '-' {
-			flushCode(i)
-			i += 2
-			for i < len(text) && text[i] != '\n' {
-				i++
-			}
-			if i < len(text) {
-				i++ // skip the newline
-			}
-			flushLiteral(i)
-			continue
-		}
-
-		// Start of block comment (/* ... */)
-		if ch == '/' && i+1 < len(text) && text[i+1] == '*' {
-			flushCode(i)
-			i += 2
-			for i < len(text) {
-				if text[i] == '*' && i+1 < len(text) && text[i+1] == '/' {
-					i += 2
-					break
-				}
-				i++
-			}
-			flushLiteral(i)
-			continue
-		}
-
 		i++
 	}
 	// Remaining text is code
 	flushCode(i)
 	return result.String()
+}
+
+// skipStringOrComment returns the index just past the single-quoted string
+// literal or SQL comment that starts at text[i], or i when none starts there.
+// A string or block comment that is not closed runs to the end of text.
+func skipStringOrComment(text string, i int) int {
+	ch := text[i]
+
+	// Start of single-quoted string literal
+	if ch == '\'' {
+		// E'...' is an escape string unless the E ends a longer identifier
+		// (bytes >= 0x80 are identifier characters too).
+		escapeString := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') &&
+			(i < 2 || !(isIdentChar(rune(text[i-2])) || text[i-2] >= 0x80))
+		i++ // skip opening quote
+		for i < len(text) {
+			if escapeString && text[i] == '\\' {
+				i = min(i+2, len(text)) // skip the backslash and the character it escapes
+			} else if text[i] == '\'' {
+				if i+1 < len(text) && text[i+1] == '\'' {
+					i += 2 // skip escaped ''
+				} else {
+					i++ // skip closing quote
+					break
+				}
+			} else {
+				i++
+			}
+		}
+		return i
+	}
+
+	// Start of line comment (--)
+	if ch == '-' && i+1 < len(text) && text[i+1] == '-' {
+		i += 2
+		for i < len(text) && text[i] != '\n' {
+			i++
+		}
+		if i < len(text) {
+			i++ // skip the newline
+		}
+		return i
+	}
+
+	// Start of block comment (/* ... */)
+	if ch == '/' && i+1 < len(text) && text[i+1] == '*' {
+		i += 2
+		for i < len(text) {
+			if text[i] == '*' && i+1 < len(text) && text[i+1] == '/' {
+				i += 2
+				break
+			}
+			i++
+		}
+		return i
+	}
+
+	return i
 }
 
 // qualifyShadowedTypeReferences points target-schema qualifiers of the objects
@@ -305,26 +312,24 @@ type dollarQuotedSegment struct {
 // splitDollarQuotedSegments splits SQL text into segments that are either inside or outside
 // dollar-quoted blocks ($$...$$, $tag$...$tag$, etc.). This allows callers to process
 // only the non-quoted parts while preserving function/procedure bodies verbatim.
-// dollarQuoteRe matches PostgreSQL dollar-quote tags: $$ or $identifier$ where the
-// identifier must start with a letter or underscore (not a digit). This avoids
-// false positives on $1, $2 etc. parameter references.
-var dollarQuoteRe = regexp.MustCompile(`\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
-
+//
+// A tag opens a block only in code: inside a string literal, a double-quoted
+// identifier or a comment it is ordinary text ('costs $$', "a $$ b", -- $$).
 func splitDollarQuotedSegments(sql string) []dollarQuotedSegment {
 	var segments []dollarQuotedSegment
 
 	pos := 0
 	for pos < len(sql) {
 		// Find the next dollar-quote opening tag
-		loc := dollarQuoteRe.FindStringIndex(sql[pos:])
-		if loc == nil {
+		tagStart, tagEnd := findDollarQuoteOpeningTag(sql[pos:])
+		if tagStart == -1 {
 			// No more dollar quotes — rest is unquoted
 			segments = append(segments, dollarQuotedSegment{text: sql[pos:], quoted: false})
 			break
 		}
 
-		openStart := pos + loc[0]
-		openEnd := pos + loc[1]
+		openStart := pos + tagStart
+		openEnd := pos + tagEnd
 		tag := sql[openStart:openEnd]
 
 		// Add the unquoted segment before this tag
@@ -345,6 +350,45 @@ func splitDollarQuotedSegments(sql string) []dollarQuotedSegment {
 		}
 	}
 	return segments
+}
+
+// dollarQuoteTagRe matches a PostgreSQL dollar-quote tag at the start of the
+// text: $$ or $identifier$ where the identifier must start with a letter or
+// underscore (not a digit). This avoids false positives on $1, $2 etc.
+// parameter references.
+var dollarQuoteTagRe = regexp.MustCompile(`^\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
+
+// findDollarQuoteOpeningTag returns the [start, end) byte range of the first
+// dollar-quote tag in text that is outside string literals, double-quoted
+// identifiers and comments, or -1, -1 when there is none. Strings and comments
+// follow the rules of mapCodePreservingStrings; a quote inside a quoted
+// identifier is written as two quotes.
+func findDollarQuoteOpeningTag(text string) (start, end int) {
+	i := 0
+	for i < len(text) {
+		if next := skipStringOrComment(text, i); next > i {
+			i = next
+			continue
+		}
+		switch text[i] {
+		case '"':
+			// The two quotes of an escaped quote close one quoted span and open
+			// the next, so a quoted identifier simply ends at the next quote.
+			closing := strings.IndexByte(text[i+1:], '"')
+			if closing == -1 {
+				return -1, -1
+			}
+			i += closing + 2
+		case '$':
+			if tag := dollarQuoteTagRe.FindString(text[i:]); tag != "" {
+				return i, i + len(tag)
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return -1, -1
 }
 
 // schemaRegexes holds compiled regexes for a specific schema name, avoiding
