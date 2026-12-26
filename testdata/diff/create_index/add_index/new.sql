@@ -14,3 +14,5 @@ CREATE INDEX "public.idx_users" ON public.users (email, name);
 CREATE UNIQUE INDEX idx_users_email_unique ON public.users (email) NULLS NOT DISTINCT;
 -- Test INCLUDE columns (issue #385)
 CREATE INDEX idx_users_email_include ON public.users (email) INCLUDE (name);
+-- Test COLLATE on a column and on an expression
+CREATE INDEX idx_users_name_collate ON public.users (name COLLATE "C" DESC, lower(email) COLLATE "C");

@@ -2638,7 +2638,8 @@ func indexesStructurallyEqual(oldIndex, newIndex *ir.Index) bool {
 			oldCol.Position != newCol.Position ||
 			oldCol.Direction != newCol.Direction ||
 			oldCol.NullOrder != newCol.NullOrder ||
-			oldCol.Operator != newCol.Operator {
+			oldCol.Operator != newCol.Operator ||
+			oldCol.Collation != newCol.Collation {
 			return false
 		}
 	}

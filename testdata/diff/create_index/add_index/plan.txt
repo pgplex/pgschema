@@ -10,6 +10,7 @@ Tables:
     + idx_users_email_unique (index)
     + idx_users_id (index)
     + idx_users_name (index)
+    + idx_users_name_collate (index)
     + public.idx_users (index)
 
 SQL to be executed:
@@ -31,5 +32,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (email) NULLS 
 CREATE INDEX IF NOT EXISTS idx_users_id ON users (id);
 
 CREATE INDEX IF NOT EXISTS idx_users_name ON users (name);
+
+CREATE INDEX IF NOT EXISTS idx_users_name_collate ON users (name COLLATE "C" DESC, lower(email::text) COLLATE "C");
 
 CREATE INDEX IF NOT EXISTS "public.idx_users" ON users (email, name);

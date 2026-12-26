@@ -1206,12 +1206,18 @@ func (i *Inspector) buildIndexes(ctx context.Context, schema *IR, targetSchema s
 				operatorClass = indexRow.ColumnOpclasses[idx]
 			}
 
+			collation := ""
+			if idx < len(indexRow.ColumnCollations) {
+				collation = indexRow.ColumnCollations[idx]
+			}
+
 			indexColumn := &IndexColumn{
 				Name:      columnName,
 				Position:  idx + 1,
 				Direction: direction,
 				NullOrder: nullOrder,
 				Operator:  operatorClass,
+				Collation: collation,
 			}
 
 			index.Columns = append(index.Columns, indexColumn)

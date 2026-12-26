@@ -417,6 +417,7 @@ type IndexColumn struct {
 	Direction string `json:"direction,omitempty"`  // ASC, DESC
 	NullOrder string `json:"null_order,omitempty"` // NULLS FIRST, NULLS LAST (only when non-default)
 	Operator  string `json:"operator,omitempty"`   // operator class
+	Collation string `json:"collation,omitempty"`  // explicit collation, quoted (only when it differs from the column's)
 }
 
 // IndexType represents different types of database indexes

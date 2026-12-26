@@ -15,4 +15,6 @@ CREATE INDEX IF NOT EXISTS idx_users_id ON users (id);
 
 CREATE INDEX IF NOT EXISTS idx_users_name ON users (name);
 
+CREATE INDEX IF NOT EXISTS idx_users_name_collate ON users (name COLLATE "C" DESC, lower(email::text) COLLATE "C");
+
 CREATE INDEX IF NOT EXISTS "public.idx_users" ON users (email, name);
