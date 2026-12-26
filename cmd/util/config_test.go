@@ -152,6 +152,66 @@ func TestLoadConfig_Empty(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_Data(t *testing.T) {
+	path := writeConfig(t, `[data]
+tables = ["country", "tax_rate", "feature_flag", "ref_*"]
+ignore_columns = ["updated_at", "feature_flag.enabled"]
+`)
+
+	config, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+
+	want := &ir.DataConfig{
+		Tables:        []string{"country", "tax_rate", "feature_flag", "ref_*"},
+		IgnoreColumns: []string{"updated_at", "feature_flag.enabled"},
+	}
+	if !reflect.DeepEqual(config.Data, want) {
+		t.Errorf("Data = %+v, want %+v", config.Data, want)
+	}
+
+	// The loaded config answers for tables and columns.
+	if !config.Data.IsDataTable("ref_currency") {
+		t.Error("ref_currency should be a data table (matches ref_*)")
+	}
+	if !config.Data.IgnoresColumn("feature_flag", "enabled") {
+		t.Error("feature_flag.enabled should be an ignored column")
+	}
+}
+
+func TestLoadConfig_NoData(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, "[ignore]\ntables = [\"temp_*\"]\n"))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if config.Data != nil {
+		t.Errorf("LoadConfig() should leave Data nil without a [data] table, got %+v", config.Data)
+	}
+	if config.Data.IsDataTable("country") {
+		t.Error("country should NOT be a data table")
+	}
+}
+
+// The syntax of [data] entries is checked when the file is loaded, so a bad
+// entry stops the command instead of silently matching nothing.
+func TestLoadConfig_InvalidData(t *testing.T) {
+	path := writeConfig(t, "[data]\ntables = [\"country\"]\nignore_columns = [\"a.b.c\"]\n")
+
+	config, err := LoadConfig(path)
+	if err == nil {
+		t.Fatal("LoadConfig() should return error for an invalid ignore_columns entry")
+	}
+	for _, want := range []string{path, `"a.b.c"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err.Error(), want)
+		}
+	}
+	if config != nil {
+		t.Error("LoadConfig() should return nil config for an invalid ignore_columns entry")
+	}
+}
+
 func TestLoadConfig_InvalidTOML(t *testing.T) {
 	path := writeConfig(t, `[ignore
 tables = ["temp_*"  # Missing closing brackets
@@ -184,6 +244,11 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 			name:    "unknown table",
 			content: "[ingore]\nviews = [\"batch_stack_v\"]\n",
 			wantKey: "ingore",
+		},
+		{
+			name:    "misspelled data key",
+			content: "[data]\ntabels = [\"country\"]\n",
+			wantKey: "data.tabels",
 		},
 		{
 			// A .pgschemaignore renamed to pgschema.toml without rewriting it.
