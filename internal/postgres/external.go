@@ -54,6 +54,13 @@ type ExternalDatabaseConfig struct {
 // NewExternalDatabase creates a new external database connection for desired state validation.
 // It validates the connection, checks version compatibility, and generates a temporary schema name.
 func NewExternalDatabase(config *ExternalDatabaseConfig) (*ExternalDatabase, error) {
+	// An external plan database is not limited to the versions with embedded
+	// binaries, so only the oldest supported version is checked. The plan
+	// database must still match the target's major version (below).
+	if err := checkMinSupportedVersion(config.TargetMajorVersion); err != nil {
+		return nil, err
+	}
+
 	// Build connection config
 	var connConfig util.ConnectionConfig
 	if config.Connection != nil {

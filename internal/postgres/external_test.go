@@ -108,3 +108,19 @@ func TestFilterConfirmedExtensionSchemas(t *testing.T) {
 		})
 	}
 }
+
+// An external plan database (--plan-host) needs no embedded binaries, so it
+// accepts a target newer than LatestMajorVersion (issue #766). A target older
+// than pgschema supports stays refused.
+func TestCheckMinSupportedVersion(t *testing.T) {
+	for _, major := range []int{MinSupportedMajorVersion, LatestMajorVersion, LatestMajorVersion + 1} {
+		if err := checkMinSupportedVersion(major); err != nil {
+			t.Errorf("PostgreSQL %d: want accepted, got %v", major, err)
+		}
+	}
+	for _, major := range []int{0, MinSupportedMajorVersion - 1} {
+		if err := checkMinSupportedVersion(major); err == nil {
+			t.Errorf("PostgreSQL %d: want refused, got accepted", major)
+		}
+	}
+}

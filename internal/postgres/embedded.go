@@ -58,11 +58,13 @@ type EmbeddedPostgresConfig struct {
 	Extensions map[string]string
 }
 
-// DetectPostgresVersionAndExtensionsFromDB connects to a database and detects its
-// version along with the installation schema of every installed extension (keyed by
-// extension name). Gathering both over a single connection avoids a second
-// connect/close round trip during plan generation.
-func DetectPostgresVersionAndExtensionsFromDB(host string, port int, database, user, password, sslmode string) (PostgresVersion, map[string]string, error) {
+// DetectMajorVersionAndExtensionsFromDB connects to a database and detects its
+// PostgreSQL major version along with the installation schema of every installed
+// extension (keyed by extension name). Gathering both over a single connection
+// avoids a second connect/close round trip during plan generation. The version is
+// not checked here: which versions are supported depends on the plan database
+// (see MapToEmbeddedPostgresVersion and NewExternalDatabase).
+func DetectMajorVersionAndExtensionsFromDB(host string, port int, database, user, password, sslmode string) (int, map[string]string, error) {
 	config := util.ConnectionConfig{
 		Host:     host,
 		Port:     port,
@@ -72,29 +74,28 @@ func DetectPostgresVersionAndExtensionsFromDB(host string, port int, database, u
 		SSLMode:  sslmode,
 	}.WithTargetEnv()
 
-	return DetectPostgresVersionAndExtensions(&config)
+	return DetectMajorVersionAndExtensions(&config)
 }
 
-// DetectPostgresVersionAndExtensions probes the target with its full connection settings.
-func DetectPostgresVersionAndExtensions(config *util.ConnectionConfig) (PostgresVersion, map[string]string, error) {
+// DetectMajorVersionAndExtensions probes the target with its full connection settings.
+func DetectMajorVersionAndExtensions(config *util.ConnectionConfig) (int, map[string]string, error) {
 	db, err := util.Connect(config)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to connect to database: %w", err)
+		return 0, nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 	defer db.Close()
 
-	// Detect version
-	version, err := detectPostgresVersion(db)
+	majorVersion, err := detectMajorVersion(db)
 	if err != nil {
-		return "", nil, err
+		return 0, nil, err
 	}
 
 	extensions, err := getExtensionSchemas(db)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to query extensions: %w", err)
+		return 0, nil, fmt.Errorf("failed to query extensions: %w", err)
 	}
 
-	return version, extensions, nil
+	return majorVersion, extensions, nil
 }
 
 // embeddedStartAttempts bounds how many times StartEmbeddedPostgres tries to
@@ -461,43 +462,4 @@ var findAvailablePort = func() (int, error) {
 	}
 	defer listener.Close()
 	return listener.Addr().(*net.TCPAddr).Port, nil
-}
-
-// mapToEmbeddedPostgresVersion maps a PostgreSQL major version to embedded-postgres version
-// Supported versions: 14, 15, 16, 17, 18
-func mapToEmbeddedPostgresVersion(majorVersion int) (PostgresVersion, error) {
-	switch majorVersion {
-	case 14:
-		return embeddedpostgres.V14, nil
-	case 15:
-		return embeddedpostgres.V15, nil
-	case 16:
-		return embeddedpostgres.V16, nil
-	case 17:
-		return embeddedpostgres.V17, nil
-	case 18:
-		return embeddedpostgres.V18, nil
-	default:
-		return "", fmt.Errorf("unsupported PostgreSQL version %d (supported: 14-18)", majorVersion)
-	}
-}
-
-// detectPostgresVersion queries the target database to determine its PostgreSQL version
-// and returns the corresponding embedded-postgres version string
-func detectPostgresVersion(db *sql.DB) (PostgresVersion, error) {
-	ctx := context.Background()
-
-	// Query PostgreSQL version number (e.g., 170005 for 17.5)
-	var versionNum int
-	err := db.QueryRowContext(ctx, "SHOW server_version_num").Scan(&versionNum)
-	if err != nil {
-		return "", fmt.Errorf("failed to query PostgreSQL version: %w", err)
-	}
-
-	// Extract major version: version_num / 10000
-	// e.g., 170005 / 10000 = 17
-	majorVersion := versionNum / 10000
-
-	// Map to embedded-postgres version
-	return mapToEmbeddedPostgresVersion(majorVersion)
 }

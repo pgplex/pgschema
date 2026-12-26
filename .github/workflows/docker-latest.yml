@@ -32,7 +32,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.embedded-postgres-go/*.txz
-          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/postgres/version.go') }}
           restore-keys: embedded-postgres-${{ runner.os }}-
 
       - name: Set up Go
@@ -46,7 +46,7 @@ jobs:
       - name: Download every PostgreSQL version into the cache
         if: steps.pg-cache.outputs.cache-hit != 'true'
         run: |
-          for v in 14 15 16 17 18; do
+          for v in 15 16 17 18 19; do
             delay=15
             until PGSCHEMA_POSTGRES_VERSION=$v go test ./ir/queries -run '^$' -count=1; do
               if [ "$delay" -gt 120 ]; then

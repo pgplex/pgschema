@@ -17,7 +17,7 @@ The tool is written in Go 1.24.0 (toolchain go1.24.7) and uses:
 - embedded-postgres v1.34.0 for plan command (temporary instances) and testing (no Docker required)
 - pgx/v5 v5.7.5 for database connections
 - BurntSushi/toml for TOML parsing (`pgschema.toml` project config)
-- Supports PostgreSQL versions 14-18
+- Supports PostgreSQL versions 15-19 (the range lives in `internal/postgres/version.go`)
 
 Key differentiators:
 
@@ -116,6 +116,7 @@ PGAPPNAME=pgschema
   - `desired_state.go` - DesiredStateProvider interface
   - `embedded.go` - Embedded PostgreSQL implementation
   - `external.go` - External database implementation
+  - `version.go` - Supported PostgreSQL major versions; `testutil.LatestPostgresVersion` follows it. Adding a version: edit this file, then the CI lists (`release.yml`, `docker-latest.yml`) and the docs
 - `color/` - Terminal output colorization
 - `logger/` - Structured logging using slog
 - `version/` - Version information
@@ -204,7 +205,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
   - `PGSCHEMA_PLAN_PASSWORD` - Plan database password
 - **Environment files**: `.env` - automatically loaded by main.go
 - **Test filtering**: `PGSCHEMA_TEST_FILTER` - run specific test cases (e.g., `"create_table/"` or `"create_table/add_column"`)
-- **Postgres version**: `PGSCHEMA_POSTGRES_VERSION` - test against specific versions (14, 15, 16, 17, 18)
+- **Postgres version**: `PGSCHEMA_POSTGRES_VERSION` - test against specific versions (15, 16, 17, 18, 19; defaults to the latest)
 
 ## Important Implementation Notes
 
@@ -296,7 +297,7 @@ Each test case contains: `old.sql` (starting state), `new.sql` (desired state), 
 - Schema examples: `bytebase/`, `employee/`, `inherits/`, `sakila/`, `tenant/`
 - Issue regressions: `issue_125_*`, `issue_133_*`, `issue_183_*`, `issue_191_*`, `issue_252_*`, `issue_275_*`, `issue_307_*`, `issue_318_*`, `issue_320_*`, `issue_78_*`, `issue_80_*`, `issue_82_*`, `issue_83_*`
 
-**pgdump.sql version gotcha**: `pgdump.sql` files are executed against all supported PostgreSQL versions (14-18). Version-specific SET parameters like `SET transaction_timeout = 0;` (PG 17+) must be commented out, e.g. `-- SET transaction_timeout = 0;`, or the test will fail on older versions.
+**pgdump.sql version gotcha**: `pgdump.sql` files are executed against all supported PostgreSQL versions (15-19). Version-specific SET parameters like `SET transaction_timeout = 0;` (PG 17+) must be commented out, e.g. `-- SET transaction_timeout = 0;`, or the test will fail on older versions.
 
 ### Include Tests (`testdata/include/`)
 

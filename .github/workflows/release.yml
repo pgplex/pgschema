@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pg-version: ["14", "15", "16", "17", "18"]
+        pg-version: ["15", "16", "17", "18", "19"]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -37,7 +37,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.embedded-postgres-go/*.txz
-          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/postgres/version.go') }}
           restore-keys: embedded-postgres-${{ runner.os }}-
 
       - name: Run tests (PostgreSQL ${{ matrix.pg-version }})

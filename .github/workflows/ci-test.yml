@@ -34,8 +34,24 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.embedded-postgres-go/*.txz
-          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/postgres/version.go') }}
           restore-keys: embedded-postgres-${{ runner.os }}-
+
+      # The cache lacks a PostgreSQL version that docker-latest.yml has not
+      # saved yet, such as on the pull request that adds one. Download the
+      # default version before the tests need it: Maven Central refuses some
+      # downloads, and embedded-postgres does not retry.
+      - name: Download the default PostgreSQL version if it is missing
+        run: |
+          delay=15
+          until go test ./ir/queries -run '^$' -count=1; do
+            if [ "$delay" -gt 120 ]; then
+              exit 1
+            fi
+            echo "Download failed, retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
 
       - name: Run tests
         shell: bash # enables pipefail, so a go list failure fails the step
