@@ -13,7 +13,7 @@ import (
 // The CI matrices and the docs list the versions separately.
 const (
 	// MinSupportedMajorVersion is the oldest major version pgschema supports.
-	MinSupportedMajorVersion = 14
+	MinSupportedMajorVersion = 15
 	// LatestMajorVersion is the newest major version pgschema is tested against,
 	// and the newest one the embedded plan database can run.
 	LatestMajorVersion = 19
@@ -22,7 +22,6 @@ const (
 // embeddedVersions holds the embedded-postgres release of every major version
 // from MinSupportedMajorVersion to LatestMajorVersion.
 var embeddedVersions = map[int]PostgresVersion{
-	14: embeddedpostgres.V14,
 	15: embeddedpostgres.V15,
 	16: embeddedpostgres.V16,
 	17: embeddedpostgres.V17,

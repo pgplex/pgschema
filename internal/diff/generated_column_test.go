@@ -66,7 +66,7 @@ func TestGeneratedExpressionChange_VersionGate(t *testing.T) {
 		}
 	}
 
-	for _, version := range []int{14, 16} {
+	for _, version := range []int{15, 16} {
 		diffs, err := GenerateMigrationForTarget(oldIR, newIR, "public", version)
 		if err != nil {
 			t.Fatal(err)

@@ -1,6 +1,6 @@
 ---
 name: validate_db
-description: Connect to live PostgreSQL database to validate schema assumptions, compare pg_dump vs pgschema output, and query system catalogs interactively. Use this skill whenever you need to test queries against a real database, verify how PostgreSQL stores or formats objects, debug introspection issues, or check version-specific behavior (PostgreSQL 14-19).
+description: Connect to live PostgreSQL database to validate schema assumptions, compare pg_dump vs pgschema output, and query system catalogs interactively. Use this skill whenever you need to test queries against a real database, verify how PostgreSQL stores or formats objects, debug introspection issues, or check version-specific behavior (PostgreSQL 15-19).
 ---
 
 # Validate with Database
@@ -68,11 +68,11 @@ PGPASSWORD='testpwd1' psql -h localhost -p 5432 -U postgres -d postgres -c "DROP
 ### Cross-Version Testing
 
 ```bash
-PGSCHEMA_POSTGRES_VERSION=14 go test -v ./cmd/dump -run TestDumpCommand_Employee
+PGSCHEMA_POSTGRES_VERSION=15 go test -v ./cmd/dump -run TestDumpCommand_Employee
 PGSCHEMA_POSTGRES_VERSION=17 go test -v ./cmd/dump -run TestDumpCommand_Employee
 ```
 
-Supported versions: 14, 15, 16, 17, 18, 19.
+Supported versions: 15, 16, 17, 18, 19.
 
 ## Useful System Catalog Queries
 

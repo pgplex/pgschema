@@ -12,7 +12,7 @@ import (
 // targets. It is the single point of indirection for the test strategy:
 //
 //   - The full test suite runs only against this version.
-//   - Older versions (14 .. LatestPostgresVersion-1) run only the essential
+//   - Older versions (15 .. LatestPostgresVersion-1) run only the essential
 //     smoke-test subset defined in essentialTests.
 //
 // It follows postgres.LatestMajorVersion. When a new PostgreSQL major version
@@ -22,7 +22,7 @@ import (
 const LatestPostgresVersion = postgres.LatestMajorVersion
 
 // essentialTests is the minimal smoke-test subset run against non-latest
-// PostgreSQL versions (14 .. LatestPostgresVersion-1).
+// PostgreSQL versions (15 .. LatestPostgresVersion-1).
 //
 // Rationale: re-running the entire suite on every supported version mostly
 // re-tests version-agnostic logic and forces a large skip list for cosmetic

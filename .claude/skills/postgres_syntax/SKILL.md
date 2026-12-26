@@ -99,9 +99,8 @@ LIKE qualified_name [INCLUDING|EXCLUDING] {COMMENTS|CONSTRAINTS|DEFAULTS|IDENTIT
 
 When generating DDL, quote identifiers that match reserved keywords.
 
-## Version Differences (14-19)
+## Version Differences (15-19)
 
-- PG 14: `COMPRESSION` clause for tables
 - PG 15: `UNIQUE NULLS NOT DISTINCT`
 - PG 16: SQL/JSON functions
 - PG 17: `MERGE` enhancements
