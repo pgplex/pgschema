@@ -10,7 +10,7 @@ Functions:
   ~ process_data
   ~ secure_lookup
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER FUNCTION calculate_total(numeric, numeric) PARALLEL SAFE;

@@ -7,7 +7,7 @@ Tables:
   ~ parent_base
     + no_direct_insert (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

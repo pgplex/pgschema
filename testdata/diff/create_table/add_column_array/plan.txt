@@ -8,7 +8,7 @@ Tables:
     + statuses (column)
     + tags (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE articles ADD COLUMN tags text[];

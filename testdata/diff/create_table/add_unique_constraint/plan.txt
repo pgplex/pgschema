@@ -10,7 +10,7 @@ Tables:
     - user_sessions_user_device_key (constraint)
     + user_sessions_user_device_key (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE user_sessions

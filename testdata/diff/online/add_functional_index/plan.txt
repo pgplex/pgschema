@@ -7,7 +7,7 @@ Tables:
   ~ users
     + idx_users_fullname_search (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

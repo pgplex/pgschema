@@ -10,7 +10,7 @@ Tables:
     ~ name (column.comment)
     ~ price (column.comment)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 COMMENT ON COLUMN products.id IS 'Unique product identifier';

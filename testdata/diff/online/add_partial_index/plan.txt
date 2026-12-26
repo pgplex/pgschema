@@ -7,7 +7,7 @@ Tables:
   ~ orders
     + idx_active_orders_customer_date (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

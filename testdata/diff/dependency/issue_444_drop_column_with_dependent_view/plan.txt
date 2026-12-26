@@ -19,7 +19,7 @@ Materialized views:
   ~ foo_mv
     + foo_mv (comment)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP VIEW IF EXISTS old_consumer RESTRICT;

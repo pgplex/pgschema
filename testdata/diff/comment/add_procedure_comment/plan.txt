@@ -6,7 +6,7 @@ Summary by type:
 Procedures:
   ~ process_order
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 COMMENT ON PROCEDURE process_order(integer) IS 'Processes a single order by ID';

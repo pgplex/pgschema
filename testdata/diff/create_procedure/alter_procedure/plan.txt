@@ -9,7 +9,7 @@ Procedures:
   - process_payment
   + process_payment
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP PROCEDURE IF EXISTS process_payment(IN order_id integer, IN amount numeric);

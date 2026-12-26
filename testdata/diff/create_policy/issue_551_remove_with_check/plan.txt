@@ -8,7 +8,7 @@ Tables:
     - agents_app_tenant (policy)
     + agents_app_tenant (policy)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP POLICY IF EXISTS agents_app_tenant ON agents;

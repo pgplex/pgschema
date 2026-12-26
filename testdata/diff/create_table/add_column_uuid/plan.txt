@@ -7,7 +7,7 @@ Tables:
   ~ sessions
     + token (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE sessions ADD COLUMN token uuid;

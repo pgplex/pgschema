@@ -6,7 +6,7 @@ Summary by type:
 Functions:
   + role_has_cap
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION role_has_cap(

@@ -7,7 +7,7 @@ Tables:
   ~ products
     + prevent_code_update_trigger (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE CONSTRAINT TRIGGER prevent_code_update_trigger

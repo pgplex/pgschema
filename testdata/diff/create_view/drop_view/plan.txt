@@ -6,7 +6,7 @@ Summary by type:
 Views:
   - active_employees
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP VIEW IF EXISTS active_employees CASCADE;

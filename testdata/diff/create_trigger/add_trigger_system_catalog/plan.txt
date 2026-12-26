@@ -7,7 +7,7 @@ Tables:
   ~ employees
     + employees_update_check (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE TRIGGER employees_update_check

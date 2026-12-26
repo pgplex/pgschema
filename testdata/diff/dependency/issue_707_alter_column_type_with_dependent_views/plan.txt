@@ -38,7 +38,7 @@ Privileges:
   + PUBLIC
   + PUBLIC
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP VIEW IF EXISTS order_totals_label RESTRICT;

@@ -9,7 +9,7 @@ Functions:
   ~ score
   ~ text_length
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER FUNCTION geo_distance(numeric, numeric) COST 10000;

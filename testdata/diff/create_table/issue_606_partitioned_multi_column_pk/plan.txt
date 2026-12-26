@@ -6,7 +6,7 @@ Summary by type:
 Tables:
   + some_table
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS some_table (

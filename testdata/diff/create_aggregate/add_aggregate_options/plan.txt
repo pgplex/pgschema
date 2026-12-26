@@ -11,7 +11,7 @@ Functions:
 Aggregates:
   + my_sum
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION num_add(

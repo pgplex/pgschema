@@ -9,7 +9,7 @@ Tables:
     + iid (column)
     + title (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE merge_request

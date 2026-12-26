@@ -6,7 +6,7 @@ Summary by type:
 Tables:
   + events
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE UNLOGGED TABLE IF NOT EXISTS events (

@@ -7,7 +7,7 @@ Procedures:
   + example_procedure
   + validate_input
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE PROCEDURE example_procedure(

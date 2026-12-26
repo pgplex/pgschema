@@ -38,7 +38,7 @@ Views:
   + request_summary_twice
   + total_summary
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION latest_request()

@@ -11,7 +11,7 @@ Tables:
   + accounts
     + idx_accounts_active (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION is_active(

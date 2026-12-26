@@ -7,7 +7,7 @@ Tables:
   ~ orders
     + is_paid (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE orders ADD COLUMN is_paid boolean;

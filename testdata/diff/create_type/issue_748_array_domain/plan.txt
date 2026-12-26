@@ -18,7 +18,7 @@ Functions:
 Aggregates:
   + collect_items
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE DOMAIN uuid_list AS uuid[];

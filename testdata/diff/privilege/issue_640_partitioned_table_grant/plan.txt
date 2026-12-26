@@ -11,7 +11,7 @@ Privileges:
 Column privileges:
   + reader
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 REVOKE INSERT ON TABLE events FROM reader;

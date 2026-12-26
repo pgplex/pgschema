@@ -15,7 +15,7 @@ Materialized views:
   + salary_stats
     + avg_salary (column.comment)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS salary_stats AS

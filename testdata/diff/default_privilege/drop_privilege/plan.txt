@@ -7,7 +7,7 @@ Default privileges:
   - app_user
   - readonly_user
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER DEFAULT PRIVILEGES FOR ROLE test_admin IN SCHEMA public REVOKE DELETE, INSERT, UPDATE ON TABLES FROM app_user;

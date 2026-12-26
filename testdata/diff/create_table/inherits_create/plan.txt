@@ -33,7 +33,7 @@ Tables:
   + z_parent
     + z_parent_favorite_uid_fkey (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS audited (

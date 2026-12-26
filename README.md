@@ -171,7 +171,7 @@ Tables:
 
 Transaction: true
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE users ADD COLUMN age integer NOT NULL;
@@ -199,7 +199,7 @@ Tables:
 
 Transaction: true
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE users ADD COLUMN age integer NOT NULL;

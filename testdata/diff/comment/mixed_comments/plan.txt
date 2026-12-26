@@ -24,7 +24,7 @@ Tables:
     ~ idx_posts_author (index.comment)
     ~ idx_posts_published (index.comment)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 COMMENT ON TABLE categories IS 'Hierarchical category system for posts';

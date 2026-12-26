@@ -10,7 +10,7 @@ Tables:
   ~ z_companies
     + z_companies_company_id_name_key (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

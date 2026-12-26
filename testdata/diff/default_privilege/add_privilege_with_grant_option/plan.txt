@@ -6,7 +6,7 @@ Summary by type:
 Default privileges:
   + admin_user
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT INSERT, SELECT ON TABLES TO admin_user WITH GRANT OPTION;

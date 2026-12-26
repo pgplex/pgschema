@@ -6,7 +6,7 @@ Summary by type:
 Default privileges:
   + api_user
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO api_user;

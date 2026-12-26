@@ -72,7 +72,7 @@ Revoked default privileges:
   + item_view_all(p_since timestamp with time zone)
   + items_due_between(p_start date, p_end date)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP VIEW IF EXISTS item_count_echo RESTRICT;

@@ -13,7 +13,7 @@ Tables:
   ~ parent2
     + parent2_id_tenant_key (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

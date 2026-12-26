@@ -18,7 +18,7 @@ Tables:
     + select (policy)
     + user_tenant_isolation (policy)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;

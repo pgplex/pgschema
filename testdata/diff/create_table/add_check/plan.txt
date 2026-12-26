@@ -10,7 +10,7 @@ Tables:
     + code_a_check (constraint)
     + code_check (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

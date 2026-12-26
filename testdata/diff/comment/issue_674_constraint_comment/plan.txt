@@ -28,7 +28,7 @@ Tables:
     + regions_id_key (constraint)
     - regions_pkey (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

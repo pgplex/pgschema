@@ -7,7 +7,7 @@ Tables:
   ~ transactions
     + amount (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE transactions ADD COLUMN amount numeric(15,4);

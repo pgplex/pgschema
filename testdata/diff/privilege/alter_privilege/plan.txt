@@ -7,7 +7,7 @@ Privileges:
   ~ app_role
   ~ app_role
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 REVOKE INSERT ON TABLE inventory FROM app_role;

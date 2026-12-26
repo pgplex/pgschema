@@ -10,7 +10,7 @@ Functions:
 Tables:
   + users
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION get_default_status()

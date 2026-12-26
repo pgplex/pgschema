@@ -16,7 +16,7 @@ Materialized views:
   ~ item_summary
     + item_summary_id_idx (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

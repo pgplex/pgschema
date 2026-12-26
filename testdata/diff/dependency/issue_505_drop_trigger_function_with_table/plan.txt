@@ -11,7 +11,7 @@ Tables:
   - events
     - events_notify (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP TRIGGER IF EXISTS events_notify ON events;

@@ -10,7 +10,7 @@ Sequences:
   + small_seq
   + user_id_seq
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE SEQUENCE IF NOT EXISTS big_seq AS bigint MAXVALUE 1000000 CACHE 10;

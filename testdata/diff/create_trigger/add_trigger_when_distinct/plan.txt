@@ -8,7 +8,7 @@ Tables:
     + products_description_trigger (trigger)
     + products_status_trigger (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE TRIGGER products_description_trigger

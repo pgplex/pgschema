@@ -22,7 +22,7 @@ Views:
   + foo_summary
   + foo_total
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE foo ADD COLUMN run_id uuid;

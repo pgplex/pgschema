@@ -13,7 +13,7 @@ Tables:
     + log_users_trigger (trigger)
     - update_users_modified_time (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP TRIGGER IF EXISTS update_users_modified_time ON users;

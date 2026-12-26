@@ -11,7 +11,7 @@ Views:
   + text_search_view
   + union_subquery_view
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE VIEW array_operators_view AS

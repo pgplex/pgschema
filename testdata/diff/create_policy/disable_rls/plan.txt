@@ -8,7 +8,7 @@ Tables:
     - user_tenant_isolation (policy)
     - users (rls)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE users DISABLE ROW LEVEL SECURITY;

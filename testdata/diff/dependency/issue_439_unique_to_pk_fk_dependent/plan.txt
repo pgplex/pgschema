@@ -19,7 +19,7 @@ Tables:
     - cases_id_key (constraint)
     + cases_pkey (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

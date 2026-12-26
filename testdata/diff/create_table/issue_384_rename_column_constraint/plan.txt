@@ -9,7 +9,7 @@ Tables:
     - revision (column)
     + a_revision_fkey (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

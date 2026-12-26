@@ -6,7 +6,7 @@ Summary by type:
 Sequences:
   - order_seq
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP SEQUENCE IF EXISTS order_seq CASCADE;

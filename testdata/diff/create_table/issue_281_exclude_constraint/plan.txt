@@ -7,7 +7,7 @@ Tables:
   ~ test_table
     + excl_no_overlap (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE test_table

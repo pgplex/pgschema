@@ -7,7 +7,7 @@ Tables:
   ~ events
     ~ idx_events_desc (index - concurrent rebuild)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

@@ -10,7 +10,7 @@ Privileges:
 Column privileges:
   + app_user
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 REVOKE UPDATE ON TABLE sometable FROM app_user;

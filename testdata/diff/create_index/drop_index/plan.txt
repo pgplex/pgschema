@@ -12,7 +12,7 @@ Materialized views:
   ~ product_summary
     - idx_product_summary_price (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP INDEX IF EXISTS idx_products_category_price;

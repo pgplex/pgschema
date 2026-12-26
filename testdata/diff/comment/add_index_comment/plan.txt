@@ -13,7 +13,7 @@ Materialized views:
   ~ users_summary
     ~ idx_users_summary_email (index.comment)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 COMMENT ON INDEX idx_users_created_at IS 'Index for chronological user queries';

@@ -11,7 +11,7 @@ Tables:
 Materialized views:
   ~ expensive_products
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP MATERIALIZED VIEW expensive_products RESTRICT;

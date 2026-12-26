@@ -14,7 +14,7 @@ Tables:
     ~ c2 (column)
     ~ c3 (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP SEQUENCE IF EXISTS table1_c2_seq CASCADE;

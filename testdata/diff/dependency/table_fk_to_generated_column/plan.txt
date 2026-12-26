@@ -12,7 +12,7 @@ Tables:
   + articlesource
     + articlesource_article_id_fkey (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS articlesource (

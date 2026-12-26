@@ -7,7 +7,7 @@ Tables:
   ~ users
     ~ users (comment)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 COMMENT ON TABLE users IS 'Stores user account information';

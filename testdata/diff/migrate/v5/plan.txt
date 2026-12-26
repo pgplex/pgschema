@@ -25,7 +25,7 @@ Tables:
     + employee_status_log_trigger (trigger)
   - title
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP PROCEDURE IF EXISTS simple_salary_update(IN p_emp_no integer, IN p_amount integer);

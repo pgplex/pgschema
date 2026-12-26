@@ -13,7 +13,7 @@ Tables:
     ~ employees_replica_trigger (trigger)
     ~ employees_reset_trigger (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE TRIGGER employees_new_replica_trigger

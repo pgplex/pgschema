@@ -28,7 +28,7 @@ Tables:
   + quantities
   + region
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TYPE address DROP ATTRIBUTE country;

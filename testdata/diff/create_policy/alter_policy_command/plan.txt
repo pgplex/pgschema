@@ -8,7 +8,7 @@ Tables:
     - user_tenant_isolation (policy)
     + user_tenant_isolation (policy)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP POLICY IF EXISTS user_tenant_isolation ON users;

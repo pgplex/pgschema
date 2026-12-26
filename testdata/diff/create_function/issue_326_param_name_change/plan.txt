@@ -6,7 +6,7 @@ Summary by type:
 Functions:
   ~ somefunction
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP FUNCTION IF EXISTS somefunction(text);
