@@ -392,7 +392,7 @@ func (f *DumpFormatter) getObjectDirectory(objectType string) string {
 		return "views"
 	case "materialized_view":
 		return "materialized_views"
-	case "table.index", "table.trigger", "table.constraint", "table.policy", "table.rls", "table.comment", "table.column", "table.column.comment", "table.index.comment", "table.constraint.comment", "table.inherit":
+	case "table.index", "table.trigger", "table.constraint", "table.policy", "table.rls", "table.comment", "table.column", "table.column.comment", "table.index.comment", "table.constraint.comment", "table.inherit", "table.statistics", "table.statistics.comment":
 		// These are included with their tables
 		return "tables"
 	case "view.trigger":
@@ -401,8 +401,8 @@ func (f *DumpFormatter) getObjectDirectory(objectType string) string {
 	case "view.comment", "view.column.comment":
 		// View comments are included with their views
 		return "views"
-	case "materialized_view.comment", "materialized_view.column.comment", "materialized_view.index", "materialized_view.index.comment":
-		// Materialized view comments/indexes are included with their materialized views
+	case "materialized_view.comment", "materialized_view.column.comment", "materialized_view.index", "materialized_view.index.comment", "materialized_view.statistics", "materialized_view.statistics.comment":
+		// Materialized view comments/indexes/statistics are included with their materialized views
 		return "materialized_views"
 	case "comment":
 		// Comments handled separately in FormatMultiFile
@@ -420,7 +420,7 @@ func (f *DumpFormatter) getObjectDirectory(objectType string) string {
 func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 	// For table-related objects, try to extract the table name from Source
 	switch step.Type {
-	case diff.DiffTypeTableIndex, diff.DiffTypeTableTrigger, diff.DiffTypeTableConstraint, diff.DiffTypeTablePolicy, diff.DiffTypeTableRLS, diff.DiffTypeTableComment, diff.DiffTypeTableColumn, diff.DiffTypeTableColumnComment, diff.DiffTypeTableIndexComment, diff.DiffTypeTableConstraintComment, diff.DiffTypeTableInherit:
+	case diff.DiffTypeTableIndex, diff.DiffTypeTableTrigger, diff.DiffTypeTableConstraint, diff.DiffTypeTablePolicy, diff.DiffTypeTableRLS, diff.DiffTypeTableComment, diff.DiffTypeTableColumn, diff.DiffTypeTableColumnComment, diff.DiffTypeTableIndexComment, diff.DiffTypeTableConstraintComment, diff.DiffTypeTableInherit, diff.DiffTypeTableStatistics, diff.DiffTypeTableStatisticsComment:
 		if tableName := f.extractTableNameFromContext(step); tableName != "" {
 			return tableName
 		}
@@ -461,12 +461,14 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
 			return parts[1] // Return materialized view name
 		}
-	case diff.DiffTypeMaterializedViewIndex, diff.DiffTypeMaterializedViewIndexComment:
-		// For materialized view indexes and their comments, group with materialized view
+	case diff.DiffTypeMaterializedViewIndex, diff.DiffTypeMaterializedViewIndexComment, diff.DiffTypeMaterializedViewStatistics, diff.DiffTypeMaterializedViewStatisticsComment:
+		// For materialized view indexes, statistics and their comments, group with materialized view
 		if step.Source != nil {
 			switch obj := step.Source.(type) {
 			case *ir.Index:
 				return obj.Table // Index's Table field contains the materialized view name
+			case *ir.Statistic:
+				return obj.Table
 			}
 		}
 		// Fallback: extract materialized view name from path (schema.mv.index)
@@ -552,6 +554,8 @@ func (f *DumpFormatter) extractTableNameFromContext(step diff.Diff) string {
 	case *ir.Trigger:
 		return obj.Table
 	case *ir.Constraint:
+		return obj.Table
+	case *ir.Statistic:
 		return obj.Table
 	// For other table-related objects, we might need to parse or handle differently
 	default:

@@ -309,8 +309,8 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 
 	// Warn about and drop statements that cannot change the plan, before they
-	// reach role validation or the plan database (issues #602, #603).
-	desiredState = stripNoEffectStatements(warningWriter, desiredState)
+	// reach role validation or the plan database (issues #602, #603, #778).
+	desiredState = stripNoEffectStatements(warningWriter, desiredState, projectConfig.ManageStatistics)
 
 	// Get current state from target database
 	target := config.TargetConfig()
@@ -509,7 +509,7 @@ func processOutput(migrationPlan *plan.Plan, output outputSpec, cmd *cobra.Comma
 // This function performs a comprehensive schema name replacement across all IR objects:
 // - Tables, views, functions, procedures, types, sequences, aggregates
 // - Constraints (including foreign key referenced schemas)
-// - Indexes, triggers, policies
+// - Indexes, extended statistics, triggers, policies
 // - Dependencies, cross-references, and LIKE clauses
 // - Aggregate support-function references (SFUNC/FINALFUNC/...) and signature/type strings
 //
@@ -642,6 +642,8 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 				}
 			}
 
+			normalizeStatisticsSchema(table.Statistics, fromSchema, toSchema, quotedFromSchema, quotedToSchema, stripQualifiers)
+
 			// Normalize schema names in triggers
 			for _, trigger := range table.Triggers {
 				if trigger.Schema == fromSchema {
@@ -679,6 +681,8 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 					}
 				}
 			}
+
+			normalizeStatisticsSchema(view.Statistics, fromSchema, toSchema, quotedFromSchema, quotedToSchema, stripQualifiers)
 
 			// Normalize schema names in view triggers (e.g., INSTEAD OF triggers)
 			for _, trigger := range view.Triggers {
@@ -836,6 +840,25 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 				revoked.ObjectName = replaceString(revoked.ObjectName)
 			}
 		}
+	}
+}
+
+// normalizeStatisticsSchema moves the statistics of a table or materialized
+// view from the temporary schema to the target schema.
+//
+// Statistics expressions are deparsed with the temporary schema on the
+// search_path, so a temporary-schema qualifier is printed only where the bare
+// name would resolve to something else, such as a function that pg_catalog
+// shadows: it is kept, rewritten to the target schema in quote_ident form.
+// Qualifiers of the target schema itself (an extension installed there on the
+// plan database) are stripped first, since the target database prints them
+// bare.
+func normalizeStatisticsSchema(statistics map[string]*ir.Statistic, fromSchema, toSchema, quotedFromSchema, quotedToSchema string, stripQualifiers func(string) string) {
+	for _, statistic := range statistics {
+		if statistic.Schema == fromSchema {
+			statistic.Schema = toSchema
+		}
+		statistic.Targets = strings.ReplaceAll(stripQualifiers(statistic.Targets), quotedFromSchema+".", quotedToSchema+".")
 	}
 }
 

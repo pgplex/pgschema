@@ -8,13 +8,17 @@ package dump
 // This ensures our pgschema output accurately represents the original database schema
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/pgplex/pgschema/internal/logger"
 	"github.com/pgplex/pgschema/ir"
 	"github.com/pgplex/pgschema/testutil"
 )
@@ -282,6 +286,142 @@ func TestDumpCommand_NameTypeNotDumpedAsCharArray(t *testing.T) {
 	}
 	if !strings.Contains(output, "n name") {
 		t.Errorf("Dump output should contain `n name` column declaration.\nOutput:\n%s", output)
+	}
+}
+
+// With manage_statistics, a statistics object is dumped with its table or
+// materialized view: under a STATISTICS header in one file, and in the file of
+// its table or materialized view with --multi-file. Statistics on a foreign
+// table, which pgschema does not manage, are left out with a warning.
+func TestDumpCommand_Statistics(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
+	_, err := conn.ExecContext(context.Background(), `
+		CREATE TABLE orders (id integer, city text, zip text);
+		CREATE STATISTICS orders_city_zip (dependencies) ON city, lower(zip) FROM orders;
+		COMMENT ON STATISTICS orders_city_zip IS 'zip follows city';
+		CREATE MATERIALIZED VIEW city_zips AS SELECT city, zip, count(*) AS orders FROM orders GROUP BY city, zip;
+		CREATE STATISTICS city_zips_stats ON city, orders FROM city_zips;
+		CREATE EXTENSION file_fdw;
+		CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;
+		CREATE FOREIGN TABLE imported_orders (city text, zip text) SERVER files OPTIONS (filename '/dev/null');
+		CREATE STATISTICS imported_orders_stats ON city, zip FROM imported_orders;`)
+	if err != nil {
+		t.Fatalf("Failed to create schema: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	configFile := filepath.Join(tmpDir, "pgschema.toml")
+	if err := os.WriteFile(configFile, []byte("manage_statistics = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := &DumpConfig{
+		Host:       host,
+		Port:       port,
+		DB:         dbname,
+		User:       user,
+		Password:   password,
+		Schema:     "public",
+		ConfigFile: configFile,
+	}
+	const create = "CREATE STATISTICS IF NOT EXISTS orders_city_zip (dependencies) ON city, lower(zip) FROM orders;"
+	const comment = "COMMENT ON STATISTICS orders_city_zip IS 'zip follows city';"
+	const viewCreate = "CREATE STATISTICS IF NOT EXISTS city_zips_stats ON city, orders FROM city_zips;"
+
+	var warnings bytes.Buffer
+	logger.SetGlobal(slog.New(slog.NewTextHandler(&warnings, nil)), false)
+	output, err := ExecuteDump(config)
+	logger.SetGlobal(nil, false)
+	if err != nil {
+		t.Fatalf("Dump command failed: %v", err)
+	}
+	for _, want := range []string{"-- Name: orders_city_zip; Type: STATISTICS; Schema: -; Owner: -", create, comment, viewCreate} {
+		if !strings.Contains(output, want) {
+			t.Errorf("Dump output should contain %q.\nOutput:\n%s", want, output)
+		}
+	}
+	if strings.Contains(output, "imported_orders_stats") {
+		t.Errorf("Dump output should not contain statistics on a foreign table.\nOutput:\n%s", output)
+	}
+	if want := `msg="extended statistics on a foreign table are not managed" statistics=public.imported_orders_stats`; !strings.Contains(warnings.String(), want) {
+		t.Errorf("Dump should warn %q, got:\n%s", want, warnings.String())
+	}
+
+	config.MultiFile = true
+	config.File = filepath.Join(tmpDir, "schema.sql")
+	if _, err := ExecuteDump(config); err != nil {
+		t.Fatalf("Multi-file dump failed: %v", err)
+	}
+	tableFile, err := os.ReadFile(filepath.Join(tmpDir, "tables", "orders.sql"))
+	if err != nil {
+		t.Fatalf("Failed to read the table file: %v", err)
+	}
+	for _, want := range []string{"CREATE TABLE IF NOT EXISTS orders", create, comment} {
+		if !strings.Contains(string(tableFile), want) {
+			t.Errorf("tables/orders.sql should contain %q.\nContent:\n%s", want, tableFile)
+		}
+	}
+	viewFile, err := os.ReadFile(filepath.Join(tmpDir, "materialized_views", "city_zips.sql"))
+	if err != nil {
+		t.Fatalf("Failed to read the materialized view file: %v", err)
+	}
+	if !strings.Contains(string(viewFile), viewCreate) {
+		t.Errorf("materialized_views/city_zips.sql should contain %q.\nContent:\n%s", viewCreate, viewFile)
+	}
+}
+
+// A statistics object that calls a function is dumped after the function, and
+// one that calls a function shadowed by pg_catalog keeps the qualifier that
+// makes it call that function rather than the built-in one.
+func TestDumpCommand_StatisticsFunctionDependencies(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
+	_, err := conn.ExecContext(context.Background(), `
+		CREATE TABLE places (id integer, city text, zip text);
+		CREATE FUNCTION normalize_zip(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT upper(btrim($1)) $$;
+		CREATE FUNCTION public.lower(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT upper($1) $$;
+		CREATE STATISTICS places_zip ON city, normalize_zip(zip) FROM places;
+		CREATE STATISTICS places_shadowed ON zip, public.lower(city) FROM places;
+		CREATE STATISTICS places_builtin ON zip, pg_catalog.lower(city) FROM places;`)
+	if err != nil {
+		t.Fatalf("Failed to create schema: %v", err)
+	}
+
+	configFile := filepath.Join(t.TempDir(), "pgschema.toml")
+	if err := os.WriteFile(configFile, []byte("manage_statistics = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := ExecuteDump(&DumpConfig{
+		Host:       host,
+		Port:       port,
+		DB:         dbname,
+		User:       user,
+		Password:   password,
+		Schema:     "public",
+		ConfigFile: configFile,
+	})
+	if err != nil {
+		t.Fatalf("Dump command failed: %v", err)
+	}
+
+	function := strings.Index(output, "CREATE OR REPLACE FUNCTION normalize_zip(")
+	statistic := strings.Index(output, "CREATE STATISTICS IF NOT EXISTS places_zip ON city, normalize_zip(zip) FROM places;")
+	if function < 0 || statistic < 0 || statistic < function {
+		t.Errorf("Dump output should create normalize_zip before the statistics that call it.\nOutput:\n%s", output)
+	}
+	for _, want := range []string{
+		"CREATE STATISTICS IF NOT EXISTS places_shadowed ON zip, public.lower(city) FROM places;",
+		"CREATE STATISTICS IF NOT EXISTS places_builtin ON zip, lower(city) FROM places;",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("Dump output should contain %q.\nOutput:\n%s", want, output)
+		}
 	}
 }
 

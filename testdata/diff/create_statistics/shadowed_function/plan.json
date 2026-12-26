@@ -1,0 +1,38 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "0e8cc4ab5133e6788061000a9b0283b56244ccdef541397f58cda43add9c73a4"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP STATISTICS IF EXISTS places_city;",
+          "type": "table.statistics",
+          "operation": "drop",
+          "path": "public.places.places_city"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS places_builtin ON id, lower(zip) FROM places;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.places.places_builtin"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS places_city ON zip, public.lower(city) FROM places;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.places.places_city"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS places_zip ON city, public.lower(zip) FROM places;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.places.places_zip"
+        }
+      ]
+    }
+  ]
+}

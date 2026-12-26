@@ -465,6 +465,8 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 	// Compare triggers
 	diffTriggers(oldTable, newTable, diff, recreatedColumns)
 
+	diff.AddedStatistics, diff.DroppedStatistics, diff.ModifiedStatistics = diffStatistics(oldTable.Statistics, newTable.Statistics, recreatedColumns)
+
 	// Compare policies
 	oldPolicies := make(map[string]*ir.RLSPolicy)
 	newPolicies := make(map[string]*ir.RLSPolicy)
@@ -558,6 +560,8 @@ func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, tar
 		len(diff.AddedIndexes) == 0 && len(diff.DroppedIndexes) == 0 &&
 		len(diff.ModifiedIndexes) == 0 && len(diff.AddedTriggers) == 0 &&
 		len(diff.DroppedTriggers) == 0 && len(diff.ModifiedTriggers) == 0 &&
+		len(diff.AddedStatistics) == 0 && len(diff.DroppedStatistics) == 0 &&
+		len(diff.ModifiedStatistics) == 0 &&
 		len(diff.AddedPolicies) == 0 && len(diff.DroppedPolicies) == 0 &&
 		len(diff.ModifiedPolicies) == 0 && len(diff.RLSChanges) == 0 &&
 		len(diff.StorageChanges) == 0 &&
@@ -708,6 +712,8 @@ func generateCreateTablesSQL(
 			}
 		}
 		generateCreateIndexesSQL(indexes, targetSchema, collector)
+
+		generateCreateStatisticsSQL(sortedStatistics(table.Statistics), targetSchema, collector, DiffTypeTableStatistics, DiffTypeTableStatisticsComment)
 
 		// Handle RLS enable/force changes (before creating policies) - only for diff scenarios
 		if table.RLSEnabled || table.RLSForced {
@@ -2284,6 +2290,9 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		DiffTypeTableIndexComment,
 		collector,
 	)
+
+	generateCreateStatisticsSQL(td.AddedStatistics, targetSchema, collector, DiffTypeTableStatistics, DiffTypeTableStatisticsComment)
+	generateModifyStatisticsSQL(td.ModifiedStatistics, targetSchema, collector, DiffTypeTableStatistics, DiffTypeTableStatisticsComment)
 }
 
 // ensureCheckClauseParens guarantees that a CHECK clause string contains

@@ -4422,6 +4422,99 @@ func (q *Queries) GetSequencesForSchema(ctx context.Context, dollar_1 sql.NullSt
 	return items, nil
 }
 
+const getStatisticsForSchema = `-- name: GetStatisticsForSchema :many
+SELECT
+    n.nspname AS statistics_schema,
+    c.relname AS table_name,
+    c.relkind::text AS relation_kind,
+    s.stxname AS statistics_name,
+    s.stxkind::text[] AS kinds,
+    def.targets,
+    -- The default is -1 on PostgreSQL 15 and 16, and NULL from 17
+    COALESCE(s.stxstattarget::integer, -1) AS statistics_target,
+    COALESCE(d.description, '') AS statistics_comment
+FROM pg_catalog.pg_statistic_ext s
+JOIN pg_catalog.pg_class c ON c.oid = s.stxrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = s.stxnamespace
+LEFT JOIN pg_catalog.pg_description d ON d.objoid = s.oid AND d.classoid = 'pg_catalog.pg_statistic_ext'::regclass AND d.objsubid = 0
+CROSS JOIN LATERAL (
+    SELECT
+        -- Render with search_path set to the statistics object's own schema,
+        -- as CHECK constraints and policies are (issue #449): same-schema
+        -- references come out bare, and a qualifier is printed only where a
+        -- bare name would resolve to something else, such as a function that
+        -- pg_catalog shadows. The dummy column forces set_config to execute
+        -- first.
+        set_config('search_path', quote_ident(n.nspname), true) AS dummy,
+        pg_catalog.pg_get_statisticsobjdef_columns(s.oid) AS targets
+) def
+WHERE n.nspname = $1
+    AND c.relnamespace = s.stxnamespace
+    AND NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_depend dep
+        WHERE dep.classid = 'pg_catalog.pg_class'::regclass
+            AND dep.objid = c.oid
+            AND dep.objsubid = 0
+            AND dep.refclassid = 'pg_catalog.pg_extension'::regclass
+            AND dep.refobjsubid = 0
+            AND dep.deptype = 'e'
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_depend dep
+        WHERE dep.classid = 'pg_catalog.pg_statistic_ext'::regclass
+            AND dep.objid = s.oid
+            AND dep.objsubid = 0
+            AND dep.refclassid = 'pg_catalog.pg_extension'::regclass
+            AND dep.refobjsubid = 0
+            AND dep.deptype = 'e'
+    )
+ORDER BY n.nspname, c.relname, s.stxname
+`
+
+type GetStatisticsForSchemaRow struct {
+	StatisticsSchema  string        `db:"statistics_schema" json:"statistics_schema"`
+	TableName         string        `db:"table_name" json:"table_name"`
+	RelationKind      string        `db:"relation_kind" json:"relation_kind"`
+	StatisticsName    string        `db:"statistics_name" json:"statistics_name"`
+	Kinds             []string      `db:"kinds" json:"kinds"`
+	Targets           string        `db:"targets" json:"targets"`
+	StatisticsTarget  sql.NullInt32 `db:"statistics_target" json:"statistics_target"`
+	StatisticsComment string        `db:"statistics_comment" json:"statistics_comment"`
+}
+
+// GetStatisticsForSchema retrieves the extended statistics objects defined on tables of a specific schema
+func (q *Queries) GetStatisticsForSchema(ctx context.Context, nspname string) ([]GetStatisticsForSchemaRow, error) {
+	rows, err := q.db.QueryContext(ctx, getStatisticsForSchema, nspname)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetStatisticsForSchemaRow
+	for rows.Next() {
+		var i GetStatisticsForSchemaRow
+		if err := rows.Scan(
+			&i.StatisticsSchema,
+			&i.TableName,
+			&i.RelationKind,
+			&i.StatisticsName,
+			pq.Array(&i.Kinds),
+			&i.Targets,
+			&i.StatisticsTarget,
+			&i.StatisticsComment,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getTables = `-- name: GetTables :many
 SELECT
     t.table_schema,

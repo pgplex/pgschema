@@ -166,6 +166,7 @@ func (project Config) InspectDatabase(config *ConnectionConfig, schemaName, mana
 	// Build IR using the IR system with ignore config
 	inspector := ir.NewInspector(conn, project.Ignore)
 	inspector.ManageTableStorageParameters = project.ManageTableStorageParameters
+	inspector.ManageStatistics = project.ManageStatistics
 	if managedSchema != "" {
 		inspector.SetManagedSchema(managedSchema)
 	}

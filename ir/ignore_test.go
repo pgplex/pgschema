@@ -111,6 +111,7 @@ func TestIgnoreConfig_AllObjectTypes(t *testing.T) {
 		Indexes:     []string{"idx_*"},
 		Constraints: []string{"fk_*"},
 		Triggers:    []string{"trg_*"},
+		Statistics:  []string{"stx_*"},
 	}
 
 	// Test each object type
@@ -139,6 +140,8 @@ func TestIgnoreConfig_AllObjectTypes(t *testing.T) {
 		{config.ShouldIgnoreConstraint, "users_pkey", false},
 		{config.ShouldIgnoreTrigger, "trg_audit", true},
 		{config.ShouldIgnoreTrigger, "set_updated_at", false},
+		{config.ShouldIgnoreStatistic, "stx_manual", true},
+		{config.ShouldIgnoreStatistic, "orders_city_zip", false},
 	}
 
 	for _, tt := range tests {
@@ -182,6 +185,9 @@ func TestIgnoreConfig_NilConfig(t *testing.T) {
 	}
 	if config.ShouldIgnoreTrigger("any_trigger") {
 		t.Error("nil config should not ignore any trigger")
+	}
+	if config.ShouldIgnoreStatistic("any_statistic") {
+		t.Error("nil config should not ignore any statistic")
 	}
 	if config.ShouldIgnoreSchema("auth") {
 		t.Error("nil config should not ignore any schema")

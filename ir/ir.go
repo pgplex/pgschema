@@ -82,6 +82,7 @@ type Table struct {
 	LikeClauses       []LikeClause           `json:"like_clauses,omitempty"`        // LIKE clauses in CREATE TABLE
 	Unlogged          bool                   `json:"unlogged,omitempty"`            // True for UNLOGGED tables
 	StorageParameters []string               `json:"storage_parameters,omitempty"`  // Explicit table and toast.* options, sorted by name.
+	Statistics        map[string]*Statistic  `json:"statistics,omitempty"`          // statistics_name -> Statistic; nil unless statistics are managed
 	// AllConstraintNames records every constraint name present on the table in
 	// the database, including constraints not represented in the IR (NOT NULL
 	// constraints on PG18+, redundant CHECK (col IS NOT NULL) constraints,
@@ -225,17 +226,18 @@ type TableDependency struct {
 
 // View represents a database view
 type View struct {
-	Schema         string              `json:"schema"`
-	Name           string              `json:"name"`
-	Definition     string              `json:"definition"`
-	Columns        []string            `json:"columns,omitempty"` // Ordered list of output column names
-	ColumnTypes    []string            `json:"-"`                 // Formatted type per column, parallel to Columns; derived from Definition, so kept out of JSON and the fingerprint
-	Options        []string            `json:"options,omitempty"` // View options (e.g., "security_invoker=true", "security_barrier=true")
-	Comment        string              `json:"comment,omitempty"`
-	ColumnComments map[string]string   `json:"column_comments,omitempty"` // Column name -> comment, for commented columns only
-	Materialized   bool                `json:"materialized,omitempty"`
-	Indexes        map[string]*Index   `json:"indexes,omitempty"`  // For materialized views only
-	Triggers       map[string]*Trigger `json:"triggers,omitempty"` // For INSTEAD OF triggers on views
+	Schema         string                `json:"schema"`
+	Name           string                `json:"name"`
+	Definition     string                `json:"definition"`
+	Columns        []string              `json:"columns,omitempty"` // Ordered list of output column names
+	ColumnTypes    []string              `json:"-"`                 // Formatted type per column, parallel to Columns; derived from Definition, so kept out of JSON and the fingerprint
+	Options        []string              `json:"options,omitempty"` // View options (e.g., "security_invoker=true", "security_barrier=true")
+	Comment        string                `json:"comment,omitempty"`
+	ColumnComments map[string]string     `json:"column_comments,omitempty"` // Column name -> comment, for commented columns only
+	Materialized   bool                  `json:"materialized,omitempty"`
+	Indexes        map[string]*Index     `json:"indexes,omitempty"`    // For materialized views only
+	Statistics     map[string]*Statistic `json:"statistics,omitempty"` // For materialized views only; nil unless statistics are managed
+	Triggers       map[string]*Trigger   `json:"triggers,omitempty"`   // For INSTEAD OF triggers on views
 }
 
 // Function represents a database function
@@ -446,6 +448,18 @@ type Trigger struct {
 	OldTable          string              `json:"old_table,omitempty"`          // REFERENCING OLD TABLE AS name
 	NewTable          string              `json:"new_table,omitempty"`          // REFERENCING NEW TABLE AS name
 	EnabledState      TriggerEnabledState `json:"enabled_state,omitempty"`      // pg_trigger.tgenabled; omitted = enabled on origin (Postgres default)
+}
+
+// Statistic represents an extended statistics object (CREATE STATISTICS) on a
+// table or materialized view
+type Statistic struct {
+	Schema           string   `json:"schema"`
+	Table            string   `json:"table"` // Table or materialized view name
+	Name             string   `json:"name"`
+	Kinds            []string `json:"kinds,omitempty"`             // ndistinct, dependencies, mcv; empty when all of them apply
+	Targets          string   `json:"targets"`                     // The ON list: columns, then expressions
+	StatisticsTarget *int     `json:"statistics_target,omitempty"` // SET STATISTICS value; nil for the default
+	Comment          string   `json:"comment,omitempty"`
 }
 
 // TriggerEnabledState represents when a trigger fires (pg_trigger.tgenabled)
@@ -922,6 +936,7 @@ func (c *Column) GetObjectName() string     { return c.Name }
 func (c *Constraint) GetObjectName() string { return c.Name }
 func (i *Index) GetObjectName() string      { return i.Name }
 func (t *Trigger) GetObjectName() string    { return t.Name }
+func (s *Statistic) GetObjectName() string  { return s.Name }
 func (p *RLSPolicy) GetObjectName() string  { return p.Name }
 func (f *Function) GetObjectName() string   { return f.Name }
 func (p *Procedure) GetObjectName() string  { return p.Name }

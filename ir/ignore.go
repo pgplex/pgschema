@@ -28,6 +28,7 @@ type IgnoreConfig struct {
 	Indexes           []string `toml:"indexes,omitempty"`
 	Constraints       []string `toml:"constraints,omitempty"`
 	Triggers          []string `toml:"triggers,omitempty"`
+	Statistics        []string `toml:"statistics,omitempty"`
 	Privileges        []string `toml:"privileges,omitempty"`
 	DefaultPrivileges []string `toml:"default_privileges,omitempty"`
 	Schemas           []string `toml:"schemas,omitempty"`
@@ -144,6 +145,15 @@ func (c *IgnoreConfig) ShouldIgnoreTrigger(triggerName string) bool {
 		return false
 	}
 	return c.shouldIgnore(triggerName, c.Triggers)
+}
+
+// ShouldIgnoreStatistic checks if an extended statistics object should be
+// ignored based on the patterns. Patterns match on the statistics name.
+func (c *IgnoreConfig) ShouldIgnoreStatistic(statisticName string) bool {
+	if c == nil {
+		return false
+	}
+	return c.shouldIgnore(statisticName, c.Statistics)
 }
 
 // ShouldIgnorePrivilegeByObjectType checks if a privilege should be ignored based on the object name

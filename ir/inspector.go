@@ -39,6 +39,8 @@ const (
 type Inspector struct {
 	// ManageTableStorageParameters includes table WITH options in the schema IR.
 	ManageTableStorageParameters bool
+	// ManageStatistics includes extended statistics objects in the schema IR.
+	ManageStatistics bool
 
 	// db is the connection wrapped in tracingDB, so every query is attributed
 	// to the BuildIR step that issued it (see trace.go).
@@ -263,6 +265,12 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 	// Build indexes after views are loaded (indexes can reference materialized views)
 	if err := traced(ctx, "indexes", func(ctx context.Context) error { return i.buildIndexes(ctx, schema, targetSchema) }); err != nil {
 		return nil, fmt.Errorf("failed to build indexes: %w", err)
+	}
+
+	if i.ManageStatistics {
+		if err := traced(ctx, "statistics", func(ctx context.Context) error { return i.buildStatistics(ctx, schema, targetSchema) }); err != nil {
+			return nil, fmt.Errorf("failed to build statistics: %w", err)
+		}
 	}
 
 	// Normalize the IR
@@ -1234,6 +1242,75 @@ func (i *Inspector) buildIndexes(ctx context.Context, schema *IR, targetSchema s
 	}
 
 	return nil
+}
+
+func (i *Inspector) buildStatistics(ctx context.Context, schema *IR, targetSchema string) error {
+	rows, err := i.queries.GetStatisticsForSchema(ctx, targetSchema)
+	if err != nil {
+		return err
+	}
+
+	for _, row := range rows {
+		if i.ignoreConfig != nil && i.ignoreConfig.ShouldIgnoreStatistic(row.StatisticsName) {
+			continue
+		}
+		// pgschema does not manage foreign tables, so say why their
+		// statistics are missing instead of dropping them silently.
+		if row.RelationKind == "f" {
+			logger.Get().Warn("extended statistics on a foreign table are not managed",
+				"statistics", row.StatisticsSchema+"."+row.StatisticsName, "table", row.TableName)
+			continue
+		}
+		dbSchema, ok := schema.Schemas[row.StatisticsSchema]
+		if !ok {
+			continue
+		}
+
+		statistic := &Statistic{
+			Schema:  row.StatisticsSchema,
+			Table:   row.TableName,
+			Name:    row.StatisticsName,
+			Kinds:   statisticsKinds(row.Kinds),
+			Targets: row.Targets,
+			Comment: row.StatisticsComment,
+		}
+		if target := row.StatisticsTarget; target.Valid && target.Int32 >= 0 {
+			value := int(target.Int32)
+			statistic.StatisticsTarget = &value
+		}
+
+		if table, ok := dbSchema.Tables[row.TableName]; ok && !table.IsExternal {
+			if table.Statistics == nil {
+				table.Statistics = make(map[string]*Statistic)
+			}
+			table.Statistics[statistic.Name] = statistic
+		} else if view, ok := dbSchema.Views[row.TableName]; ok && view.Materialized {
+			if view.Statistics == nil {
+				view.Statistics = make(map[string]*Statistic)
+			}
+			view.Statistics[statistic.Name] = statistic
+		}
+	}
+
+	return nil
+}
+
+// statisticsKinds maps pg_statistic_ext.stxkind to the kinds written in
+// CREATE STATISTICS, in PostgreSQL's order. It returns nil when all kinds are
+// built, which is what omitting them means. stxkind also holds 'e' when the
+// object has expressions; that kind is implied and never written, and an
+// object on a single expression has only 'e'.
+func statisticsKinds(stxkind []string) []string {
+	var kinds []string
+	for _, kind := range []struct{ code, name string }{{"d", "ndistinct"}, {"f", "dependencies"}, {"m", "mcv"}} {
+		if slices.Contains(stxkind, kind.code) {
+			kinds = append(kinds, kind.name)
+		}
+	}
+	if len(kinds) == 3 {
+		return nil
+	}
+	return kinds
 }
 
 func (i *Inspector) buildSequences(ctx context.Context, schema *IR, targetSchema string) error {

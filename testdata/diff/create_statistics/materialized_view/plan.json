@@ -1,0 +1,116 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "9227ae952509d036c36b84adeb390d7cd0d58cd0a2a01d60ec26c9d4a1d54dad"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP STATISTICS IF EXISTS sales_by_region_dropped;",
+          "type": "materialized_view.statistics",
+          "operation": "drop",
+          "path": "public.sales_by_region.sales_by_region_dropped"
+        },
+        {
+          "sql": "DROP STATISTICS IF EXISTS sales_by_region_kinds;",
+          "type": "materialized_view.statistics",
+          "operation": "drop",
+          "path": "public.sales_by_region.sales_by_region_kinds"
+        },
+        {
+          "sql": "DROP MATERIALIZED VIEW sales_retired RESTRICT;",
+          "type": "materialized_view",
+          "operation": "drop",
+          "path": "public.sales_retired"
+        },
+        {
+          "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS sales_largest AS\n SELECT region,\n    max(amount) AS largest\n   FROM sales\n  GROUP BY region;",
+          "type": "materialized_view",
+          "operation": "create",
+          "path": "public.sales_largest"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS sales_largest_stats ON region, largest FROM sales_largest;",
+          "type": "materialized_view.statistics",
+          "operation": "create",
+          "path": "public.sales_largest.sales_largest_stats"
+        },
+        {
+          "sql": "DROP MATERIALIZED VIEW IF EXISTS sales_by_city_top RESTRICT;",
+          "type": "materialized_view",
+          "operation": "recreate",
+          "path": "public.sales_by_city_top"
+        },
+        {
+          "sql": "DROP MATERIALIZED VIEW sales_by_city RESTRICT;",
+          "type": "materialized_view",
+          "operation": "alter",
+          "path": "public.sales_by_city"
+        },
+        {
+          "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS sales_by_city AS\n SELECT city,\n    sum(amount) AS amount_sum,\n    count(*) AS orders\n   FROM sales\n  GROUP BY city;",
+          "type": "materialized_view",
+          "operation": "alter",
+          "path": "public.sales_by_city"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS sales_by_city_stats ON city, amount_sum FROM sales_by_city;",
+          "type": "materialized_view.statistics",
+          "operation": "create",
+          "path": "public.sales_by_city.sales_by_city_stats"
+        },
+        {
+          "sql": "ALTER STATISTICS sales_by_city_stats SET STATISTICS 250;",
+          "type": "materialized_view.statistics",
+          "operation": "create",
+          "path": "public.sales_by_city.sales_by_city_stats"
+        },
+        {
+          "sql": "COMMENT ON STATISTICS sales_by_city_stats IS 'kept across the rebuild';",
+          "type": "materialized_view.statistics.comment",
+          "operation": "create",
+          "path": "public.sales_by_city.sales_by_city_stats"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS sales_by_region_added (mcv) ON region, lower(city) FROM sales_by_region;",
+          "type": "materialized_view.statistics",
+          "operation": "create",
+          "path": "public.sales_by_region.sales_by_region_added"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS sales_by_region_kinds (ndistinct, dependencies) ON region, orders FROM sales_by_region;",
+          "type": "materialized_view.statistics",
+          "operation": "create",
+          "path": "public.sales_by_region.sales_by_region_kinds"
+        },
+        {
+          "sql": "ALTER STATISTICS sales_by_region_target SET STATISTICS 300;",
+          "type": "materialized_view.statistics",
+          "operation": "alter",
+          "path": "public.sales_by_region.sales_by_region_target"
+        },
+        {
+          "sql": "COMMENT ON STATISTICS sales_by_region_target IS 'more samples';",
+          "type": "materialized_view.statistics.comment",
+          "operation": "alter",
+          "path": "public.sales_by_region.sales_by_region_target"
+        },
+        {
+          "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS sales_by_city_top AS\n SELECT city,\n    amount_sum\n   FROM sales_by_city\n  WHERE amount_sum > 1000::numeric;",
+          "type": "materialized_view",
+          "operation": "recreate",
+          "path": "public.sales_by_city_top"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS sales_by_city_top_stats ON city, amount_sum FROM sales_by_city_top;",
+          "type": "materialized_view.statistics",
+          "operation": "create",
+          "path": "public.sales_by_city_top.sales_by_city_top_stats"
+        }
+      ]
+    }
+  ]
+}

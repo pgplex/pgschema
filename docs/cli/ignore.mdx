@@ -37,6 +37,7 @@ sequences = ["seq_temp_*", "seq_debug_*"]
 indexes = ["idx_temp_*", "manual_*"]
 constraints = ["fk_legacy_*"]
 triggers = ["_vectorizer_src_trg_*"]
+statistics = ["stats_manual_*"]
 privileges = ["deploy_bot", "admin_*"]
 default_privileges = ["deploy_bot"]
 ```
@@ -192,6 +193,17 @@ This is useful when an extension automatically creates triggers on tables you ma
 <Warning>
 Patterns match the trigger name only, which is not necessarily unique across tables. Be careful with broad patterns like `*`.
 </Warning>
+
+## Statistics
+
+The `statistics` key matches extended statistics objects by **name**, when `manage_statistics = true` (see [CREATE STATISTICS](/syntax/create_statistics)). An ignored statistics object is neither created, dropped, nor reported as drift.
+
+```toml
+manage_statistics = true
+
+[ignore]
+statistics = ["stats_manual_*"]
+```
 
 ## Triggers on Ignored Tables
 

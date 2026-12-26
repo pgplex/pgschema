@@ -1,0 +1,61 @@
+---
+title: "CREATE STATISTICS"
+---
+
+## Syntax
+
+```sql
+create_statistics ::= CREATE STATISTICS [ IF NOT EXISTS ] statistics_name
+                      [ ( statistics_kind [, ...] ) ]
+                      ON { column_name | ( expression ) } [, ...]
+                      FROM table_name
+
+alter_statistics ::= ALTER STATISTICS statistics_name SET STATISTICS { new_target | DEFAULT }
+
+statistics_name ::= [schema.]name
+
+table_name ::= [schema.]name
+
+statistics_kind ::= ndistinct | dependencies | mcv
+```
+
+pgschema understands the following `CREATE STATISTICS` features:
+
+- **Tables and materialized views**: when a plan drops and creates a materialized view again, its statistics are created again, like its indexes
+- **Statistics kinds**: `ndistinct`, `dependencies` and `mcv`, or all of them when none is named
+- **Columns and expressions**: multivariate statistics on two or more columns or expressions, and univariate statistics on a single expression
+- **Statistics target**: `ALTER STATISTICS ... SET STATISTICS`
+- **Comments**: `COMMENT ON STATISTICS`
+
+<Note>
+  By default, pgschema ignores extended statistics, and `plan` warns that `CREATE STATISTICS`, `ALTER STATISTICS`, `COMMENT ON STATISTICS` and `DROP STATISTICS` have no effect. To manage them, set `manage_statistics = true` at the top of `pgschema.toml`, before any section headers.
+  After enabling it, review the first plan for `DROP STATISTICS` statements. To keep statistics created directly in PostgreSQL, copy them from `pgschema dump` into your schema files.
+</Note>
+
+## Canonical Format
+
+When generating migration SQL, pgschema produces statistics in the following canonical format:
+
+```sql
+CREATE STATISTICS IF NOT EXISTS statistics_name[ (statistics_kind[, ...])] ON column_or_expression[, ...] FROM table_name;
+ALTER STATISTICS statistics_name SET STATISTICS new_target;
+COMMENT ON STATISTICS statistics_name IS 'comment';
+```
+
+**Key characteristics of the canonical format:**
+
+- Always includes `IF NOT EXISTS` to prevent errors on re-running
+- Lists the kinds only when they are not all built, in the order `ndistinct, dependencies, mcv`
+- Columns come before expressions, as PostgreSQL stores them
+- `ALTER STATISTICS ... SET STATISTICS` follows the `CREATE` only when the target is not the default
+- A change of kinds, columns or expressions drops the statistics object and creates it again
+- A change of the target uses `ALTER STATISTICS ... SET STATISTICS`; `-1` restores the default
+- For DROP operations: `DROP STATISTICS IF EXISTS [schema.]statistics_name;`
+
+PostgreSQL fills a new statistics object at the next `ANALYZE` of its table or materialized view, by autovacuum or by hand.
+
+## Limitations
+
+- The statistics object must be in the same schema as its table or materialized view.
+- pgschema does not manage foreign tables, so it does not manage their statistics either: `dump`, `plan` and `apply` leave them out and print a warning for each one.
+- Renaming a statistics object is planned as `DROP STATISTICS` and `CREATE STATISTICS`.

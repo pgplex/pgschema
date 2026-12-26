@@ -50,6 +50,10 @@ const (
 	DiffTypeColumnPrivilege
 	DiffTypeViewColumnComment
 	DiffTypeMaterializedViewColumnComment
+	DiffTypeTableStatistics
+	DiffTypeTableStatisticsComment
+	DiffTypeMaterializedViewStatistics
+	DiffTypeMaterializedViewStatisticsComment
 )
 
 // String returns the string representation of DiffType
@@ -83,6 +87,14 @@ func (d DiffType) String() string {
 		return "table.partition"
 	case DiffTypeTableInherit:
 		return "table.inherit"
+	case DiffTypeTableStatistics:
+		return "table.statistics"
+	case DiffTypeTableStatisticsComment:
+		return "table.statistics.comment"
+	case DiffTypeMaterializedViewStatistics:
+		return "materialized_view.statistics"
+	case DiffTypeMaterializedViewStatisticsComment:
+		return "materialized_view.statistics.comment"
 	case DiffTypeView:
 		return "view"
 	case DiffTypeViewTrigger:
@@ -169,6 +181,14 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeTablePartition
 	case "table.inherit":
 		*d = DiffTypeTableInherit
+	case "table.statistics":
+		*d = DiffTypeTableStatistics
+	case "table.statistics.comment":
+		*d = DiffTypeTableStatisticsComment
+	case "materialized_view.statistics":
+		*d = DiffTypeMaterializedViewStatistics
+	case "materialized_view.statistics.comment":
+		*d = DiffTypeMaterializedViewStatisticsComment
 	case "view":
 		*d = DiffTypeView
 	case "view.trigger":
@@ -501,19 +521,24 @@ type triggerDiff struct {
 
 // viewDiff represents changes to a view
 type viewDiff struct {
-	Old              *ir.View
-	New              *ir.View
-	CommentChanged   bool
-	OldComment       string
-	NewComment       string
-	OptionsChanged   bool           // View options (reloptions) changed
-	AddedIndexes     []*ir.Index    // For materialized views
-	DroppedIndexes   []*ir.Index    // For materialized views
-	ModifiedIndexes  []*IndexDiff   // For materialized views
-	AddedTriggers    []*ir.Trigger  // For INSTEAD OF triggers on views
-	DroppedTriggers  []*ir.Trigger  // For INSTEAD OF triggers on views
-	ModifiedTriggers []*triggerDiff // For INSTEAD OF triggers on views
-	RequiresRecreate bool           // For materialized views with structural changes that require DROP + CREATE
+	Old             *ir.View
+	New             *ir.View
+	CommentChanged  bool
+	OldComment      string
+	NewComment      string
+	OptionsChanged  bool         // View options (reloptions) changed
+	AddedIndexes    []*ir.Index  // For materialized views
+	DroppedIndexes  []*ir.Index  // For materialized views
+	ModifiedIndexes []*IndexDiff // For materialized views
+	// AddedStatistics, DroppedStatistics and ModifiedStatistics are for
+	// materialized views; a recreated one gets all of New.Statistics instead.
+	AddedStatistics    []*ir.Statistic
+	DroppedStatistics  []*ir.Statistic
+	ModifiedStatistics []*statisticDiff
+	AddedTriggers      []*ir.Trigger  // For INSTEAD OF triggers on views
+	DroppedTriggers    []*ir.Trigger  // For INSTEAD OF triggers on views
+	ModifiedTriggers   []*triggerDiff // For INSTEAD OF triggers on views
+	RequiresRecreate   bool           // For materialized views with structural changes that require DROP + CREATE
 }
 
 // tableDiff represents changes to a table
@@ -537,6 +562,9 @@ type tableDiff struct {
 	AddedTriggers            []*ir.Trigger
 	DroppedTriggers          []*ir.Trigger
 	ModifiedTriggers         []*triggerDiff
+	AddedStatistics          []*ir.Statistic
+	DroppedStatistics        []*ir.Statistic
+	ModifiedStatistics       []*statisticDiff
 	// RecreatedColumns names columns applied as DROP COLUMN + ADD COLUMN
 	// because their generation clause cannot be altered in place (issue #591).
 	// They appear in both DroppedColumns and AddedColumns; dependent objects
@@ -1199,7 +1227,14 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 			columnCommentsChanged := !maps.Equal(oldView.ColumnComments, newView.ColumnComments)
 
-			if structurallyDifferent || commentChanged || columnCommentsChanged || indexesChanged || triggersChanged || dependsOnRecreated {
+			var addedStatistics, droppedStatistics []*ir.Statistic
+			var modifiedStatistics []*statisticDiff
+			if newView.Materialized {
+				addedStatistics, droppedStatistics, modifiedStatistics = diffStatistics(oldView.Statistics, newView.Statistics, nil)
+			}
+			statisticsChanged := len(addedStatistics) > 0 || len(droppedStatistics) > 0 || len(modifiedStatistics) > 0
+
+			if structurallyDifferent || commentChanged || columnCommentsChanged || indexesChanged || statisticsChanged || triggersChanged || dependsOnRecreated {
 				// For materialized views with definition changes, mark for recreation.
 				// For regular views with column changes incompatible with CREATE OR REPLACE VIEW,
 				// also mark for recreation (issue #308).
@@ -1217,12 +1252,15 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 				} else {
 					// For regular views or comment-only changes, use the modify approach
 					viewDiff := &viewDiff{
-						Old:              oldView,
-						New:              newView,
-						AddedTriggers:    addedTriggers,
-						DroppedTriggers:  droppedTriggers,
-						ModifiedTriggers: modifiedTriggers,
-						OptionsChanged:   optionsChanged,
+						Old:                oldView,
+						New:                newView,
+						AddedStatistics:    addedStatistics,
+						DroppedStatistics:  droppedStatistics,
+						ModifiedStatistics: modifiedStatistics,
+						AddedTriggers:      addedTriggers,
+						DroppedTriggers:    droppedTriggers,
+						ModifiedTriggers:   modifiedTriggers,
+						OptionsChanged:     optionsChanged,
 					}
 
 					// Check for comment changes
@@ -3420,6 +3458,10 @@ func (d *ddlDiff) generateDropSQL(targetSchema string, collector *diffCollector,
 	generateDropTriggersFromDroppedTables(d.droppedTables, targetSchema, collector)
 	generateDropTriggersFromDroppedViews(d.droppedViews, targetSchema, collector, preDroppedViews)
 
+	// Drop the statistics that modified tables and materialized views lose,
+	// before DROP FUNCTION removes a function an expression statistic calls
+	generateDropStatisticsFromModifiedRelations(d.modifiedTables, d.modifiedViews, targetSchema, collector, preDroppedViews)
+
 	// Drop aggregates before functions, since an aggregate depends on its
 	// transition/final functions (issue #416).
 	generateDropAggregatesSQL(d.droppedAggregates, targetSchema, collector)
@@ -4859,10 +4901,11 @@ func normalizeFunctionIdentifier(raw string) string {
 
 // tableReferencesNewFunction determines if a table references any newly added functions
 // in any expression emitted at create time: column defaults, generated columns, CHECK
-// and EXCLUDE constraints, the partition key, and its indexes (expression/functional
-// index columns and partial index WHERE predicates). All of these are emitted
-// immediately alongside their table by generateCreateTablesSQL, so a table whose only
-// tie to a new function is one of them must still be deferred until after the function.
+// and EXCLUDE constraints, the partition key, its indexes (expression/functional
+// index columns and partial index WHERE predicates) and its extended statistics. All
+// of these are emitted immediately alongside their table by generateCreateTablesSQL,
+// so a table whose only tie to a new function is one of them must still be deferred
+// until after the function.
 func tableReferencesNewFunction(table *ir.Table, newFunctions map[string]struct{}) bool {
 	if len(newFunctions) == 0 || table == nil {
 		return false
@@ -4917,6 +4960,13 @@ func tableReferencesNewFunction(table *ir.Table, newFunctions map[string]struct{
 			if referencesNewFunction(index.Where, table.Schema, newFunctions) {
 				return true
 			}
+		}
+	}
+
+	// Check the columns and expressions of extended statistics
+	for _, statistic := range table.Statistics {
+		if referencesNewFunction(statistic.Targets, table.Schema, newFunctions) {
+			return true
 		}
 	}
 

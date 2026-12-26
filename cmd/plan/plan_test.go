@@ -290,6 +290,28 @@ func TestNormalizeSchemaNames_StripsQuotedSchemaQualifiers(t *testing.T) {
 	}
 }
 
+// A statistics expression is deparsed with the temporary schema on the
+// search_path, so its temporary-schema qualifier is load-bearing (a function
+// pg_catalog shadows) and becomes the target schema in quote_ident form, while
+// a target-schema qualifier from the plan database is stripped.
+func TestNormalizeSchemaNames_StatisticsKeepShadowedFunctionQualifier(t *testing.T) {
+	const tempSchema = "pgschema_tmp_20260326_123456_abcd1234"
+	for _, tc := range []struct{ toSchema, quotedToSchema, targets, expected string }{
+		{"public", "public", tempSchema + ".lower(city), public.unaccent(zip)", "public.lower(city), unaccent(zip)"},
+		{"My Schema", `"My Schema"`, tempSchema + `.lower(city), "My Schema".unaccent(zip)`, `"My Schema".lower(city), unaccent(zip)`},
+	} {
+		statistic := &ir.Statistic{Schema: tempSchema, Table: "t", Name: "s", Targets: tc.targets}
+		irData := &ir.IR{Schemas: map[string]*ir.Schema{tempSchema: {
+			Name:   tempSchema,
+			Tables: map[string]*ir.Table{"t": {Schema: tempSchema, Name: "t", Statistics: map[string]*ir.Statistic{"s": statistic}}},
+		}}}
+		normalizeSchemaNames(irData, tempSchema, tc.toSchema, tc.quotedToSchema)
+		if statistic.Schema != tc.toSchema || statistic.Targets != tc.expected {
+			t.Errorf("to %s: got schema %q, targets %q; want %q, %q", tc.toSchema, statistic.Schema, statistic.Targets, tc.toSchema, tc.expected)
+		}
+	}
+}
+
 func TestNormalizeSchemaNames_PreservesInheritedPartitionDefault(t *testing.T) {
 	const tempSchema = "pgschema_tmp_partition595"
 	childDefault, parentDefault := "public.member_default()", "public.member_default()"
