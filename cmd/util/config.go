@@ -9,12 +9,16 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/pgplex/pgschema/internal/logger"
 	"github.com/pgplex/pgschema/ir"
+	"github.com/spf13/cobra"
 )
 
 const (
 	// ConfigFileName is the name of the project configuration file, loaded from
-	// the current directory.
+	// the current directory unless --config names another file.
 	ConfigFileName = "pgschema.toml"
+
+	// configFlagName is the flag that selects a configuration file.
+	configFlagName = "config"
 
 	// legacyIgnoreFileName is the standalone ignore file that the [ignore] table
 	// of pgschema.toml replaced.
@@ -34,10 +38,40 @@ type Config struct {
 	Ignore *ir.IgnoreConfig `toml:"ignore,omitempty"`
 }
 
-// LoadConfig loads pgschema.toml from the current directory.
-// It returns an empty Config if the file doesn't exist (the file is optional).
-func LoadConfig() (*Config, error) {
-	return LoadConfigFromPath(ConfigFileName)
+// AddConfigFlag registers --config on a command.
+func AddConfigFlag(cmd *cobra.Command) {
+	cmd.Flags().String(configFlagName, "", "Path to the project configuration file (default: pgschema.toml in the current directory, if present)")
+}
+
+// ConfigFileFromFlag returns the --config value, or "" when the flag is not set.
+// An explicitly empty value is an error: with --config "$UNSET", falling back to
+// the default file would silently run with different ignore rules.
+func ConfigFileFromFlag(cmd *cobra.Command) (string, error) {
+	// Callers may run a command function directly, without a command.
+	if cmd == nil {
+		return "", nil
+	}
+	path, err := cmd.Flags().GetString(configFlagName)
+	if err != nil {
+		return "", err
+	}
+	if path == "" && cmd.Flags().Changed(configFlagName) {
+		return "", fmt.Errorf("--config requires a file path, but got an empty value")
+	}
+	return path, nil
+}
+
+// LoadConfig loads the project configuration file. An empty path means
+// pgschema.toml in the current directory, which is optional. A file named
+// explicitly must exist.
+func LoadConfig(path string) (*Config, error) {
+	if path == "" {
+		return LoadConfigFromPath(ConfigFileName)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("failed to load config file: %w", err)
+	}
+	return LoadConfigFromPath(path)
 }
 
 // LoadConfigFromPath loads a pgschema.toml file from the specified path.

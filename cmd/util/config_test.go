@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/ir"
+	"github.com/spf13/cobra"
 )
 
 // writeConfig writes content to a pgschema.toml in a fresh temp directory and
@@ -24,7 +25,7 @@ func writeConfig(t *testing.T, content string) string {
 func TestLoadConfig_FileNotExists(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	config, err := LoadConfig()
+	config, err := LoadConfig("")
 	if err != nil {
 		t.Fatalf("LoadConfig() should not error when file doesn't exist, got: %v", err)
 	}
@@ -42,7 +43,7 @@ func TestLoadConfig_CurrentDirectory(t *testing.T) {
 		t.Fatalf("Failed to write test file: %v", err)
 	}
 
-	config, err := LoadConfig()
+	config, err := LoadConfig("")
 	if err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
 	}
@@ -324,5 +325,76 @@ func TestLoadConfig_DanglingSymlink(t *testing.T) {
 	}
 	if config != nil {
 		t.Error("LoadConfigFromPath() should return nil config for a dangling pgschema.toml symlink")
+	}
+}
+
+// A named config file replaces the default one instead of merging with it.
+func TestLoadConfig_ExplicitPath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(ConfigFileName, []byte("[ignore]\ntables = [\"default_*\"]\n"), 0644); err != nil {
+		t.Fatalf("Failed to write test file: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "fungi.toml")
+	if err := os.WriteFile(path, []byte("[ignore]\ntables = [\"named_*\"]\n"), 0644); err != nil {
+		t.Fatalf("Failed to write test file: %v", err)
+	}
+
+	config, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if !config.Ignore.ShouldIgnoreTable("named_table") {
+		t.Error("named_table should be ignored by the named config")
+	}
+	if config.Ignore.ShouldIgnoreTable("default_table") {
+		t.Error("default_table should NOT be ignored: pgschema.toml must not be read")
+	}
+}
+
+// Unlike the default pgschema.toml, a file named explicitly must exist: running
+// without its ignore rules would plan changes to the objects it hides.
+func TestLoadConfig_ExplicitPathMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.toml")
+
+	config, err := LoadConfig(path)
+	if err == nil {
+		t.Fatal("LoadConfig() should return error when the named file doesn't exist")
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Errorf("error %q should mention the file path %q", err.Error(), path)
+	}
+	if config != nil {
+		t.Error("LoadConfig() should return nil config when the named file doesn't exist")
+	}
+}
+
+func TestConfigFileFromFlag(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		want    string
+		wantErr bool
+	}{
+		{name: "not set"},
+		{name: "path", args: []string{"--config", "fungi.toml"}, want: "fungi.toml"},
+		{name: "explicitly empty", args: []string{"--config", ""}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			AddConfigFlag(cmd)
+			if err := cmd.ParseFlags(tt.args); err != nil {
+				t.Fatalf("ParseFlags() error = %v", err)
+			}
+
+			got, err := ConfigFileFromFlag(cmd)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ConfigFileFromFlag() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("ConfigFileFromFlag() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

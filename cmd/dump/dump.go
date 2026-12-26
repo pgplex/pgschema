@@ -38,6 +38,10 @@ type DumpConfig struct {
 	QualifySchema bool
 	SSLMode       string
 
+	// ConfigFile is the project configuration file. Empty means pgschema.toml in
+	// the current directory, if present.
+	ConfigFile string
+
 	// TargetConnection replaces all flat target connection fields when set.
 	TargetConnection *util.ConnectionConfig
 }
@@ -64,6 +68,7 @@ func init() {
 	DumpCmd.Flags().BoolVar(&qualifySchema, "qualify-schema", false, "Always schema-qualify object identifiers and type references in the dump, even for the target schema (function/procedure parameter and return types are not yet qualified)")
 	DumpCmd.Flags().StringVar(&sslmode, "sslmode", "prefer", "SSL mode for database connection (disable, allow, prefer, require, verify-ca, verify-full) (env: PGSSLMODE)")
 	util.AddCertificateFlags(DumpCmd, "", "PG")
+	util.AddConfigFlag(DumpCmd)
 }
 
 // ExecuteDump executes the dump operation with the given configuration
@@ -76,7 +81,7 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 	}
 
 	// Load project configuration
-	projectConfig, err := util.LoadConfig()
+	projectConfig, err := util.LoadConfig(config.ConfigFile)
 	if err != nil {
 		return "", err
 	}
@@ -124,6 +129,10 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 }
 
 func runDump(cmd *cobra.Command, args []string) error {
+	configFile, err := util.ConfigFileFromFlag(cmd)
+	if err != nil {
+		return err
+	}
 	target, err := util.TargetFromFlags(cmd, util.ConnectionConfig{
 		Host:            host,
 		Port:            port,
@@ -143,6 +152,7 @@ func runDump(cmd *cobra.Command, args []string) error {
 		File:             file,
 		NoComments:       noComments,
 		QualifySchema:    qualifySchema,
+		ConfigFile:       configFile,
 	}
 
 	// Execute dump

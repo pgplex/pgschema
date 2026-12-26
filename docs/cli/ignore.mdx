@@ -43,6 +43,22 @@ default_privileges = ["deploy_bot"]
 
 Every key is optional. Unknown tables or keys are rejected, so a typo such as `tabels` fails instead of silently ignoring nothing.
 
+### Using a Different Config File
+
+Use `--config` to load another file instead of `pgschema.toml`, for example when several databases need different rules:
+
+```bash
+pgschema plan --host localhost --db fungi --user postgres \
+  --file schema.sql --config fungi.toml --output-json plan.json
+
+pgschema apply --host localhost --db fungi --user postgres \
+  --plan plan.json --config fungi.toml
+```
+
+- The named file must exist. Without `--config`, a missing `pgschema.toml` is fine.
+- Only the named file is read. `pgschema.toml` in the current directory is not merged in.
+- Use the same `--config` for `plan` and `apply --plan`, because the schema fingerprint depends on the ignore rules.
+
 ## Migrating from .pgschemaignore
 
 pgschema 1.x read ignore rules from a separate `.pgschemaignore` file. pgschema 2.0.0 removes it: if one is present in the current directory, `dump`, `plan`, and `apply` stop with an error instead of running without your ignore rules.

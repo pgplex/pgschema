@@ -105,6 +105,7 @@ func init() {
 	ApplyCmd.Flags().StringVar(&applySSLMode, "sslmode", "prefer", "SSL mode for database connection (disable, allow, prefer, require, verify-ca, verify-full) (env: PGSSLMODE)")
 	util.AddCertificateFlags(ApplyCmd, "", "PG")
 	util.AddCertificateFlags(ApplyCmd, "plan-", "PGSCHEMA_PLAN_")
+	util.AddConfigFlag(ApplyCmd)
 
 	// Mark file and plan as mutually exclusive
 	ApplyCmd.MarkFlagsMutuallyExclusive("file", "plan")
@@ -127,6 +128,10 @@ type ApplyConfig struct {
 	ApplicationName string
 	SSLMode         string
 
+	// ConfigFile is the project configuration file. Empty means pgschema.toml in
+	// the current directory, if present.
+	ConfigFile string
+
 	// TargetConnection replaces all flat target connection fields when set.
 	TargetConnection *util.ConnectionConfig
 	// Plan database configuration (needed when GeneratePlan checks provider SSL mode)
@@ -146,6 +151,7 @@ func (config *ApplyConfig) planConfig() *planCmd.PlanConfig {
 		Password:         config.Password,
 		Schema:           config.Schema,
 		File:             config.File,
+		ConfigFile:       config.ConfigFile,
 		ApplicationName:  config.ApplicationName,
 		SSLMode:          config.SSLMode,
 		TargetConnection: config.TargetConnection,
@@ -187,7 +193,7 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 	}
 
 	// Load project configuration for fingerprint validation
-	projectConfig, err := util.LoadConfig()
+	projectConfig, err := util.LoadConfig(config.ConfigFile)
 	if err != nil {
 		return err
 	}
@@ -346,6 +352,11 @@ func RunApply(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	configFile, err := util.ConfigFileFromFlag(cmd)
+	if err != nil {
+		return err
+	}
+
 	target, err := util.TargetFromFlags(cmd, util.ConnectionConfig{
 		Host:            applyHost,
 		Port:            applyPort,
@@ -365,6 +376,7 @@ func RunApply(cmd *cobra.Command, args []string) error {
 		AutoApprove:      applyAutoApprove,
 		NoColor:          applyNoColor,
 		LockTimeout:      applyLockTimeout,
+		ConfigFile:       configFile,
 	}
 
 	var provider postgres.DesiredStateProvider

@@ -197,6 +197,12 @@ By default, the plan command uses an embedded PostgreSQL instance to validate yo
   Note: This flag only affects human format output to stdout. File output and JSON/SQL formats are never colored.
 </ParamField>
 
+<ParamField path="--config" type="string">
+  Path to the project configuration file. Defaults to `pgschema.toml` in the current directory, if present.
+
+  A file named with `--config` must exist, and it replaces the default file rather than merging with it. See [Using a Different Config File](/cli/ignore#using-a-different-config-file).
+</ParamField>
+
 ## Ignoring Objects
 
 You can exclude specific database objects from migration planning using the `[ignore]` table of `pgschema.toml`. See [Ignore](/cli/ignore) for complete documentation.

@@ -75,6 +75,7 @@ func init() {
 	PlanCmd.Flags().StringVar(&planSSLMode, "sslmode", "prefer", "SSL mode for database connection (disable, allow, prefer, require, verify-ca, verify-full) (env: PGSSLMODE)")
 	util.AddCertificateFlags(PlanCmd, "", "PG")
 	util.AddCertificateFlags(PlanCmd, "plan-", "PGSCHEMA_PLAN_")
+	util.AddConfigFlag(PlanCmd)
 
 	// Output flags
 	PlanCmd.Flags().StringVar(&outputHuman, "output-human", "", "Output human-readable format to stdout or file path")
@@ -86,6 +87,10 @@ func init() {
 }
 
 func runPlan(cmd *cobra.Command, args []string) error {
+	configFile, err := util.ConfigFileFromFlag(cmd)
+	if err != nil {
+		return err
+	}
 	target, err := util.TargetFromFlags(cmd, util.ConnectionConfig{
 		Host:            planHost,
 		Port:            planPort,
@@ -103,6 +108,7 @@ func runPlan(cmd *cobra.Command, args []string) error {
 		ApplicationName:  target.ApplicationName,
 		Schema:           planSchema,
 		File:             planFile,
+		ConfigFile:       configFile,
 	}
 	config.PlanDBConnection, err = util.PlanDBFromFlags(cmd, util.ConnectionConfig{
 		Host:            planDBHost,
@@ -157,6 +163,10 @@ type PlanConfig struct {
 	File            string
 	ApplicationName string
 	SSLMode         string
+
+	// ConfigFile is the project configuration file. Empty means pgschema.toml in
+	// the current directory, if present.
+	ConfigFile string
 
 	// TargetConnection replaces all flat target connection fields when set.
 	TargetConnection *util.ConnectionConfig
@@ -285,7 +295,7 @@ func (c *PlanConfig) providerConnection(provider postgres.DesiredStateProvider) 
 // The caller is responsible for managing the provider lifecycle (creation and cleanup).
 func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*plan.Plan, error) {
 	// Load project configuration
-	projectConfig, err := util.LoadConfig()
+	projectConfig, err := util.LoadConfig(config.ConfigFile)
 	if err != nil {
 		return nil, err
 	}
@@ -1097,7 +1107,7 @@ func ResetFlags() {
 	planDBPassword = ""
 	planSSLMode = "prefer"
 	planDBSSLMode = "prefer"
-	for _, name := range []string{"sslcert", "sslkey", "sslrootcert", "plan-sslcert", "plan-sslkey", "plan-sslrootcert"} {
+	for _, name := range []string{"sslcert", "sslkey", "sslrootcert", "plan-sslcert", "plan-sslkey", "plan-sslrootcert", "config"} {
 		flag := PlanCmd.Flags().Lookup(name)
 		flag.Changed = false
 		_ = flag.Value.Set(flag.DefValue)
