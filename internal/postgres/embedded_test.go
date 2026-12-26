@@ -31,6 +31,22 @@ func testEmbeddedConfig(t *testing.T) *postgres.EmbeddedPostgresConfig {
 	}
 }
 
+// The embedded plan database runs the binaries embedded-postgres ships, 14-18;
+// there are none for PostgreSQL 19, which needs --plan-host (issue #766).
+func TestMapToEmbeddedPostgresVersion(t *testing.T) {
+	for _, major := range []int{14, 15, 16, 17, 18} {
+		version, err := postgres.MapToEmbeddedPostgresVersion(major)
+		require.NoError(t, err, "PostgreSQL %d", major)
+		require.Regexp(t, fmt.Sprintf(`^%d\.`, major), string(version))
+	}
+	for _, major := range []int{13, 19} {
+		_, err := postgres.MapToEmbeddedPostgresVersion(major)
+		require.Error(t, err, "PostgreSQL %d", major)
+		require.Contains(t, err.Error(), "supported: 14-18")
+		require.Contains(t, err.Error(), "--plan-host")
+	}
+}
+
 // holdPort returns a port that stays occupied for the rest of the test.
 func holdPort(t *testing.T) int {
 	t.Helper()
@@ -131,7 +147,7 @@ func TestDetectPostgresVersionFromDBUsesTargetEnvironment(t *testing.T) {
 	t.Setenv("PGSSLROOTCERT", "")
 	t.Setenv("PGSSLCERT", "client.crt")
 	t.Setenv("PGSSLKEY", key)
-	_, _, err := postgres.DetectPostgresVersionAndExtensionsFromDB("localhost", 1, "db", "user", "", "require")
+	_, _, err := postgres.DetectMajorVersionAndExtensionsFromDB("localhost", 1, "db", "user", "", "require")
 	require.ErrorContains(t, err, key)
 }
 
