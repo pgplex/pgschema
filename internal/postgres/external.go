@@ -51,28 +51,13 @@ type ExternalDatabaseConfig struct {
 	TargetExtensions map[string]string
 }
 
-// External plan database major versions supported. Unlike the embedded plan
-// database, an external one is not limited to the versions embedded-postgres
-// ships binaries for, so it also accepts PostgreSQL 19.
-const (
-	minExternalMajorVersion = 14
-	maxExternalMajorVersion = 19
-)
-
-// checkExternalMajorVersion reports whether a target of the given PostgreSQL
-// major version can be planned against an external plan database.
-func checkExternalMajorVersion(majorVersion int) error {
-	if majorVersion < minExternalMajorVersion || majorVersion > maxExternalMajorVersion {
-		return fmt.Errorf("unsupported PostgreSQL version %d (supported with an external plan database: %d-%d)",
-			majorVersion, minExternalMajorVersion, maxExternalMajorVersion)
-	}
-	return nil
-}
-
 // NewExternalDatabase creates a new external database connection for desired state validation.
 // It validates the connection, checks version compatibility, and generates a temporary schema name.
 func NewExternalDatabase(config *ExternalDatabaseConfig) (*ExternalDatabase, error) {
-	if err := checkExternalMajorVersion(config.TargetMajorVersion); err != nil {
+	// An external plan database is not limited to the versions with embedded
+	// binaries, so only the oldest supported version is checked. The plan
+	// database must still match the target's major version (below).
+	if err := checkMinSupportedVersion(config.TargetMajorVersion); err != nil {
 		return nil, err
 	}
 

@@ -69,7 +69,7 @@ pgschema is sponsored by [Bytebase](https://www.bytebase.com), a commercial data
 
 ## Supported Schema Objects
 
-pgschema covers all the schema objects developers use in real-world Postgres applications, across versions 14-18:
+pgschema covers all the schema objects developers use in real-world Postgres applications, across versions 14-19:
 
 | Object | Key Features |
 |--------|-------------|

@@ -46,7 +46,7 @@ jobs:
       - name: Download every PostgreSQL version into the cache
         if: steps.pg-cache.outputs.cache-hit != 'true'
         run: |
-          for v in 14 15 16 17 18; do
+          for v in 14 15 16 17 18 19; do
             delay=15
             until PGSCHEMA_POSTGRES_VERSION=$v go test ./ir/queries -run '^$' -count=1; do
               if [ "$delay" -gt 120 ]; then

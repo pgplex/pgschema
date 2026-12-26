@@ -463,23 +463,3 @@ var findAvailablePort = func() (int, error) {
 	defer listener.Close()
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
-
-// MapToEmbeddedPostgresVersion maps a PostgreSQL major version to an embedded-postgres
-// version. Supported versions: 14, 15, 16, 17, 18. A target of another version can
-// still be planned against an external plan database (--plan-host).
-func MapToEmbeddedPostgresVersion(majorVersion int) (PostgresVersion, error) {
-	switch majorVersion {
-	case 14:
-		return embeddedpostgres.V14, nil
-	case 15:
-		return embeddedpostgres.V15, nil
-	case 16:
-		return embeddedpostgres.V16, nil
-	case 17:
-		return embeddedpostgres.V17, nil
-	case 18:
-		return embeddedpostgres.V18, nil
-	default:
-		return "", fmt.Errorf("unsupported PostgreSQL version %d for the embedded plan database (supported: 14-18); use an external plan database with --plan-host", majorVersion)
-	}
-}

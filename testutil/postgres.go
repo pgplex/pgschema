@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"testing"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pgplex/pgschema/internal/postgres"
 	"github.com/pgplex/pgschema/ir"
@@ -158,26 +157,18 @@ func ConnectToPostgres(t testing.TB, embeddedPG *postgres.EmbeddedPostgres) (con
 
 // getPostgresVersion returns the PostgreSQL version to use for testing.
 // It reads from the PGSCHEMA_POSTGRES_VERSION environment variable, defaulting
-// to LatestPostgresVersion if not set (so the default run exercises the full suite).
+// to LatestPostgresVersion if it is not set or not a supported version (so the
+// default run exercises the full suite).
 func getPostgresVersion() postgres.PostgresVersion {
-	versionStr := os.Getenv("PGSCHEMA_POSTGRES_VERSION")
-	if versionStr == "" {
-		versionStr = strconv.Itoa(LatestPostgresVersion)
+	major, err := strconv.Atoi(os.Getenv("PGSCHEMA_POSTGRES_VERSION"))
+	if err != nil {
+		major = LatestPostgresVersion
 	}
-	switch versionStr {
-	case "14":
-		return embeddedpostgres.V14
-	case "15":
-		return embeddedpostgres.V15
-	case "16":
-		return embeddedpostgres.V16
-	case "17":
-		return embeddedpostgres.V17
-	case "18":
-		return embeddedpostgres.V18
-	default:
-		return embeddedpostgres.V18
+	version, err := postgres.MapToEmbeddedPostgresVersion(major)
+	if err != nil {
+		version, _ = postgres.MapToEmbeddedPostgresVersion(LatestPostgresVersion)
 	}
+	return version
 }
 
 // GetMajorVersion detects the major version of a PostgreSQL database connection.

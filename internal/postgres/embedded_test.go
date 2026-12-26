@@ -31,20 +31,22 @@ func testEmbeddedConfig(t *testing.T) *postgres.EmbeddedPostgresConfig {
 	}
 }
 
-// The embedded plan database runs the binaries embedded-postgres ships, 14-18;
-// there are none for PostgreSQL 19, which needs --plan-host (issue #766).
+// Every supported major version has embedded binaries. An older target is
+// refused outright; a newer one is pointed to --plan-host, which needs no
+// embedded binaries (issue #766).
 func TestMapToEmbeddedPostgresVersion(t *testing.T) {
-	for _, major := range []int{14, 15, 16, 17, 18} {
+	for major := postgres.MinSupportedMajorVersion; major <= postgres.LatestMajorVersion; major++ {
 		version, err := postgres.MapToEmbeddedPostgresVersion(major)
 		require.NoError(t, err, "PostgreSQL %d", major)
 		require.Regexp(t, fmt.Sprintf(`^%d\.`, major), string(version))
 	}
-	for _, major := range []int{13, 19} {
-		_, err := postgres.MapToEmbeddedPostgresVersion(major)
-		require.Error(t, err, "PostgreSQL %d", major)
-		require.Contains(t, err.Error(), "supported: 14-18")
-		require.Contains(t, err.Error(), "--plan-host")
-	}
+
+	_, err := postgres.MapToEmbeddedPostgresVersion(postgres.MinSupportedMajorVersion - 1)
+	require.ErrorContains(t, err, "unsupported PostgreSQL version")
+	require.NotContains(t, err.Error(), "--plan-host", "an external plan database refuses the version too")
+
+	_, err = postgres.MapToEmbeddedPostgresVersion(postgres.LatestMajorVersion + 1)
+	require.ErrorContains(t, err, "--plan-host")
 }
 
 // holdPort returns a port that stays occupied for the rest of the test.
@@ -142,7 +144,7 @@ func TestStopOrphanedPostmaster(t *testing.T) {
 	require.Error(t, err, "nothing should be listening on the server's port")
 }
 
-func TestDetectPostgresVersionFromDBUsesTargetEnvironment(t *testing.T) {
+func TestDetectMajorVersionFromDBUsesTargetEnvironment(t *testing.T) {
 	key := filepath.Join(t.TempDir(), "missing key.pem")
 	t.Setenv("PGSSLROOTCERT", "")
 	t.Setenv("PGSSLCERT", "client.crt")
