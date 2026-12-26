@@ -33,6 +33,13 @@ type ConnectionConfig struct {
 func Connect(config *ConnectionConfig) (*sql.DB, error) {
 	log := logger.Get()
 
+	// pgx drops an empty user= and falls back to PGUSER, then to the OS user,
+	// so an empty user would not mask the target's PGUSER the way the other
+	// empty DSN values do.
+	if config.User == "" {
+		return nil, fmt.Errorf("database user is required")
+	}
+
 	log.Debug("Attempting database connection",
 		"host", config.Host,
 		"port", config.Port,

@@ -11,11 +11,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Plan**: Compare desired state with current database and generate migration plan
 - **Apply**: Execute the migration with safety features like concurrent change detection, transaction-adaptive execution, and lock timeout control
 
-The tool is written in Go 1.24.0 (toolchain go1.24.7) and uses:
+The tool is written in Go 1.26.0 (toolchain go1.26.12) and uses:
 
 - Cobra for CLI commands
 - embedded-postgres v1.34.0 for plan command (temporary instances) and testing (no Docker required)
-- pgx/v5 v5.7.5 for database connections
+- pgx/v5 v5.14.0 for database connections
 - BurntSushi/toml for TOML parsing (`pgschema.toml` project config)
 - Supports PostgreSQL versions 15-19 (the range lives in `internal/postgres/version.go`)
 

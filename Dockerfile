@@ -1,6 +1,6 @@
 # Build stage. It runs on the build machine's own platform and cross-compiles,
 # because compiling under emulation is several times slower.
-FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache \

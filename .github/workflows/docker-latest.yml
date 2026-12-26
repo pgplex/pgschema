@@ -39,7 +39,7 @@ jobs:
         if: steps.pg-cache.outputs.cache-hit != 'true'
         uses: actions/setup-go@v6
         with:
-          go-version: "1.24"
+          go-version: "1.26"
 
       # embedded-postgres does not retry, and reports any failed download as
       # "no version found matching X", so retry here with a growing delay.
