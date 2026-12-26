@@ -1620,3 +1620,79 @@ func TestApplyCommand_LockTimeoutRetryNotAppliedToConcurrentIndex(t *testing.T) 
 	require.Error(t, err, "apply should fail since the lock is never released")
 	assert.Less(t, elapsed, 1*time.Second, "apply should fail after a single lock-timeout attempt, not after waiting out any retry-interval")
 }
+
+// TestApplyCommand_LostSessionFails verifies that apply stops when its database
+// session is lost partway through. Reconnecting would drop the search_path set
+// at the start, so later unqualified DDL would land in public instead of the
+// target schema (https://github.com/pgplex/pgschema/issues/768).
+func TestApplyCommand_LostSessionFails(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	const appName = "pgschema-test-lost-session"
+
+	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, sharedEmbeddedPG)
+	defer conn.Close()
+
+	_, err := conn.Exec("CREATE SCHEMA lost_session")
+	require.NoError(t, err)
+	defer conn.Exec(`
+		DROP SCHEMA lost_session CASCADE;
+		DROP TABLE IF EXISTS public.lost_session_marker;
+		DROP TABLE IF EXISTS public.lost_session_items;
+	`)
+
+	// The wait completes only once the marker exists, and the marker is created
+	// only after apply's session is terminated, so apply always has to use the
+	// lost session again before it can reach the second group.
+	migrationPlan := &plan.Plan{Groups: []plan.ExecutionGroup{
+		{Steps: []plan.Step{{
+			SQL:       "SELECT to_regclass('public.lost_session_marker') IS NOT NULL AS done",
+			Directive: &plan.Directive{Type: "wait", Message: "waiting for marker"},
+		}}},
+		{Steps: []plan.Step{{
+			SQL:       "CREATE TABLE lost_session_items (id integer)",
+			Type:      "table",
+			Operation: "create",
+			Path:      "lost_session.lost_session_items",
+		}}},
+	}}
+
+	applyErr := make(chan error, 1)
+	go func() {
+		applyErr <- ApplyMigration(&ApplyConfig{
+			Host: host, Port: port, DB: dbname, User: user, Password: password,
+			Schema:          "lost_session",
+			Plan:            migrationPlan,
+			AutoApprove:     true,
+			Quiet:           true,
+			ApplicationName: appName,
+		}, nil)
+	}()
+
+	// Terminate the session once it has run the wait query.
+	require.Eventually(t, func() bool {
+		var terminated int
+		err := conn.QueryRow(`
+			SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+			WHERE application_name = $1 AND state = 'idle' AND query LIKE '%lost_session_marker%'
+		`, appName).Scan(&terminated)
+		return err == nil && terminated == 1
+	}, 10*time.Second, 20*time.Millisecond, "should terminate apply's session")
+
+	_, err = conn.Exec("CREATE TABLE public.lost_session_marker ()")
+	require.NoError(t, err)
+
+	select {
+	case err := <-applyErr:
+		assert.Error(t, err, "apply should fail when its session is lost")
+	case <-time.After(30 * time.Second):
+		t.Fatal("apply did not return after its session was lost")
+	}
+
+	var created int
+	err = conn.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'lost_session_items'").Scan(&created)
+	require.NoError(t, err)
+	assert.Zero(t, created, "table must not be created in public")
+}
