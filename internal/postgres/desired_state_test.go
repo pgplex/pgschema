@@ -274,16 +274,10 @@ func TestStripSchemaQualifications_PreservesStringLiterals(t *testing.T) {
 			expected: "/* drop public.t */ DROP TABLE t;",
 		},
 		{
-			// Known limitation: E'...' escape-string syntax with backslash-escaped quotes
-			// is not handled. The parser treats \' as ordinary char + string-closer,
-			// mistracking boundaries. Here it strips inside the string (wrong) and
-			// misses the identifier after (also wrong). Both are safe: the SQL remains
-			// valid, and the unstripped qualifier just means the object is looked up
-			// in the original schema. E'...' in DDL is extremely rare.
-			name:     "E-string with backslash-escaped quote (known limitation)",
+			name:     "E-string with backslash-escaped quote",
 			sql:      "SELECT E'it\\'s public.test' FROM public.t;",
 			schema:   "public",
-			expected: "SELECT E'it\\'s test' FROM public.t;",
+			expected: "SELECT E'it\\'s public.test' FROM t;",
 		},
 	}
 
@@ -292,6 +286,64 @@ func TestStripSchemaQualifications_PreservesStringLiterals(t *testing.T) {
 			result := stripSchemaQualifications(tt.sql, tt.schema)
 			if result != tt.expected {
 				t.Errorf("stripSchemaQualifications(%q, %q)\n  got:  %q\n  want: %q", tt.sql, tt.schema, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestStripSchemaQualifications_EscapeStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		sql      string
+		expected string
+	}{
+		{
+			name:     "E-string with backslash-escaped quote is preserved",
+			sql:      `INSERT INTO t VALUES (E'it\'s public.country');`,
+			expected: `INSERT INTO t VALUES (E'it\'s public.country');`,
+		},
+		{
+			name:     "lowercase e-string ending in an escaped backslash closes at the next quote",
+			sql:      `INSERT INTO t VALUES (e'a\\', 'public.x');`,
+			expected: `INSERT INTO t VALUES (e'a\\', 'public.x');`,
+		},
+		{
+			name:     "ordinary string with doubled quote is preserved",
+			sql:      `INSERT INTO t VALUES ('it''s public.x');`,
+			expected: `INSERT INTO t VALUES ('it''s public.x');`,
+		},
+		{
+			name:     "backslash is not an escape in an ordinary string",
+			sql:      `INSERT INTO t VALUES ('a\', public.fn());`,
+			expected: `INSERT INTO t VALUES ('a\', fn());`,
+		},
+		{
+			name:     "e-string with an escaped backslash then an escaped quote is preserved",
+			sql:      `INSERT INTO t VALUES (e'a\\\' public.x');`,
+			expected: `INSERT INTO t VALUES (e'a\\\' public.x');`,
+		},
+		{
+			name:     "E ending an identifier does not start an escape string",
+			sql:      `SELECT nameE'a\', public.fn();`,
+			expected: `SELECT nameE'a\', fn();`,
+		},
+		{
+			name:     "E ending a non-ASCII identifier does not start an escape string",
+			sql:      `SELECT éE'a\', public.fn();`,
+			expected: `SELECT éE'a\', fn();`,
+		},
+		{
+			name:     "code is stripped and the string after it is preserved",
+			sql:      `INSERT INTO public.t VALUES ('public.t');`,
+			expected: `INSERT INTO t VALUES ('public.t');`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := stripSchemaQualifications(tt.sql, "public")
+			if result != tt.expected {
+				t.Errorf("stripSchemaQualifications(%q, %q)\n  got:  %q\n  want: %q", tt.sql, "public", result, tt.expected)
 			}
 		})
 	}
