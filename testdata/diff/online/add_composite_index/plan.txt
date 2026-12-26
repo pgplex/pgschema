@@ -8,7 +8,7 @@ Tables:
     + idx_users_email_include (index)
     + idx_users_email_status (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

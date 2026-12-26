@@ -9,7 +9,7 @@ Functions:
   ~ order_lines
   ~ process_order
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER FUNCTION expand_order(integer) ROWS 1;

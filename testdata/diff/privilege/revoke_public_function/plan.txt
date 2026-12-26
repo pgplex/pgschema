@@ -6,7 +6,7 @@ Summary by type:
 Revoked default privileges:
   + get_user_data(user_id integer)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 REVOKE EXECUTE ON FUNCTION get_user_data(user_id integer) FROM PUBLIC;

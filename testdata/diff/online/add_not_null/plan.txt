@@ -8,7 +8,7 @@ Tables:
     ~ email (column)
     ~ phone (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

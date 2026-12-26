@@ -6,7 +6,7 @@ Summary by type:
 Tables:
   + vt
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS vt (

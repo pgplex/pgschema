@@ -8,7 +8,7 @@ Tables:
     - b_id (column)
   - b
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP TABLE IF EXISTS b CASCADE;

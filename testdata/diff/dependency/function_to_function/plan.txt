@@ -7,7 +7,7 @@ Functions:
   + get_raw_result
   + process_result
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION get_raw_result()

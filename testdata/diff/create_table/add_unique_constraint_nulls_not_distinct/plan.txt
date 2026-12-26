@@ -7,7 +7,7 @@ Tables:
   ~ pgschema_repro_nulls
     + pgschema_repro_nulls_uniq (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE pgschema_repro_nulls

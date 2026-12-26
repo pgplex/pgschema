@@ -6,7 +6,7 @@ Summary by type:
 Procedures:
   - cleanup_old_data
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP PROCEDURE IF EXISTS cleanup_old_data(IN days_old integer);

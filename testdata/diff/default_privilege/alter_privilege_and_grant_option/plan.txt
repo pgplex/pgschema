@@ -8,7 +8,7 @@ Default privileges:
   ~ app_user
   ~ app_user
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT INSERT, UPDATE ON TABLES TO app_user WITH GRANT OPTION;

@@ -2,7 +2,7 @@ Plan: 1 to add.
 
 Summary by type:
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE DOMAIN email_address AS text

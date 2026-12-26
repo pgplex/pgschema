@@ -317,7 +317,7 @@ func (p *Plan) HumanColored(enableColor bool) string {
 
 	// Add DDL section if there are changes
 	if summaryData.Total > 0 {
-		summary.WriteString(c.Bold("DDL to be executed:") + "\n")
+		summary.WriteString(c.Bold("SQL to be executed:") + "\n")
 		summary.WriteString(strings.Repeat("-", 50) + "\n\n")
 		migrationSQL := p.ToSQL(SQLFormatHuman)
 		if migrationSQL != "" {
@@ -326,7 +326,7 @@ func (p *Plan) HumanColored(enableColor bool) string {
 				summary.WriteString("\n")
 			}
 		} else {
-			summary.WriteString("-- No DDL statements generated\n")
+			summary.WriteString("-- No SQL statements generated\n")
 		}
 	}
 

@@ -25,7 +25,7 @@ Views:
   ~ vw_users
   + vw_users_count
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP FUNCTION IF EXISTS fn_create_user(text);

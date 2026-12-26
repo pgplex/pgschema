@@ -8,7 +8,7 @@ Tables:
     ~ id (column.comment)
     ~ name (column.comment)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 COMMENT ON COLUMN public.public.id IS 'Primary key';

@@ -13,7 +13,7 @@ Tables:
   ~ salary
     + salary_log_trigger (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS audit (

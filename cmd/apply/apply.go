@@ -285,7 +285,7 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 	sqlStatements := migrationPlan.ToSQL(plan.SQLFormatRaw)
 
 	// Skip execution if no changes
-	if strings.TrimSpace(sqlStatements) == "-- No changes detected" || strings.TrimSpace(sqlStatements) == "-- No DDL statements generated" {
+	if strings.TrimSpace(sqlStatements) == "-- No changes detected" || strings.TrimSpace(sqlStatements) == "-- No SQL statements generated" {
 		fmt.Println("No SQL statements to execute.")
 		return nil
 	}

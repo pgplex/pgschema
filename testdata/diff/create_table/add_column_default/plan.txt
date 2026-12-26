@@ -15,7 +15,7 @@ Tables:
     + tags (column)
     + updated_at (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE events ADD COLUMN status text DEFAULT 'active' NOT NULL;

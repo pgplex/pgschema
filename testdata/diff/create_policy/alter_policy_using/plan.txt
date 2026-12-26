@@ -8,7 +8,7 @@ Tables:
     ~ scope_gate (policy)
     ~ user_tenant_isolation (policy)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER POLICY scope_gate ON users USING (( SELECT (NOT has_scope('read'))));

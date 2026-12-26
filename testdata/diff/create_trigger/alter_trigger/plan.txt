@@ -8,7 +8,7 @@ Tables:
     ~ employees_args_trigger (trigger)
     ~ employees_last_modified_trigger (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE TRIGGER employees_args_trigger

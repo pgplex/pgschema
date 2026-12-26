@@ -7,7 +7,7 @@ Materialized views:
   ~ user_summary
     + idx_user_summary_created_at (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

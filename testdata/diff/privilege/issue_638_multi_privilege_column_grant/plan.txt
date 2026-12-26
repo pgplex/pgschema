@@ -10,7 +10,7 @@ Column privileges:
   ~ app_user
   ~ app_user
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 REVOKE INSERT (a, b), UPDATE (a, b) ON TABLE t FROM app_user;

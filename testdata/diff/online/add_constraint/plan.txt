@@ -8,7 +8,7 @@ Tables:
     + check_amount_positive (constraint)
     + check_valid_status (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

@@ -32,7 +32,7 @@ Tables:
     ~ user_id (column)
     ~ zone (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TYPE action_type AS ENUM (

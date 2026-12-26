@@ -8,7 +8,7 @@ Tables:
     + idx_orders_status_active (index)
     + idx_orders_user_id (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

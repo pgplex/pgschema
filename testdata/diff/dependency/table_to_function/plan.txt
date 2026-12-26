@@ -10,7 +10,7 @@ Functions:
 Tables:
   + documents
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS documents (

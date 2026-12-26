@@ -7,7 +7,7 @@ Tables:
   ~ customers
     + phone (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE customers ADD COLUMN phone varchar(20);

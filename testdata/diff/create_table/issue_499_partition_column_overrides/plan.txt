@@ -6,7 +6,7 @@ Summary by type:
 Tables:
   + orders_us
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS orders_us PARTITION OF orders (

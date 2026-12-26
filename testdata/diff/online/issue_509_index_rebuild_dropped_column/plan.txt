@@ -8,7 +8,7 @@ Tables:
     - valid_period (column)
     ~ idx_notifications_tenant_user (index - concurrent rebuild)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

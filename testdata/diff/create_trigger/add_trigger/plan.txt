@@ -17,7 +17,7 @@ Views:
   ~ employee_emails
     + trg_employee_emails_insert (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE TRIGGER employees_audit_args_trigger

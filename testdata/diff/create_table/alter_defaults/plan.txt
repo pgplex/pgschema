@@ -8,7 +8,7 @@ Tables:
     ~ created_at (column)
     ~ name (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE users ALTER COLUMN name SET DEFAULT 'Unknown';

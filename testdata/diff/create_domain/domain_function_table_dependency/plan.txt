@@ -10,7 +10,7 @@ Functions:
 Tables:
   + example
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION validate_custom_id(

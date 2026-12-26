@@ -41,7 +41,7 @@ Views:
   + v
   + v_total
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS t (

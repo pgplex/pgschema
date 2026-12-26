@@ -32,7 +32,7 @@ Tables:
   + stored_results
   + text
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TYPE payload AS (value text);

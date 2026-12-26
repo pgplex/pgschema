@@ -6,7 +6,7 @@ Summary by type:
 Sequences:
   ~ user_id_seq
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER SEQUENCE user_id_seq INCREMENT BY 5 CYCLE;

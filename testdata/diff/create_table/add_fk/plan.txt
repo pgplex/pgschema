@@ -37,7 +37,7 @@ Tables:
   ~ user_profiles
     + user_profiles_user_id_fkey (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

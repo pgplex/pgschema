@@ -17,7 +17,7 @@ Procedures:
 Revoked default privileges:
   + nc_core(nm public.name)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP FUNCTION IF EXISTS nc_core(name);

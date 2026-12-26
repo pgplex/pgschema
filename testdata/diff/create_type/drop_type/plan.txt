@@ -15,7 +15,7 @@ Tables:
     - priority (column)
     ~ severity (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE tickets DROP COLUMN priority;

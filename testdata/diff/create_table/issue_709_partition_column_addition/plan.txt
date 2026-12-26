@@ -28,7 +28,7 @@ Tables:
 Views:
   + archived_payloads
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE events DETACH PARTITION events_2026_03;

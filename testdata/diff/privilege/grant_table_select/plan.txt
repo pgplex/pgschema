@@ -10,7 +10,7 @@ Privileges:
 Column privileges:
   + column_reader
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 GRANT SELECT ON TABLE users TO readonly_role;

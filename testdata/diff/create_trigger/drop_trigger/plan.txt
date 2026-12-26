@@ -7,7 +7,7 @@ Tables:
   ~ employees
     - employees_last_modified_trigger (trigger)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP TRIGGER IF EXISTS employees_last_modified_trigger ON employees;

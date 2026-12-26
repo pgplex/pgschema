@@ -27,7 +27,7 @@ Tables:
     - title_emp_no_fkey (constraint)
     + title_emp_no_fkey (constraint)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

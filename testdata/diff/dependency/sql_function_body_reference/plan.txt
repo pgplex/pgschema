@@ -7,7 +7,7 @@ Functions:
   + a_wrapper
   + z_helper
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION z_helper(

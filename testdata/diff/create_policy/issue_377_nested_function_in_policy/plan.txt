@@ -7,7 +7,7 @@ Tables:
   ~ projects
     + description (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE projects ADD COLUMN description text;

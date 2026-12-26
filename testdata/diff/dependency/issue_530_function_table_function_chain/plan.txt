@@ -13,7 +13,7 @@ Functions:
 Tables:
   + x
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION random_id()

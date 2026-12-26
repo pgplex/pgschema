@@ -13,7 +13,7 @@ Materialized views:
   ~ active_employees
   ~ dept_stats
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP VIEW IF EXISTS employee_summary RESTRICT;

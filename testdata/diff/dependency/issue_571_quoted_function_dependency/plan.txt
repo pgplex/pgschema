@@ -14,7 +14,7 @@ Tables:
     + widgets_active_partial_idx (index)
     + widgets_code_myfunc_idx (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION "MyFunc"(

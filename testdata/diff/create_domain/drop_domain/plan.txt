@@ -2,7 +2,7 @@ Plan: 1 to drop.
 
 Summary by type:
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP DOMAIN IF EXISTS product_code RESTRICT;

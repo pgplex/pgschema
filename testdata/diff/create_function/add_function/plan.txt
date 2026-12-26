@@ -9,7 +9,7 @@ Functions:
   + mask_sensitive_data
   + process_order
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION add_with_tax(

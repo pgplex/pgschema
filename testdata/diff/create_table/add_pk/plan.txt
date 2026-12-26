@@ -19,7 +19,7 @@ Tables:
   ~ users
     + id (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE categories

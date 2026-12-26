@@ -28,7 +28,7 @@ Materialized views:
   + employee_salary_summary
     + idx_emp_salary_summary_dept_no (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

@@ -8,7 +8,7 @@ Tables:
     ~ idx_users_email (index - concurrent rebuild)
     ~ idx_users_status (index - concurrent rebuild)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

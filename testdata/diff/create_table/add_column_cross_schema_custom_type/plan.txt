@@ -10,7 +10,7 @@ Tables:
     + metadata (column)
     + status (column)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE users ADD COLUMN fqdn citext NOT NULL;

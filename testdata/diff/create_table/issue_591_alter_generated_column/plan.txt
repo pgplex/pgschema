@@ -56,7 +56,7 @@ Column privileges:
   + app_reader
   + app_reader
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

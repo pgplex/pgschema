@@ -10,7 +10,7 @@ Privileges:
 Revoked default privileges:
   + short_code
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP DOMAIN IF EXISTS short_code RESTRICT;

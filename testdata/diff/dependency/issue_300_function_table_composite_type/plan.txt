@@ -15,7 +15,7 @@ Tables:
 Views:
   + actor
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS activity (

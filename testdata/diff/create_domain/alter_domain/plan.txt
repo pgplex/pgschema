@@ -2,7 +2,7 @@ Plan: 3 to modify.
 
 Summary by type:
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER DOMAIN user_rating SET DEFAULT 3;

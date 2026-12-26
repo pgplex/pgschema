@@ -6,7 +6,7 @@ Summary by type:
 Functions:
   ~ calculate_total
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 COMMENT ON FUNCTION calculate_total(numeric, integer) IS 'Calculates total price from unit price and quantity';

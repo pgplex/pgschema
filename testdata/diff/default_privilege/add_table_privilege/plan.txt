@@ -16,7 +16,7 @@ Privileges:
   + PUBLIC
   + app_user
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;

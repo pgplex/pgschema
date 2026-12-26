@@ -14,7 +14,7 @@ Aggregates:
   + b_agg
   + my_agg
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION numeric_accum(

@@ -31,7 +31,7 @@ Tables:
   + shard_config
   + widget
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER SEQUENCE keep_seq OWNED BY NONE;

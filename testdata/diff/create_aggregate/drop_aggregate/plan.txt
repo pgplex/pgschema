@@ -10,7 +10,7 @@ Functions:
 Aggregates:
   - group_concat
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP AGGREGATE IF EXISTS group_concat(text);

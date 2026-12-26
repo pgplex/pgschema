@@ -14,7 +14,7 @@ Privileges:
 Revoked default privileges:
   + get_items()
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP FUNCTION IF EXISTS get_items();

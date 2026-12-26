@@ -9,7 +9,7 @@ Tables:
   ~ events_2026_04
     + events_2026_04_payload_idx (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

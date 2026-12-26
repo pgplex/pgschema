@@ -7,7 +7,7 @@ Views:
   ~ public
     ~ name (column.comment)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 COMMENT ON COLUMN public.public.name IS 'Display name';

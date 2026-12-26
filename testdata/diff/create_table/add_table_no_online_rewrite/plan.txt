@@ -8,7 +8,7 @@ Tables:
   + departments
     + idx_departments_name (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS companies (

@@ -8,7 +8,7 @@ Tables:
     + tenant_id (column)
     + IDX_order_tenant_order_number (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

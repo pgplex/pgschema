@@ -11,7 +11,7 @@ Tables:
   + users
     + idx_users_normalized (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION normalize_name(

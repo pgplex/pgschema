@@ -15,7 +15,7 @@ Materialized views:
   + user_directory
     + idx_user_dir_normalized (index)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS users (

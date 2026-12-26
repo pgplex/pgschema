@@ -10,7 +10,7 @@ Views:
   + employee_department_view
   + employee_dept_cross
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE VIEW all_departments_with_emp AS

@@ -11,7 +11,7 @@ Materialized views:
   + active_employees
   + employee_labels
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION employee_label(

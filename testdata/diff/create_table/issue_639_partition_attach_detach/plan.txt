@@ -40,7 +40,7 @@ Tables:
   ~ standalone
     ~ standalone (attach partition)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

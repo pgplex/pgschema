@@ -12,7 +12,7 @@ Functions:
 Privileges:
   - api_role
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 REVOKE EXECUTE ON FUNCTION process_order(order_id integer, discount_percent numeric) FROM api_role;

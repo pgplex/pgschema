@@ -11,7 +11,7 @@ Tables:
 Views:
   ~ expensive_products
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE products ADD COLUMN category text;

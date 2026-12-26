@@ -8,7 +8,7 @@ Tables:
     + events_org_isolation (policy)
     + events (rls)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;

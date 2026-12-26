@@ -25,7 +25,7 @@ Materialized views:
 Privileges:
   + readonly_role
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP VIEW IF EXISTS answer_doubled RESTRICT;

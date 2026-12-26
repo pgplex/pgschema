@@ -56,7 +56,7 @@ Tables:
 Privileges:
   + app_role
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 DROP FUNCTION IF EXISTS time_diff(timerange);

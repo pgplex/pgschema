@@ -14,7 +14,7 @@ Materialized views:
   ~ entries_summary
     ~ entries_summary_idx (index - adopt finished candidate)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1

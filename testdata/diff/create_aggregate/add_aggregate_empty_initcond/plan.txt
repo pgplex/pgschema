@@ -10,7 +10,7 @@ Functions:
 Aggregates:
   + str_concat
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE OR REPLACE FUNCTION str_append(

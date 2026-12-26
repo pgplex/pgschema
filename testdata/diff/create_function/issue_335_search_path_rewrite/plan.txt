@@ -14,7 +14,7 @@ Tables:
 Revoked default privileges:
   + auth_lookup_account_by_email(input_email text)
 
-DDL to be executed:
+SQL to be executed:
 --------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS person_accounts (
