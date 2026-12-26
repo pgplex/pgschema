@@ -1,0 +1,364 @@
+package ir
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func columnNames(columns []*Column) []string {
+	names := make([]string, len(columns))
+	for i, column := range columns {
+		names[i] = column.Name
+	}
+	return names
+}
+
+func primaryKey(columns ...*ConstraintColumn) map[string]*Constraint {
+	return map[string]*Constraint{
+		"t_pkey": {Name: "t_pkey", Type: ConstraintTypePrimaryKey, Columns: columns},
+	}
+}
+
+func TestTable_DataColumns(t *testing.T) {
+	table := &Table{
+		Name: "country",
+		// Deliberately not in position order.
+		Columns: []*Column{
+			{Name: "note", Position: 3},
+			{Name: "code", Position: 1},
+			{Name: "name_upper", Position: 5, IsGenerated: true},
+			{Name: "updated_at", Position: 6},
+			{Name: "name", Position: 2},
+			{Name: "payload", Position: 4},
+		},
+		IgnoredDataColumns: []string{"updated_at"},
+	}
+
+	got := columnNames(table.DataColumns())
+	want := []string{"code", "name", "note", "payload"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("DataColumns() = %v, want %v", got, want)
+	}
+	if table.Columns[0].Name != "note" {
+		t.Errorf("DataColumns() reordered Table.Columns: first is %q", table.Columns[0].Name)
+	}
+}
+
+func TestTable_DataColumns_IdentityIsData(t *testing.T) {
+	table := &Table{Columns: []*Column{
+		{Name: "id", Position: 1, Identity: &Identity{Generation: "ALWAYS"}},
+		{Name: "name", Position: 2},
+	}}
+	got := columnNames(table.DataColumns())
+	want := []string{"id", "name"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("DataColumns() = %v, want %v", got, want)
+	}
+}
+
+func TestTable_PrimaryKeyColumns(t *testing.T) {
+	tests := []struct {
+		name  string
+		table *Table
+		want  []string
+	}{
+		{
+			name:  "no constraints",
+			table: &Table{},
+			want:  nil,
+		},
+		{
+			name: "unique but no primary key",
+			table: &Table{Constraints: map[string]*Constraint{
+				"t_code_key": {Type: ConstraintTypeUnique, Columns: []*ConstraintColumn{{Name: "code", Position: 1}}},
+			}},
+			want: nil,
+		},
+		{
+			name:  "single column",
+			table: &Table{Constraints: primaryKey(&ConstraintColumn{Name: "code", Position: 1})},
+			want:  []string{"code"},
+		},
+		{
+			name: "composite key in key order, not slice order",
+			table: &Table{Constraints: primaryKey(
+				&ConstraintColumn{Name: "a", Position: 2},
+				&ConstraintColumn{Name: "b", Position: 1},
+			)},
+			want: []string{"b", "a"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.table.PrimaryKeyColumns(); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("PrimaryKeyColumns() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// The key columns in ORDER BY are qualified with the table name. A bare name
+// would resolve to the output column of the same name, which is text, and the
+// rows would be ordered as text: 10 before 2.
+func TestRowQuery(t *testing.T) {
+	tests := []struct {
+		name  string
+		table *Table
+		want  string
+	}{
+		{
+			name: "data columns as text, ordered by primary key",
+			table: &Table{
+				Schema: "public",
+				Name:   "country",
+				Columns: []*Column{
+					{Name: "code", Position: 1},
+					{Name: "name", Position: 2},
+					{Name: "name_upper", Position: 3, IsGenerated: true},
+					{Name: "updated_at", Position: 4},
+				},
+				Constraints:        primaryKey(&ConstraintColumn{Name: "code", Position: 1}),
+				IgnoredDataColumns: []string{"updated_at"},
+			},
+			want: `SELECT code::pg_catalog.text, name::pg_catalog.text FROM public.country ORDER BY country.code`,
+		},
+		{
+			name: "composite key orders by key order",
+			table: &Table{
+				Schema: "public",
+				Name:   "pair",
+				Columns: []*Column{
+					{Name: "a", Position: 1},
+					{Name: "b", Position: 2},
+					{Name: "label", Position: 3},
+				},
+				Constraints: primaryKey(
+					&ConstraintColumn{Name: "a", Position: 2},
+					&ConstraintColumn{Name: "b", Position: 1},
+				),
+			},
+			want: `SELECT a::pg_catalog.text, b::pg_catalog.text, label::pg_catalog.text FROM public.pair ORDER BY pair.b, pair.a`,
+		},
+		{
+			name: "identifiers are quoted",
+			table: &Table{
+				Schema: "Tenant-1",
+				Name:   "Order",
+				Columns: []*Column{
+					{Name: "select", Position: 1},
+					{Name: "Display Name", Position: 2},
+				},
+				Constraints: primaryKey(&ConstraintColumn{Name: "select", Position: 1}),
+			},
+			want: `SELECT "select"::pg_catalog.text, "Display Name"::pg_catalog.text FROM "Tenant-1"."Order" ORDER BY "Order"."select"`,
+		},
+		{
+			name: "an ignored key column still orders the rows",
+			table: &Table{
+				Schema: "public",
+				Name:   "flag",
+				Columns: []*Column{
+					{Name: "id", Position: 1},
+					{Name: "enabled", Position: 2},
+				},
+				Constraints:        primaryKey(&ConstraintColumn{Name: "id", Position: 1}),
+				IgnoredDataColumns: []string{"id"},
+			},
+			want: `SELECT enabled::pg_catalog.text FROM public.flag ORDER BY flag.id`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := RowQuery(tt.table); got != tt.want {
+				t.Errorf("RowQuery() =\n  %s\nwant\n  %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// Rows, the managed flag and the ignored columns are inspection state: they
+// must stay out of plan files and of the schema fingerprint.
+func TestTable_DataFieldsAreNotSerialized(t *testing.T) {
+	value := "FR"
+	table := &Table{
+		Schema:             "public",
+		Name:               "country",
+		Columns:            []*Column{{Name: "code", Position: 1}, {Name: "updated_at", Position: 2}},
+		DataManaged:        true,
+		IgnoredDataColumns: []string{"updated_at"},
+		Rows:               []*Row{{Values: []*string{&value}}},
+	}
+	withData, err := json.Marshal(table)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+
+	table.DataManaged = false
+	table.IgnoredDataColumns = nil
+	table.Rows = nil
+	withoutData, err := json.Marshal(table)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+
+	if string(withData) != string(withoutData) {
+		t.Errorf("JSON changed with data fields set:\n  %s\nwithout:\n  %s", withData, withoutData)
+	}
+	lower := strings.ToLower(string(withData))
+	for _, word := range []string{`"fr"`, "rows", "datamanaged", "data_managed", "ignoreddatacolumns", "ignored_data_columns"} {
+		if strings.Contains(lower, word) {
+			t.Errorf("JSON contains %q: %s", word, withData)
+		}
+	}
+}
+
+// dataTables decides which tables are read without touching the database, so
+// an inspector whose config selects nothing to read issues no query for rows.
+func TestInspector_DataTables(t *testing.T) {
+	newIR := func() *IR {
+		schema := NewIR()
+		dbSchema := schema.getOrCreateSchema("public")
+		dbSchema.Tables["country"] = &Table{
+			Schema: "public",
+			Name:   "country",
+			Columns: []*Column{
+				{Name: "code", Position: 1},
+				{Name: "name", Position: 2},
+				{Name: "updated_at", Position: 3},
+				{Name: "synced_at", Position: 4},
+			},
+			Constraints: primaryKey(&ConstraintColumn{Name: "code", Position: 1}),
+		}
+		dbSchema.Tables["audit_log"] = &Table{
+			Schema: "public",
+			Name:   "audit_log",
+			Columns: []*Column{
+				{Name: "message", Position: 1},
+				{Name: "updated_at", Position: 2},
+			},
+			Constraints: map[string]*Constraint{},
+		}
+		dbSchema.Tables["users"] = &Table{
+			Schema:      "public",
+			Name:        "users",
+			Columns:     []*Column{{Name: "id", Position: 1}, {Name: "updated_at", Position: 2}},
+			Constraints: primaryKey(&ConstraintColumn{Name: "id", Position: 1}),
+		}
+		return schema
+	}
+	names := func(tables []*Table) []string {
+		var result []string
+		for _, table := range tables {
+			result = append(result, table.Name)
+		}
+		return result
+	}
+
+	t.Run("nil config", func(t *testing.T) {
+		schema := newIR()
+		inspector := &Inspector{}
+		if got := inspector.dataTables(schema, "public"); len(got) != 0 {
+			t.Errorf("dataTables() = %v, want none", names(got))
+		}
+		for name, table := range schema.Schemas["public"].Tables {
+			if table.DataManaged || table.IgnoredDataColumns != nil {
+				t.Errorf("table %q was marked without a config", name)
+			}
+		}
+	})
+
+	t.Run("config matches no table", func(t *testing.T) {
+		schema := newIR()
+		inspector := &Inspector{DataConfig: &DataConfig{Tables: []string{"ref_*"}, IgnoreColumns: []string{"updated_at"}}}
+		if got := inspector.dataTables(schema, "public"); len(got) != 0 {
+			t.Errorf("dataTables() = %v, want none", names(got))
+		}
+		for name, table := range schema.Schemas["public"].Tables {
+			if table.DataManaged || table.IgnoredDataColumns != nil {
+				t.Errorf("table %q was marked though it is not listed", name)
+			}
+		}
+	})
+
+	t.Run("schema not inspected", func(t *testing.T) {
+		inspector := &Inspector{DataConfig: &DataConfig{Tables: []string{"*"}}}
+		if got := inspector.dataTables(newIR(), "other"); len(got) != 0 {
+			t.Errorf("dataTables() = %v, want none", names(got))
+		}
+	})
+
+	t.Run("listed tables", func(t *testing.T) {
+		schema := newIR()
+		inspector := &Inspector{DataConfig: &DataConfig{
+			Tables:        []string{"country", "audit_log"},
+			IgnoreColumns: []string{"updated_at", "country.synced_at", "audit_log.synced_at", "missing"},
+		}}
+		got := names(inspector.dataTables(schema, "public"))
+		if want := []string{"country"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("dataTables() = %v, want %v (only tables with a primary key are read)", got, want)
+		}
+
+		tables := schema.Schemas["public"].Tables
+		country := tables["country"]
+		if !country.DataManaged {
+			t.Error("country is not DataManaged")
+		}
+		if want := []string{"updated_at", "synced_at"}; !reflect.DeepEqual(country.IgnoredDataColumns, want) {
+			t.Errorf("country.IgnoredDataColumns = %v, want %v", country.IgnoredDataColumns, want)
+		}
+
+		auditLog := tables["audit_log"]
+		if !auditLog.DataManaged {
+			t.Error("audit_log has no primary key but is listed, so it must be DataManaged")
+		}
+		if want := []string{"updated_at"}; !reflect.DeepEqual(auditLog.IgnoredDataColumns, want) {
+			t.Errorf("audit_log.IgnoredDataColumns = %v, want %v", auditLog.IgnoredDataColumns, want)
+		}
+
+		users := tables["users"]
+		if users.DataManaged || users.IgnoredDataColumns != nil {
+			t.Errorf("users is not listed but got DataManaged=%v IgnoredDataColumns=%v", users.DataManaged, users.IgnoredDataColumns)
+		}
+	})
+
+	t.Run("tables are read in name order", func(t *testing.T) {
+		inspector := &Inspector{DataConfig: &DataConfig{Tables: []string{"*"}}}
+		got := names(inspector.dataTables(newIR(), "public"))
+		if want := []string{"country", "users"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("dataTables() = %v, want %v", got, want)
+		}
+	})
+}
+
+// With nothing to read, loading rows must not reach the database: this
+// inspector has no connection at all.
+func TestInspector_LoadDataRowsWithoutTables(t *testing.T) {
+	schema := NewIR()
+	dbSchema := schema.getOrCreateSchema("public")
+	dbSchema.Tables["audit_log"] = &Table{
+		Schema:      "public",
+		Name:        "audit_log",
+		Columns:     []*Column{{Name: "message", Position: 1}},
+		Constraints: map[string]*Constraint{},
+	}
+
+	for name, config := range map[string]*DataConfig{
+		"nil config":             nil,
+		"matches no table":       {Tables: []string{"country"}},
+		"only a keyless table":   {Tables: []string{"audit_log"}},
+		"empty list of patterns": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inspector := &Inspector{DataConfig: config}
+			if err := inspector.loadDataRows(context.Background(), schema, "public"); err != nil {
+				t.Errorf("loadDataRows() error = %v", err)
+			}
+			if rows := dbSchema.Tables["audit_log"].Rows; rows != nil {
+				t.Errorf("Rows = %v, want nil", rows)
+			}
+		})
+	}
+}
