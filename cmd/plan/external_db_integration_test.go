@@ -2,6 +2,7 @@ package plan
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -81,28 +82,30 @@ CREATE INDEX idx_users_email ON users(email);
 	assert.True(t, len(migrationPlan.Groups) > 0, "plan should have at least one group")
 }
 
-// TestExternalDatabase_VersionMismatch tests version compatibility checking
+// TestExternalDatabase_VersionMismatch tests that a plan database of another
+// major version than the target is refused. The target version is one newer
+// than pgschema has embedded binaries for, so this also checks that an external
+// plan database is not held to the embedded versions (issue #766).
 func TestExternalDatabase_VersionMismatch(t *testing.T) {
 	// Skip in short mode
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
 
-	// This test would require two different PostgreSQL versions, which is complex to setup
-	// For now, we just verify that version detection works
-	_, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
+	conn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
+	planMajorVersion, err := testutil.GetMajorVersion(conn)
+	require.NoError(t, err, "should detect PostgreSQL major version")
 
-	// Detect version from target database
-	majorVersion, _, err := postgres.DetectMajorVersionAndExtensionsFromDB(
-		targetHost,
-		targetPort,
-		targetDatabase,
-		targetUser,
-		targetPassword,
-		"prefer",
-	)
-	require.NoError(t, err, "should detect PostgreSQL version")
-	assert.GreaterOrEqual(t, majorVersion, 14, "major version should be detected")
+	_, err = postgres.NewExternalDatabase(&postgres.ExternalDatabaseConfig{
+		Host:               planHost,
+		Port:               planPort,
+		Database:           planDatabase,
+		Username:           planUser,
+		Password:           planPassword,
+		TargetMajorVersion: postgres.LatestMajorVersion + 1,
+	})
+	require.ErrorContains(t, err, "version mismatch")
+	require.ErrorContains(t, err, fmt.Sprintf("plan database is PostgreSQL %d", planMajorVersion))
 }
 
 // TestExternalDatabase_ExtensionSchemaMismatch tests that provider creation fails fast
