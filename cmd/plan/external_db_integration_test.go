@@ -93,7 +93,7 @@ func TestExternalDatabase_VersionMismatch(t *testing.T) {
 	_, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
 
 	// Detect version from target database
-	pgVersion, _, err := postgres.DetectPostgresVersionAndExtensionsFromDB(
+	majorVersion, _, err := postgres.DetectMajorVersionAndExtensionsFromDB(
 		targetHost,
 		targetPort,
 		targetDatabase,
@@ -102,7 +102,7 @@ func TestExternalDatabase_VersionMismatch(t *testing.T) {
 		"prefer",
 	)
 	require.NoError(t, err, "should detect PostgreSQL version")
-	assert.NotEmpty(t, pgVersion, "version should not be empty")
+	assert.GreaterOrEqual(t, majorVersion, 14, "major version should be detected")
 }
 
 // TestExternalDatabase_ExtensionSchemaMismatch tests that provider creation fails fast

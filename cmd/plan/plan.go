@@ -211,17 +211,9 @@ func CreateDesiredStateProvider(config *PlanConfig) (postgres.DesiredStateProvid
 	// and its extension installation schemas (needed for the external database's
 	// extension schema consistency check, issue #518) in a single connection.
 	target := config.TargetConfig()
-	pgVersion, targetExtensions, err := postgres.DetectPostgresVersionAndExtensions(&target)
+	targetMajorVersion, targetExtensions, err := postgres.DetectMajorVersionAndExtensions(&target)
 	if err != nil {
 		return nil, fmt.Errorf("failed to detect PostgreSQL version: %w", err)
-	}
-
-	// Extract major version from the target database's version string (e.g., "16.9.0" -> 16).
-	// The version string format is "XX.Y.Z" where XX is the major version.
-	var targetMajorVersion int
-	_, err = fmt.Sscanf(string(pgVersion), "%d.", &targetMajorVersion)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse PostgreSQL version %s: %w", pgVersion, err)
 	}
 
 	if external, ok := config.externalConnection(); ok {
@@ -233,7 +225,12 @@ func CreateDesiredStateProvider(config *PlanConfig) (postgres.DesiredStateProvid
 		return postgres.NewExternalDatabase(externalConfig)
 	}
 
-	// Otherwise, use embedded PostgreSQL, mirroring the target's extensions (issue #584)
+	// Otherwise, use embedded PostgreSQL, mirroring the target's extensions (issue #584).
+	// Only the embedded path is limited to the versions embedded-postgres ships.
+	pgVersion, err := postgres.MapToEmbeddedPostgresVersion(targetMajorVersion)
+	if err != nil {
+		return nil, err
+	}
 	return CreateEmbeddedPostgresForPlan(config, pgVersion, targetExtensions)
 }
 
