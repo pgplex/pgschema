@@ -130,17 +130,6 @@ func stripSchemaQualifications(sql string, schemaName string) string {
 // stripSchemaQualificationsPreservingStrings splits text on single-quoted string
 // literals and SQL comments, applies schema stripping only to non-string,
 // non-comment parts, and reassembles.
-//
-// Limitation: E'...' escape-string syntax uses backslash-escaped quotes (E'it\'s')
-// rather than doubled quotes ('it”s'). This parser only recognises the ” form.
-// With E'content\”, a backslash-escaped quote may cause the parser to mistrack
-// string boundaries, which can result in either:
-//   - false-negative: schema qualifiers after the string are not stripped, or
-//   - false-positive: schema prefixes inside the E-string are incorrectly stripped.
-//
-// Both cases change semantics only for E'...' strings, which are extremely rare
-// in DDL schema definitions. The false-negative case preserves valid SQL; the
-// false-positive case could alter string content but is unlikely in practice.
 func stripSchemaQualificationsPreservingStrings(text string, schemaName string) string {
 	return mapCodePreservingStrings(text, func(code string) string {
 		return stripSchemaQualificationsFromText(code, schemaName)
@@ -149,6 +138,11 @@ func stripSchemaQualificationsPreservingStrings(text string, schemaName string) 
 
 // mapCodePreservingStrings applies fn to the parts of text outside single-quoted
 // string literals and SQL comments, and reassembles the result.
+//
+// A quote inside a string is written as two quotes. In an escape string (E'...'
+// or e'...') a backslash also escapes the character after it, so a backslash
+// and a quote do not end the string. In an ordinary string a backslash is an
+// ordinary character, as it is with standard_conforming_strings on.
 func mapCodePreservingStrings(text string, fn func(string) string) string {
 	var result strings.Builder
 	result.Grow(len(text))
@@ -174,9 +168,15 @@ func mapCodePreservingStrings(text string, fn func(string) string) string {
 		// Start of single-quoted string literal
 		if ch == '\'' {
 			flushCode(i)
+			// E'...' is an escape string unless the E ends a longer identifier
+			// (bytes >= 0x80 are identifier characters too).
+			escapeString := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') &&
+				(i < 2 || !(isIdentChar(rune(text[i-2])) || text[i-2] >= 0x80))
 			i++ // skip opening quote
 			for i < len(text) {
-				if text[i] == '\'' {
+				if escapeString && text[i] == '\\' {
+					i = min(i+2, len(text)) // skip the backslash and the character it escapes
+				} else if text[i] == '\'' {
 					if i+1 < len(text) && text[i+1] == '\'' {
 						i += 2 // skip escaped ''
 					} else {
