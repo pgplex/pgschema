@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -119,7 +120,7 @@ func generatePolicySQLMode(policy *ir.RLSPolicy, targetSchema string, qualifySch
 			if i > 0 {
 				policyStmt += ", "
 			}
-			policyStmt += role
+			policyStmt += formatGrantee(role)
 		}
 	}
 
@@ -142,7 +143,7 @@ func generateAlterPolicySQL(old, new *ir.RLSPolicy, targetSchema string) string 
 	tableName := getTableNameWithSchema(new.Schema, new.Table, targetSchema)
 
 	// Check what aspects have changed
-	roleChange := !roleListsEqualCaseInsensitive(old.Roles, new.Roles)
+	roleChange := !slices.Equal(old.Roles, new.Roles)
 	usingChange := old.Using != new.Using
 	withCheckChange := old.WithCheck != new.WithCheck
 
@@ -156,7 +157,7 @@ func generateAlterPolicySQL(old, new *ir.RLSPolicy, targetSchema string) string 
 			if i > 0 {
 				alterStmt += ", "
 			}
-			alterStmt += role
+			alterStmt += formatGrantee(role)
 		}
 	}
 
@@ -200,20 +201,6 @@ func ensureParentheses(expr string) string {
 	return "(" + expr + ")"
 }
 
-// roleListsEqualCaseInsensitive compares two role lists for equality (case-insensitive)
-// PostgreSQL role names are case-insensitive by default
-func roleListsEqualCaseInsensitive(oldRoles, newRoles []string) bool {
-	if len(oldRoles) != len(newRoles) {
-		return false
-	}
-	for i, role := range oldRoles {
-		if !strings.EqualFold(newRoles[i], role) {
-			return false
-		}
-	}
-	return true
-}
-
 // policiesEqual compares two policies for equality
 func policiesEqual(old, new *ir.RLSPolicy) bool {
 	if old.Schema != new.Schema {
@@ -237,15 +224,7 @@ func policiesEqual(old, new *ir.RLSPolicy) bool {
 	if old.WithCheck != new.WithCheck {
 		return false
 	}
-	if len(old.Roles) != len(new.Roles) {
-		return false
-	}
-	for i, role := range old.Roles {
-		if new.Roles[i] != role {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(old.Roles, new.Roles)
 }
 
 // needsRecreate determines if a policy change requires DROP/CREATE instead of ALTER
