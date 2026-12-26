@@ -558,12 +558,17 @@ func qualifyFunctionBodiesWithTempSchema(sql, schemaName, tempSchema string, obj
 // This handles both = and TO syntax, quoted and unquoted schema names (case-insensitive),
 // and preserves other schemas in the comma-separated list.
 //
+// Outside dollar-quoted blocks only code is rewritten: string literals and comments
+// are left alone, so data that happens to hold these words is not changed. A string
+// literal in the list itself (SET search_path = 'a', public) is kept and the schemas
+// around it are still replaced; a comment counts as whitespace.
+//
 // Limitations:
-//   - Like stripSchemaQualifications and replaceSchemaInDefaultPrivileges, this function
-//     operates on the raw SQL string without dollar-quote awareness. A SET search_path
-//     inside a $$-quoted function body (e.g., dynamic SQL) would also be rewritten. In
-//     practice this is not an issue because such usage is extremely rare, and the round-trip
-//     through database inspection and normalizeSchemaNames restores the original schema name.
+//   - A dollar-quoted block is rewritten whole, its strings and comments included, so
+//     a SET search_path inside a $$-quoted function body (e.g., dynamic SQL) is also
+//     rewritten. In practice this is not an issue because such usage is extremely rare,
+//     and the round-trip through database inspection and normalizeSchemaNames restores
+//     the original schema name.
 //   - When targetSchema is "public", replacing it removes "public" from the function's
 //     search_path. If the function body references extension objects installed in "public"
 //     (e.g., citext), they may not be found. Most extension objects (uuid, jsonb, etc.) live
@@ -584,46 +589,104 @@ func replaceSchemaInSearchPath(sql string, targetSchema, tempSchema string) stri
 	// Handles both AS $$ (dollar-quoted) and BEGIN ATOMIC (SQL-standard, PG14+) syntax.
 	bodyStartPattern := regexp.MustCompile(`(?i)\s+(?:AS\s|BEGIN\s+ATOMIC\b)`)
 
-	return searchPathPattern.ReplaceAllStringFunc(sql, func(match string) string {
-		loc := searchPathPattern.FindStringSubmatchIndex(match)
-		if loc == nil {
-			return match
-		}
-		prefix := match[loc[2]:loc[3]]
-		value := match[loc[4]:loc[5]]
+	// rewrite replaces the target schema in the search_path clauses of text. The
+	// clauses and the items of their lists are looked for in view, which has the
+	// same offsets as text: text itself, or text with its string literals and
+	// comments blanked.
+	rewrite := func(text, view string) string {
+		var out strings.Builder
+		out.Grow(len(text))
+		copied := 0 // text[:copied] is in out
+		for _, loc := range searchPathPattern.FindAllStringSubmatchIndex(view, -1) {
+			// Separate the search_path value from any trailing function body start
+			start, end := loc[4], loc[5]
+			if asLoc := bodyStartPattern.FindStringIndex(view[start:end]); asLoc != nil {
+				end = start + asLoc[0]
+			}
 
-		// Separate the search_path value from any trailing function body start
-		suffix := ""
-		if asLoc := bodyStartPattern.FindStringIndex(value); asLoc != nil {
-			suffix = value[asLoc[0]:]
-			value = value[:asLoc[0]]
-		}
-
-		// Tokenize the comma-separated search_path list and replace matching schemas.
-		// This avoids regex pitfalls with quoted identifiers (e.g., "PUBLIC" should not
-		// be matched by a case-insensitive unquoted pattern for "public").
-		tokens := strings.Split(value, ",")
-		for i, token := range tokens {
-			trimmed := strings.TrimSpace(token)
-			if strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
-				// Quoted identifier: case-sensitive exact match.
-				// "public" matches targetSchema "public", but "PUBLIC" does not
-				// (in PostgreSQL, quoted identifiers preserve case).
-				inner := trimmed[1 : len(trimmed)-1]
-				if inner == targetSchema {
-					tokens[i] = strings.Replace(token, trimmed, replacement, 1)
+			// Tokenize the comma-separated search_path list and replace matching schemas.
+			// This avoids regex pitfalls with quoted identifiers (e.g., "PUBLIC" should not
+			// be matched by a case-insensitive unquoted pattern for "public").
+			for _, token := range strings.Split(view[start:end], ",") {
+				trimmed := strings.TrimSpace(token)
+				var matches bool
+				if len(trimmed) >= 2 && strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
+					// Quoted identifier: case-sensitive exact match.
+					// "public" matches targetSchema "public", but "PUBLIC" does not
+					// (in PostgreSQL, quoted identifiers preserve case).
+					matches = trimmed[1:len(trimmed)-1] == targetSchema
+				} else {
+					// Unquoted identifier: case-insensitive match.
+					// PostgreSQL folds unquoted identifiers to lowercase.
+					matches = strings.EqualFold(trimmed, targetSchema)
 				}
-			} else {
-				// Unquoted identifier: case-insensitive match.
-				// PostgreSQL folds unquoted identifiers to lowercase.
-				if strings.EqualFold(trimmed, targetSchema) {
-					tokens[i] = strings.Replace(token, trimmed, replacement, 1)
+				if matches {
+					at := start + strings.Index(token, trimmed)
+					out.WriteString(text[copied:at])
+					out.WriteString(replacement)
+					copied = at + len(trimmed)
 				}
+				start += len(token) + 1 // the token and its comma
 			}
 		}
+		out.WriteString(text[copied:])
+		return out.String()
+	}
 
-		return prefix + strings.Join(tokens, ",") + suffix
-	})
+	var result strings.Builder
+	result.Grow(len(sql))
+	for _, seg := range splitDollarQuotedSegments(sql) {
+		if seg.quoted {
+			result.WriteString(rewrite(seg.text, seg.text))
+		} else {
+			result.WriteString(rewrite(seg.text, blankStringsAndComments(seg.text)))
+		}
+	}
+	return result.String()
+}
+
+// blankStringsAndComments returns text with every string literal overwritten by
+// quote characters and every comment by spaces. Length and newlines are kept,
+// so offsets into the result are offsets into text.
+//
+// A pattern run on the result sees a string literal as one opaque item, whatever
+// it holds, and a comment as whitespace.
+func blankStringsAndComments(text string) string {
+	out := []byte(text)
+	for i := 0; i < len(text); {
+		if text[i] == '"' {
+			i = skipQuotedIdentifier(text, i)
+			continue
+		}
+		end := skipStringOrComment(text, i)
+		if end == i {
+			i++
+			continue
+		}
+		fill := byte(' ')
+		if text[i] == '\'' {
+			fill = '\''
+		}
+		for ; i < end; i++ {
+			if out[i] != '\n' {
+				out[i] = fill
+			}
+		}
+	}
+	return string(out)
+}
+
+// skipQuotedIdentifier returns the index just past the double-quoted identifier
+// that starts at text[i]. One that is not closed runs to the end of text.
+//
+// A quote inside a quoted identifier is written as two quotes. They close one
+// quoted span and open the next, so the identifier simply ends at the next quote.
+func skipQuotedIdentifier(text string, i int) int {
+	closing := strings.IndexByte(text[i+1:], '"')
+	if closing == -1 {
+		return len(text)
+	}
+	return i + closing + 2
 }
 
 // replaceSchemaInDefaultPrivileges replaces schema names in ALTER DEFAULT PRIVILEGES statements.
@@ -639,6 +702,9 @@ func replaceSchemaInSearchPath(sql string, targetSchema, tempSchema string) stri
 //	ALTER DEFAULT PRIVILEGES IN SCHEMA pgschema_tmp_xxx GRANT SELECT ON TABLES TO app_user;
 //
 // This ensures default privileges are created in the temporary schema where we can inspect them.
+//
+// Outside dollar-quoted blocks only code is rewritten: string literals and comments
+// are left alone. A dollar-quoted block is rewritten whole.
 func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema string) string {
 	if targetSchema == "" || tempSchema == "" {
 		return sql
@@ -651,15 +717,27 @@ func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema strin
 	// Pattern 1: IN SCHEMA "schema" (quoted)
 	pattern1 := fmt.Sprintf(`(?i)(IN\s+SCHEMA\s+)"%s"`, escapedTarget)
 	re1 := regexp.MustCompile(pattern1)
-	result := re1.ReplaceAllString(sql, fmt.Sprintf(`${1}"%s"`, tempSchema))
 
 	// Pattern 2: IN SCHEMA schema (unquoted)
 	// Use word boundary to avoid partial matches
 	pattern2 := fmt.Sprintf(`(?i)(IN\s+SCHEMA\s+)%s\b`, escapedTarget)
 	re2 := regexp.MustCompile(pattern2)
-	result = re2.ReplaceAllString(result, fmt.Sprintf(`${1}"%s"`, tempSchema))
 
-	return result
+	rewrite := func(text string) string {
+		text = re1.ReplaceAllString(text, fmt.Sprintf(`${1}"%s"`, tempSchema))
+		return re2.ReplaceAllString(text, fmt.Sprintf(`${1}"%s"`, tempSchema))
+	}
+
+	var result strings.Builder
+	result.Grow(len(sql))
+	for _, seg := range splitDollarQuotedSegments(sql) {
+		if seg.quoted {
+			result.WriteString(rewrite(seg.text))
+		} else {
+			result.WriteString(mapCodePreservingStrings(seg.text, rewrite))
+		}
+	}
+	return result.String()
 }
 
 // enhanceApplyError extracts the surrounding SQL context from a PostgreSQL error's

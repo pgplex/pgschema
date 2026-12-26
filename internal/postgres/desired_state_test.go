@@ -398,6 +398,257 @@ func TestReplaceSchemaInSearchPath(t *testing.T) {
 	}
 }
 
+// Outside dollar-quoted blocks only code is rewritten: a string literal or a
+// comment that holds the words of a search_path clause is left alone.
+func TestReplaceSchemaInSearchPath_StringsAndComments(t *testing.T) {
+	tests := []struct {
+		name     string
+		sql      string
+		expected string
+	}{
+		{
+			name:     "string literal is unchanged",
+			sql:      "INSERT INTO t VALUES ('SET search_path = public, pg_temp');",
+			expected: "INSERT INTO t VALUES ('SET search_path = public, pg_temp');",
+		},
+		{
+			name:     "line comment is unchanged",
+			sql:      "-- SET search_path = public, pg_temp\nCREATE TABLE t (id int);",
+			expected: "-- SET search_path = public, pg_temp\nCREATE TABLE t (id int);",
+		},
+		{
+			name:     "block comment is unchanged",
+			sql:      "/* SET search_path = public, pg_temp */ CREATE TABLE t (id int);",
+			expected: "/* SET search_path = public, pg_temp */ CREATE TABLE t (id int);",
+		},
+		{
+			name:     "function attribute after a string literal with the same words",
+			sql:      "INSERT INTO t VALUES ('SET search_path = public, pg_temp');\nCREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = public AS $$ SELECT 1 $$;",
+			expected: "INSERT INTO t VALUES ('SET search_path = public, pg_temp');\nCREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = \"pgschema_tmp_x\" AS $$ SELECT 1 $$;",
+		},
+		{
+			name:     "list with a string literal after the schema",
+			sql:      "SET search_path = public, 'x'",
+			expected: `SET search_path = "pgschema_tmp_x", 'x'`,
+		},
+		{
+			name:     "list with a string literal before the schema",
+			sql:      "SET search_path = '', public, extensions",
+			expected: `SET search_path = '', "pgschema_tmp_x", extensions`,
+		},
+		{
+			name:     "list with several string literals before the schema",
+			sql:      "SET search_path TO 'a', 'b', public",
+			expected: `SET search_path TO 'a', 'b', "pgschema_tmp_x"`,
+		},
+		{
+			name:     "string literal in a list keeps its commas and the schema name",
+			sql:      "SET search_path = 'a, public, b', public",
+			expected: `SET search_path = 'a, public, b', "pgschema_tmp_x"`,
+		},
+		{
+			name:     "list with a string literal and the body on the same line",
+			sql:      "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = '', public AS $$ SELECT 1; $$;",
+			expected: "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = '', \"pgschema_tmp_x\" AS $$ SELECT 1; $$;",
+		},
+		{
+			name:     "list ends with its statement after a string literal",
+			sql:      "SET search_path = 'x'; SELECT a FROM public, t;",
+			expected: "SET search_path = 'x'; SELECT a FROM public, t;",
+		},
+		{
+			name:     "list ends with its line after a string literal",
+			sql:      "SET search_path = 'x'\npublic, t",
+			expected: "SET search_path = 'x'\npublic, t",
+		},
+		{
+			name:     "list ends with its statement before a list of columns",
+			sql:      "SET search_path = 'x'; SELECT a, public, b FROM t;",
+			expected: "SET search_path = 'x'; SELECT a, public, b FROM t;",
+		},
+		{
+			name:     "list ends with its statement before string literals on the next line",
+			sql:      "SET search_path = 'x';\nSELECT 'a', public, 'b';",
+			expected: "SET search_path = 'x';\nSELECT 'a', public, 'b';",
+		},
+		{
+			name:     "list ends with its line after a line comment",
+			sql:      "CREATE FUNCTION f() RETURNS record\n  LANGUAGE sql\n  SET search_path = pg_catalog, pg_temp -- pinned\n  RETURN (SELECT ROW(id, public, title) FROM posts LIMIT 1);",
+			expected: "CREATE FUNCTION f() RETURNS record\n  LANGUAGE sql\n  SET search_path = pg_catalog, pg_temp -- pinned\n  RETURN (SELECT ROW(id, public, title) FROM posts LIMIT 1);",
+		},
+		{
+			name:     "list ends at the body start before a string literal body",
+			sql:      "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = pg_catalog AS 'SELECT 1', public;",
+			expected: "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = pg_catalog AS 'SELECT 1', public;",
+		},
+		{
+			name:     "string literal in a list keeps its semicolon",
+			sql:      "SET search_path = 'a;b', public",
+			expected: `SET search_path = 'a;b', "pgschema_tmp_x"`,
+		},
+		{
+			name:     "block comment between the list and the body start",
+			sql:      "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = public /* c */ AS $$ SELECT 1 $$;",
+			expected: "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = \"pgschema_tmp_x\" /* c */ AS $$ SELECT 1 $$;",
+		},
+		{
+			name:     "line comment between the list and the body start",
+			sql:      "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = public -- c\nAS $$ SELECT 1 $$;",
+			expected: "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = \"pgschema_tmp_x\" -- c\nAS $$ SELECT 1 $$;",
+		},
+		{
+			name:     "block comment inside the list",
+			sql:      "SET search_path = pg_catalog /* , public */, public",
+			expected: `SET search_path = pg_catalog /* , public */, "pgschema_tmp_x"`,
+		},
+		{
+			name:     "quoted schema name that is a comma",
+			sql:      `SET search_path = ",", public`,
+			expected: `SET search_path = ",", "pgschema_tmp_x"`,
+		},
+		{
+			name:     "quoted schema name that is an apostrophe",
+			sql:      `SET search_path = "'", public`,
+			expected: `SET search_path = "'", "pgschema_tmp_x"`,
+		},
+		{
+			name:     "quoted schema name that starts like a line comment",
+			sql:      `SET search_path = "--x", public`,
+			expected: `SET search_path = "--x", "pgschema_tmp_x"`,
+		},
+		{
+			name:     "dollar-quoted block is rewritten whole, comments included",
+			sql:      "DO $$ BEGIN SET search_path = public, pg_temp; -- SET search_path TO public\n END $$;",
+			expected: "DO $$ BEGIN SET search_path = \"pgschema_tmp_x\", pg_temp; -- SET search_path TO \"pgschema_tmp_x\"\n END $$;",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := replaceSchemaInSearchPath(tt.sql, "public", "pgschema_tmp_x")
+			if result != tt.expected {
+				t.Errorf("replaceSchemaInSearchPath(%q)\n  got:  %q\n  want: %q", tt.sql, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestBlankStringsAndComments(t *testing.T) {
+	tests := []struct {
+		name     string
+		text     string
+		expected string
+	}{
+		{
+			name:     "code is kept",
+			text:     "SET search_path = public, pg_temp;",
+			expected: "SET search_path = public, pg_temp;",
+		},
+		{
+			name:     "string literal becomes quotes",
+			text:     "a 'x, y; z' b",
+			expected: "a ''''''''' b",
+		},
+		{
+			name:     "strings with escaped quotes become quotes",
+			text:     `a E'x\'y' b 'c''d' e`,
+			expected: `a E'''''' b '''''' e`,
+		},
+		{
+			name:     "newline in a string literal is kept",
+			text:     "a 'x\ny' b",
+			expected: "a ''\n'' b",
+		},
+		{
+			name:     "line comment becomes spaces up to its newline",
+			text:     "a -- x 'y\nb",
+			expected: "a        \nb",
+		},
+		{
+			name:     "block comment becomes spaces and keeps its newlines",
+			text:     "a /* x\ny */ b",
+			expected: "a     \n     b",
+		},
+		{
+			name:     "quoted identifier is kept, with the quote or comment marker inside it",
+			text:     `"it's" 'x' "a--b" 'y' "c/*d" 'z'`,
+			expected: `"it's" ''' "a--b" ''' "c/*d" '''`,
+		},
+		{
+			name:     "double quote inside a string literal or a comment does not open an identifier",
+			text:     "'a\"b' -- \"\n'c'",
+			expected: "'''''     \n'''",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := blankStringsAndComments(tt.text)
+			if result != tt.expected {
+				t.Errorf("blankStringsAndComments(%q)\n  got:  %q\n  want: %q", tt.text, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestReplaceSchemaInDefaultPrivileges(t *testing.T) {
+	tests := []struct {
+		name     string
+		sql      string
+		expected string
+	}{
+		{
+			name:     "unquoted schema",
+			sql:      "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r;",
+			expected: `ALTER DEFAULT PRIVILEGES IN SCHEMA "pgschema_tmp_x" GRANT SELECT ON TABLES TO r;`,
+		},
+		{
+			name:     "quoted schema",
+			sql:      `ALTER DEFAULT PRIVILEGES IN SCHEMA "public" GRANT SELECT ON TABLES TO r;`,
+			expected: `ALTER DEFAULT PRIVILEGES IN SCHEMA "pgschema_tmp_x" GRANT SELECT ON TABLES TO r;`,
+		},
+		{
+			name:     "does not match partial schema names",
+			sql:      "ALTER DEFAULT PRIVILEGES IN SCHEMA public_data GRANT SELECT ON TABLES TO r;",
+			expected: "ALTER DEFAULT PRIVILEGES IN SCHEMA public_data GRANT SELECT ON TABLES TO r;",
+		},
+		{
+			name:     "string literal is unchanged",
+			sql:      "INSERT INTO t VALUES ('run ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r');",
+			expected: "INSERT INTO t VALUES ('run ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r');",
+		},
+		{
+			name:     "string literal with a quoted schema is unchanged",
+			sql:      `INSERT INTO t VALUES ('IN SCHEMA "public"');`,
+			expected: `INSERT INTO t VALUES ('IN SCHEMA "public"');`,
+		},
+		{
+			name:     "line comment is unchanged",
+			sql:      "-- ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r\nCREATE TABLE t (id int);",
+			expected: "-- ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r\nCREATE TABLE t (id int);",
+		},
+		{
+			name:     "statement after a string literal with the same words",
+			sql:      "INSERT INTO t VALUES ('run ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r');\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r;",
+			expected: "INSERT INTO t VALUES ('run ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r');\nALTER DEFAULT PRIVILEGES IN SCHEMA \"pgschema_tmp_x\" GRANT SELECT ON TABLES TO r;",
+		},
+		{
+			name:     "dollar-quoted block is rewritten whole, strings included",
+			sql:      "DO $$ BEGIN ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r; RAISE NOTICE 'IN SCHEMA public'; END $$;",
+			expected: "DO $$ BEGIN ALTER DEFAULT PRIVILEGES IN SCHEMA \"pgschema_tmp_x\" GRANT SELECT ON TABLES TO r; RAISE NOTICE 'IN SCHEMA \"pgschema_tmp_x\"'; END $$;",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := replaceSchemaInDefaultPrivileges(tt.sql, "public", "pgschema_tmp_x")
+			if result != tt.expected {
+				t.Errorf("replaceSchemaInDefaultPrivileges(%q)\n  got:  %q\n  want: %q", tt.sql, result, tt.expected)
+			}
+		})
+	}
+}
+
 func TestStripSchemaQualifications_PreservesStringLiterals(t *testing.T) {
 	tests := []struct {
 		name     string
