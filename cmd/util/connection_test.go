@@ -67,10 +67,18 @@ func TestDSNIsolatesCredentials(t *testing.T) {
 	require.Empty(t, cfg.SSLMode)
 }
 
+func TestConnectRequiresUser(t *testing.T) {
+	// pgx would otherwise connect as PGUSER, or as the OS user.
+	t.Setenv("PGUSER", "target-only")
+	_, err := Connect(&ConnectionConfig{Host: "localhost", Port: 5432, Database: "plan"})
+	require.ErrorContains(t, err, "database user is required")
+}
+
 func TestCertificatePathsInDSN(t *testing.T) {
 	cfg := ConnectionConfig{
 		Host:        "localhost",
 		Port:        5432,
+		User:        "test",
 		Password:    "don't leak this password",
 		SSLCert:     "client's cert",
 		SSLKey:      "dir\\client key",

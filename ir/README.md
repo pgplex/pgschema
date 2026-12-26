@@ -150,7 +150,7 @@ go test -short -v ./...
 
 ## Compatibility
 
-- **Go**: 1.24.0+
+- **Go**: 1.26.0+
 - **PostgreSQL**: 15, 16, 17, 18, 19
 
 ## License

@@ -4,14 +4,15 @@ let
   lib = pkgs.lib;
   version = lib.strings.removeSuffix "\n" (builtins.readFile ../internal/version/VERSION);
   postgres = if postgresql == null then pkgs.postgresql else postgresql;
+  # go.mod requires Go 1.26, and buildGoModule cannot download a toolchain.
+  # Prefer Go 1.26 when available; fall back to the default toolchain.
+  buildGoModule = pkgs.buildGo126Module or pkgs.buildGoModule;
 in
-pkgs.buildGoModule {
+buildGoModule {
   pname = "pgschema";
   inherit version;
 
   src = lib.cleanSource ../.;
-  # Prefer Go 1.24 when available; fall back to the closest newer toolchain.
-  go = if pkgs ? go_1_24 then pkgs.go_1_24 else pkgs.go_1_25;
   subPackages = [ "." ];
   proxyVendor = true;
   # buildGoModule runs `go test ./...` by default; disable checks because
@@ -20,7 +21,7 @@ pkgs.buildGoModule {
   doCheck = false;
 
   # Update if `nix build` reports a vendorHash mismatch.
-  vendorHash = "sha256-3nV7AEsWyEvIbxHetoEsA8PPXJ6ENvU/sz7Wn5aysss=";
+  vendorHash = "sha256-JdBxOqnF0lWfYW+IBurD3yZujnb3MA4rv3r5Ncdokys=";
 
   env = {
     CGO_ENABLED = "0";
