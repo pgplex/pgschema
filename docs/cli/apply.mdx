@@ -187,7 +187,7 @@ When using File Mode (`--file`), the apply command generates a plan internally u
 <ParamField path="--config" type="string">
   Path to the project configuration file. Defaults to `pgschema.toml` in the current directory, if present.
 
-  A file named with `--config` must exist, and it replaces the default file rather than merging with it. See [Using a Different Config File](/cli/ignore#using-a-different-config-file).
+  A file named with `--config` must exist, and it replaces the default file rather than merging with it.
 
   With `--plan`, pass the same `--config` the plan was generated with. The [schema fingerprint](#schema-fingerprint-validation) covers only objects that are not ignored, so different ignore rules can fail the check.
 </ParamField>
