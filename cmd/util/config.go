@@ -20,10 +20,6 @@ const (
 	// configFlagName is the flag that selects a configuration file.
 	configFlagName = "config"
 
-	// legacyIgnoreFileName is the standalone ignore file that the [ignore] table
-	// of pgschema.toml replaced.
-	legacyIgnoreFileName = ".pgschemaignore"
-
 	// configDocsURL documents the file format; appended to load errors.
 	configDocsURL = "https://www.pgschema.com/cli/ignore"
 )
@@ -81,27 +77,9 @@ func LoadConfig(path string) (*Config, error) {
 // loadConfigFile loads filePath. When required is false, a missing file yields
 // an empty Config.
 func loadConfigFile(filePath string, required bool) (*Config, error) {
-	// A leftover .pgschemaignore must not be skipped silently: the objects it
-	// used to hide would show up in the next plan as objects to drop.
-	// Split, not Dir or Abs: those clean the path, and collapsing "link/.."
-	// names a different directory than the one the config is read from when
-	// link is a symlink.
-	// Lstat, not Stat: a dangling or unreadable symlink is still a leftover
-	// entry, and any lookup failure other than "not found" must stop the
-	// command rather than be read as "no legacy file".
-	dir, _ := filepath.Split(filePath)
-	legacyPath := dir + legacyIgnoreFileName
-	if _, err := os.Lstat(legacyPath); err == nil {
-		return nil, fmt.Errorf("%s is no longer supported as of pgschema 2.0.0: move its rules into the [ignore] table of %s and delete it. "+
-			"Each section such as `[tables]` with `patterns = [...]` becomes a `tables = [...]` key under `[ignore]`, "+
-			"see %s", legacyPath, filePath, configDocsURL)
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("failed to check for a leftover %s: %w", legacyIgnoreFileName, err)
-	}
-
 	// Only the default file may be absent. A required file goes straight to the
 	// decode below, which fails if it is missing.
-	// Lstat again: only a missing entry means "no config". A dangling symlink
+	// Lstat, not Stat: only a missing entry means "no config". A dangling symlink
 	// falls through to the decode and fails there, rather than loading as an
 	// empty config with nothing ignored.
 	if !required {

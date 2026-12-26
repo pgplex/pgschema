@@ -186,8 +186,8 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 			wantKey: "ingore",
 		},
 		{
-			// A .pgschemaignore renamed to pgschema.toml without rewriting it.
-			name:    "legacy top-level section",
+			// An object type at the top level instead of under [ignore].
+			name:    "object type outside ignore",
 			content: "[views]\npatterns = [\"batch_stack_v\"]\n",
 			wantKey: "views",
 		},
@@ -209,9 +209,9 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 	}
 }
 
-// A .pgschemaignore renamed to pgschema.toml with only the section headers
-// prefixed must fail rather than load with nothing ignored.
-func TestLoadConfig_LegacyNestedSection(t *testing.T) {
+// An object type written as a section instead of a key must fail rather than
+// load with nothing ignored.
+func TestLoadConfig_ObjectTypeAsSection(t *testing.T) {
 	path := writeConfig(t, "[ignore.views]\npatterns = [\"batch_stack_v\"]\n")
 
 	config, err := LoadConfig(path)
@@ -220,90 +220,6 @@ func TestLoadConfig_LegacyNestedSection(t *testing.T) {
 	}
 	if config != nil {
 		t.Error("LoadConfig() should return nil config for [ignore.views] sections")
-	}
-}
-
-// A leftover .pgschemaignore must stop the command: skipping it silently would
-// turn every previously ignored object into a planned change.
-func TestLoadConfig_LegacyIgnoreFile(t *testing.T) {
-	tests := []struct {
-		name       string
-		withConfig bool
-	}{
-		{name: "legacy file only"},
-		{name: "legacy file next to pgschema.toml", withConfig: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			legacyPath := filepath.Join(dir, ".pgschemaignore")
-			if err := os.WriteFile(legacyPath, []byte("[tables]\npatterns = [\"temp_*\"]\n"), 0644); err != nil {
-				t.Fatalf("Failed to write test file: %v", err)
-			}
-			configPath := filepath.Join(dir, ConfigFileName)
-			if tt.withConfig {
-				if err := os.WriteFile(configPath, []byte("[ignore]\ntables = [\"temp_*\"]\n"), 0644); err != nil {
-					t.Fatalf("Failed to write test file: %v", err)
-				}
-			}
-
-			config, err := LoadConfig(configPath)
-			if err == nil {
-				t.Fatal("LoadConfig() should return error when .pgschemaignore exists")
-			}
-			for _, want := range []string{legacyPath, "no longer supported as of pgschema 2.0.0", "[ignore]", ConfigFileName} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error %q should mention %q", err.Error(), want)
-				}
-			}
-			if config != nil {
-				t.Error("LoadConfig() should return nil config when .pgschemaignore exists")
-			}
-		})
-	}
-}
-
-// The guard looks at the .pgschemaignore entry itself, so a symlink whose
-// target is missing still counts as a leftover file.
-func TestLoadConfig_LegacyIgnoreFileDanglingSymlink(t *testing.T) {
-	dir := t.TempDir()
-	legacyPath := filepath.Join(dir, ".pgschemaignore")
-	if err := os.Symlink(filepath.Join(dir, "missing"), legacyPath); err != nil {
-		t.Skipf("symlinks not supported: %v", err)
-	}
-
-	config, err := LoadConfig(filepath.Join(dir, ConfigFileName))
-	if err == nil {
-		t.Fatal("LoadConfig() should return error for a dangling .pgschemaignore symlink")
-	}
-	if !strings.Contains(err.Error(), "no longer supported") {
-		t.Errorf("error %q should be the migration error", err.Error())
-	}
-	if config != nil {
-		t.Error("LoadConfig() should return nil config for a dangling .pgschemaignore symlink")
-	}
-}
-
-// A failure to look up .pgschemaignore other than "not found" must not be read
-// as "no legacy file": the command would then run without the ignore rules.
-func TestLoadConfig_LegacyIgnoreFileLookupError(t *testing.T) {
-	// A regular file where the directory should be makes the lookup fail with
-	// ENOTDIR on every platform, without depending on permissions.
-	notDir := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(notDir, nil, 0644); err != nil {
-		t.Fatalf("Failed to write test file: %v", err)
-	}
-
-	config, err := LoadConfig(filepath.Join(notDir, ConfigFileName))
-	if err == nil {
-		t.Fatal("LoadConfig() should return error when the .pgschemaignore lookup fails")
-	}
-	if !strings.Contains(err.Error(), ".pgschemaignore") {
-		t.Errorf("error %q should mention .pgschemaignore", err.Error())
-	}
-	if config != nil {
-		t.Error("LoadConfig() should return nil config when the .pgschemaignore lookup fails")
 	}
 }
 
@@ -396,51 +312,5 @@ func TestConfigFileFromFlag(t *testing.T) {
 				t.Errorf("ConfigFileFromFlag() = %q, want %q", got, tt.want)
 			}
 		})
-	}
-}
-
-// The .pgschemaignore check must look in the directory the OS reads the config
-// from. Cleaning "link/.." lexically would check the wrong one.
-func TestLoadConfig_LegacyIgnoreFileThroughSymlink(t *testing.T) {
-	t.Chdir(t.TempDir())
-	if err := os.MkdirAll(filepath.Join("conf", "subdir"), 0755); err != nil {
-		t.Fatalf("Failed to create test directory: %v", err)
-	}
-	if err := os.Symlink(filepath.Join("conf", "subdir"), "link"); err != nil {
-		t.Skipf("symlinks not supported: %v", err)
-	}
-	for _, name := range []string{"fungi.toml", ".pgschemaignore"} {
-		if err := os.WriteFile(filepath.Join("conf", name), nil, 0644); err != nil {
-			t.Fatalf("Failed to write test file: %v", err)
-		}
-	}
-
-	// Not filepath.Join, which would clean the path.
-	_, err := LoadConfig("link/../fungi.toml")
-	if err == nil {
-		t.Fatal("LoadConfig() should return error for the .pgschemaignore next to the config")
-	}
-	if !strings.Contains(err.Error(), "no longer supported") {
-		t.Errorf("error %q should be the migration error", err.Error())
-	}
-}
-
-// The migration hint must name the selected config: rules moved to pgschema.toml
-// would not be read by a command run with --config.
-func TestLoadConfig_LegacyIgnoreFileHintNamesConfig(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "fungi.toml")
-	for _, name := range []string{path, filepath.Join(dir, ".pgschemaignore")} {
-		if err := os.WriteFile(name, nil, 0644); err != nil {
-			t.Fatalf("Failed to write test file: %v", err)
-		}
-	}
-
-	_, err := LoadConfig(path)
-	if err == nil {
-		t.Fatal("LoadConfig() should return error when .pgschemaignore exists")
-	}
-	if !strings.Contains(err.Error(), "[ignore] table of "+path) {
-		t.Errorf("error %q should point to %q", err.Error(), path)
 	}
 }
