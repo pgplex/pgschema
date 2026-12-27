@@ -152,7 +152,8 @@ func validateDataState(current, desired *ir.IR, schema string, cfg *ir.DataConfi
 		return nil
 	}
 	desiredTables := map[string]*ir.Table{}
-	if desiredSchema, ok := desired.GetSchema(schema); ok {
+	desiredSchema, _ := desired.GetSchema(schema)
+	if desiredSchema != nil {
 		desiredTables = desiredSchema.Tables
 	}
 	currentTables := map[string]*ir.Table{}
@@ -191,7 +192,7 @@ func validateDataState(current, desired *ir.IR, schema string, cfg *ir.DataConfi
 		if !ok {
 			continue
 		}
-		if err := validateDataTableChange(currentTable, table, desiredTables); err != nil {
+		if err := validateDataTableChange(currentTable, table, desiredSchema); err != nil {
 			return err
 		}
 	}
@@ -199,7 +200,7 @@ func validateDataState(current, desired *ir.IR, schema string, cfg *ir.DataConfi
 }
 
 // validateDataTableChange checks a listed table that is in both states.
-func validateDataTableChange(current, desired *ir.Table, desiredTables map[string]*ir.Table) error {
+func validateDataTableChange(current, desired *ir.Table, desiredSchema *ir.Schema) error {
 	name := desired.Name
 	const leaveOut = "make that change in a plan of its own, with the table left out of [data] tables, and list the table afterwards"
 
@@ -239,7 +240,7 @@ func validateDataTableChange(current, desired *ir.Table, desiredTables map[strin
 	// by [ignore]) or drops along with their rows.
 	var children []string
 	for _, child := range current.AllInheritanceChildren {
-		if _, shown := desiredTables[child.Name]; shown && child.Schema == current.Schema {
+		if _, shown := desiredSchema.Tables[child.Name]; shown && child.Schema == current.Schema {
 			continue
 		}
 		quoted := fmt.Sprintf("%q", child.Name)
@@ -275,7 +276,7 @@ func validateDataTableChange(current, desired *ir.Table, desiredTables map[strin
 		currentColumns[column.Name] = true
 	}
 	for _, column := range desired.Columns {
-		if currentColumns[column.Name] || column.IsNullable || column.DefaultValue != nil || column.Identity != nil || column.IsGenerated {
+		if currentColumns[column.Name] || column.IsNullable || desiredSchema.SuppliesColumn(column) {
 			continue
 		}
 		return fmt.Errorf("table %q has rows (%s), and the schema files add column %q as NOT NULL with no default, which PostgreSQL rejects for a table that has rows: give the column a default, or add it without NOT NULL first and set NOT NULL in a later plan", name, rows, column.Name)

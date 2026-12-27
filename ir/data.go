@@ -383,6 +383,9 @@ func (i *Inspector) readDataRows(ctx context.Context, tables []*Table, freshSequ
 	}
 
 	for _, table := range tables {
+		if err := checkDataTableRead(ctx, tx, table); err != nil {
+			return err
+		}
 		rows, err := readTableRows(ctx, tx, table)
 		if err != nil {
 			return err
@@ -392,6 +395,59 @@ func (i *Inspector) readDataRows(ctx context.Context, tables []*Table, freshSequ
 			if table.KeyFromSequence, err = keyFromSequence(ctx, tx, table); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// columnCountQuery counts the columns a table has. $1 is the table, qualified
+// and quoted. pg_attribute lists them all, whatever the reader may select.
+const columnCountQuery = `SELECT pg_catalog.count(*) FROM pg_catalog.pg_attribute WHERE attrelid = $1::pg_catalog.regclass AND attnum > 0 AND NOT attisdropped`
+
+// keyCastQuery reports whether the type of a column has a cast to text that
+// runs a function of the user's own. $1 is the table, qualified and quoted,
+// and $2 the name of the column as it is. A cast that PostgreSQL ships has an
+// OID below 16384. One declared WITH INOUT or WITHOUT FUNCTION gives the text
+// the output function gives, and is no different from having none.
+const keyCastQuery = `SELECT EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_cast c ON c.castsource = a.atttypid
+    WHERE a.attrelid = $1::pg_catalog.regclass AND a.attname = $2 AND NOT a.attisdropped
+      AND c.casttarget = 'pg_catalog.text'::pg_catalog.regtype
+      AND c.castmethod = 'f' AND c.oid >= 16384)`
+
+// checkDataTableRead makes sure the rows of a table can be read for what they
+// are, before they are read.
+//
+// The columns of the IR come from information_schema.columns, which leaves
+// out a column the reader holds no privilege on. RowQuery would then not ask
+// for it, PostgreSQL would have nothing to refuse, and the rows would be
+// compared and written without the column.
+//
+// The values are read with a cast to text (see RowQuery), and a cast function
+// of the user's own for the type of a primary key column decides the text the
+// rows are matched by: it can give two keys the same text, and it is not there
+// in a plan database, which has only what the schema files create. For the
+// other columns such a cast is a known limitation.
+func checkDataTableRead(ctx context.Context, tx queries.DBTX, table *Table) error {
+	qualified := QuoteIdentifier(table.Schema) + "." + QuoteIdentifier(table.Name)
+
+	var columns int
+	if err := tx.QueryRowContext(ctx, columnCountQuery, qualified).Scan(&columns); err != nil {
+		return fmt.Errorf("failed to count the columns of table %q: %w", table.Name, err)
+	}
+	if columns != len(table.Columns) {
+		return fmt.Errorf("table %q: the database user sees %d of its %d columns; reading the rows of a table listed under [data] needs the SELECT privilege on the whole table, not on some of its columns", table.Name, len(table.Columns), columns)
+	}
+
+	for _, column := range table.PrimaryKeyColumns() {
+		var cast bool
+		if err := tx.QueryRowContext(ctx, keyCastQuery, qualified, column).Scan(&cast); err != nil {
+			return fmt.Errorf("failed to look for a cast to text of primary key column %q of table %q: %w", column, table.Name, err)
+		}
+		if cast {
+			return fmt.Errorf("table %q: primary key column %q has a type with a user-defined cast to text (CREATE CAST ... WITH FUNCTION); the rows of a table listed under [data] are matched by the text of their primary key, which that function decides. Drop the cast, or remove the table from [data] tables", table.Name, column)
 		}
 	}
 	return nil
@@ -585,7 +641,7 @@ func validateDataTable(dbSchema *Schema, table *Table, cfg *DataConfig) error {
 		if cfg.IgnoresColumn(table.Name, column.Name) {
 			// A generated column is never written, and an identity column
 			// always has a value to fall back on.
-			if !column.IsNullable && column.DefaultValue == nil && column.Identity == nil && !column.IsGenerated {
+			if !column.IsNullable && !dbSchema.SuppliesColumn(column) {
 				return fmt.Errorf("[data] ignore_columns: column %q of table %q is NOT NULL and has no default; an ignored column must be nullable or have a default, because pgschema inserts rows without it", column.Name, table.Name)
 			}
 			continue
@@ -593,7 +649,10 @@ func validateDataTable(dbSchema *Schema, table *Table, cfg *DataConfig) error {
 		if column.IsGenerated {
 			continue
 		}
-		if alias := oidAliasIn(dbSchema, column.DataType, map[*Type]bool{}); alias != "" {
+		if relation := rowTypeIn(dbSchema, column.DataType); relation != "" {
+			return fmt.Errorf("table %q: column %q has type %s, which holds a row of %s; pgschema does not look into the row type of a table or view, whose values depend on the order and the types of its columns; add the column to [data] ignore_columns or remove the table from [data] tables", table.Name, column.Name, column.DataType, relation)
+		}
+		if alias := oidAliasIn(dbSchema, column.DataType); alias != "" {
 			contains := ""
 			if strings.TrimSuffix(column.DataType, "[]") != alias {
 				contains = ", which contains " + alias
@@ -633,40 +692,64 @@ func validateDataKeyColumn(dbSchema *Schema, table *Table, column *Column, cfg *
 	return nil
 }
 
-// schemaType returns the type of the inspected schema that dataType names, or
-// nil. A column of a user-defined type, an attribute of a composite and the
-// base of a domain are all spelled schema.name, the name quoted as quote_ident
-// does. The schema is spelled in one of two ways: quoted by quote_ident in an
-// inspected database, and never quoted in the desired state of plan, where
-// the temporary schema of the plan database was renamed to the target schema
-// as plain text ("My Schema".status and My Schema.status).
+// SuppliesColumn reports whether a row written without the column gets a
+// value for it: from the default of the column or of its domain, from an
+// identity, or because the column is generated. A domain created over another
+// has the default of that one as its own.
 //
-// A type of another schema is not in the IR and is not found, whatever it is.
-func schemaType(dbSchema *Schema, dataType string) *Type {
+// A domain of another schema is not in the IR (see schemaType), and its
+// default is not seen.
+func (s *Schema) SuppliesColumn(column *Column) bool {
+	if column.DefaultValue != nil || column.Identity != nil || column.IsGenerated {
+		return true
+	}
+	domain := schemaType(s, column.DataType)
+	return domain != nil && domain.Kind == TypeKindDomain && domain.Default != ""
+}
+
+// schemaObjectName returns the name of the object of the inspected schema
+// that dataType names, without its quotes, and whether dataType names one. A
+// column of a user-defined type, an attribute of a composite and the base of a
+// domain are all spelled schema.name, the name quoted as quote_ident does. The
+// schema is spelled in one of two ways: quoted by quote_ident in an inspected
+// database, and never quoted in the desired state of plan, where the
+// temporary schema of the plan database was renamed to the target schema as
+// plain text ("My Schema".status and My Schema.status).
+func schemaObjectName(dbSchema *Schema, dataType string) (string, bool) {
 	for _, schemaName := range []string{dbSchema.Name, `"` + strings.ReplaceAll(dbSchema.Name, `"`, `""`) + `"`} {
 		name, qualified := strings.CutPrefix(dataType, schemaName+".")
 		if !qualified || name == "" || nextIdentifier(name) != name {
 			continue
 		}
-		if found, ok := dbSchema.Types[unquoteIdentifier(name)]; ok {
-			return found
-		}
+		return unquoteIdentifier(name), true
+	}
+	return "", false
+}
+
+// schemaType returns the type of the inspected schema that dataType names, or
+// nil (see schemaObjectName for how it is spelled).
+//
+// A type of another schema is not in the IR and is not found, whatever it is.
+func schemaType(dbSchema *Schema, dataType string) *Type {
+	if name, ok := schemaObjectName(dbSchema, dataType); ok {
+		return dbSchema.Types[name]
 	}
 	return nil
 }
 
-// oidAliasIn returns the OID-alias type that a value of dataType holds, or ""
-// when it holds none. It looks through arrays and into the domains, composites
-// and ranges of the inspected schema, to any depth. visited holds the types
-// already looked into, so that a type that contains itself ends the search.
+// findInDataType returns what leaf says of the first type, among dataType and
+// the types a value of it is made of, that it says anything of, or "". It
+// looks through arrays and into the domains, composites and ranges of the
+// inspected schema, to any depth. visited holds the types already looked
+// into, so that a type that contains itself ends the search.
 //
 // Known limitation: a wrapper type of another schema is not in the IR (see
-// schemaType), and neither is a multirange, so an OID-alias type inside one of
-// those is not detected.
-func oidAliasIn(dbSchema *Schema, dataType string, visited map[*Type]bool) string {
+// schemaType), and neither is a multirange, so nothing inside one of those is
+// found.
+func findInDataType(dbSchema *Schema, dataType string, visited map[*Type]bool, leaf func(element string) string) string {
 	element := strings.TrimSuffix(dataType, "[]")
-	if slices.Contains(oidAliasTypes, element) {
-		return element
+	if found := leaf(element); found != "" {
+		return found
 	}
 	wrapper := schemaType(dbSchema, element)
 	if wrapper == nil || visited[wrapper] {
@@ -675,17 +758,53 @@ func oidAliasIn(dbSchema *Schema, dataType string, visited map[*Type]bool) strin
 	visited[wrapper] = true
 	switch wrapper.Kind {
 	case TypeKindDomain:
-		return oidAliasIn(dbSchema, wrapper.BaseType, visited)
+		return findInDataType(dbSchema, wrapper.BaseType, visited, leaf)
 	case TypeKindRange:
-		return oidAliasIn(dbSchema, wrapper.Subtype, visited)
+		return findInDataType(dbSchema, wrapper.Subtype, visited, leaf)
 	case TypeKindComposite:
 		for _, attribute := range wrapper.Columns {
-			if alias := oidAliasIn(dbSchema, attribute.DataType, visited); alias != "" {
-				return alias
+			if found := findInDataType(dbSchema, attribute.DataType, visited, leaf); found != "" {
+				return found
 			}
 		}
 	}
 	return ""
+}
+
+// oidAliasIn returns the OID-alias type that a value of dataType holds, or ""
+// when it holds none (see findInDataType for where it looks).
+func oidAliasIn(dbSchema *Schema, dataType string) string {
+	return findInDataType(dbSchema, dataType, map[*Type]bool{}, func(element string) string {
+		if slices.Contains(oidAliasTypes, element) {
+			return element
+		}
+		return ""
+	})
+}
+
+// rowTypeIn returns the table or view of the inspected schema whose row type
+// a value of dataType holds, as dataType spells it, or "" when it holds none.
+// Every table and view is a composite type of its own name. Those are not
+// among the types of the IR, so what is inside one is not looked at: an
+// OID-alias column, whose text differs from one database to another, or
+// columns in another order than the schema files have them.
+//
+// A table that [ignore] matches is not in the IR and is not found, and
+// neither is one of another schema.
+func rowTypeIn(dbSchema *Schema, dataType string) string {
+	return findInDataType(dbSchema, dataType, map[*Type]bool{}, func(element string) string {
+		name, ok := schemaObjectName(dbSchema, element)
+		if !ok {
+			return ""
+		}
+		if _, isTable := dbSchema.Tables[name]; isTable {
+			return element
+		}
+		if _, isView := dbSchema.Views[name]; isView {
+			return element
+		}
+		return ""
+	})
 }
 
 // ignoredForeignKeyError returns the error for a foreign key that [ignore]

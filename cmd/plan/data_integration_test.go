@@ -228,6 +228,26 @@ func TestPlan_RejectsDesiredRows(t *testing.T) {
 			want:          []string{`table "ref_country" is not in the schema files`},
 		},
 		{
+			// The row type of a table is not among the types pgschema looks
+			// into: here it holds a regclass, whose text differs by database.
+			name:          "column holds a row of another table",
+			desired:       `CREATE TABLE ref (target regclass); CREATE TABLE color (id integer PRIMARY KEY, value ref);`,
+			projectConfig: colorListed,
+			want:          []string{`table "color": column "value" has type`, `which holds a row of`, `ref`, `ignore_columns`},
+		},
+		{
+			name:          "column holds rows of a view, in an array",
+			desired:       `CREATE TABLE ref (target integer); CREATE VIEW ref_view AS SELECT target FROM ref; CREATE TABLE color (id integer PRIMARY KEY, value ref_view[]);`,
+			projectConfig: colorListed,
+			want:          []string{`table "color": column "value" has type`, `which holds a row of`, `ref_view`},
+		},
+		{
+			name:          "column holds a row of another table, inside a composite",
+			desired:       `CREATE TABLE ref (target integer); CREATE TYPE pair AS (label text, r ref); CREATE TABLE color (id integer PRIMARY KEY, value pair);`,
+			projectConfig: colorListed,
+			want:          []string{`table "color": column "value" has type`, `which holds a row of`, `ref`},
+		},
+		{
 			name:    "listed name is a view in the schema files",
 			desired: `CREATE TABLE nation (code text PRIMARY KEY, name text); CREATE VIEW country AS SELECT code, name FROM nation;`,
 			want:    []string{`table "country" is not in the schema files`},
@@ -444,6 +464,19 @@ func TestPlan_AcceptsDesiredRows(t *testing.T) {
 			desired:       `CREATE TABLE color (code varchar(5) PRIMARY KEY); INSERT INTO color VALUES ('red'), ('green');`,
 			projectConfig: colorListed,
 			wantSQL:       "ALTER TABLE color ALTER COLUMN code TYPE varchar(5);",
+		},
+		{
+			// The default of a domain fills the column as one of its own does.
+			name:    "new NOT NULL column whose domain has a default",
+			target:  `CREATE DOMAIN status AS text DEFAULT 'new' NOT NULL; ` + countryTable + countryRows,
+			desired: `CREATE DOMAIN status AS text DEFAULT 'new' NOT NULL; CREATE TABLE country (code text PRIMARY KEY, name text, state status NOT NULL); INSERT INTO country VALUES ('AU', 'Australia', 'old'), ('NZ', 'New Zealand', 'new');`,
+			wantSQL: "ALTER TABLE country ADD COLUMN state status NOT NULL;",
+		},
+		{
+			name:          "ignored NOT NULL column whose domain has a default",
+			target:        `CREATE DOMAIN status AS text DEFAULT 'new'; CREATE TABLE country (code text PRIMARY KEY, name text, state status NOT NULL);`,
+			desired:       `CREATE DOMAIN status AS text DEFAULT 'new'; CREATE TABLE country (code text PRIMARY KEY, name text, state status NOT NULL); INSERT INTO country (code, name) VALUES ('AU', 'Australia');`,
+			projectConfig: "[data]\ntables = ['country']\nignore_columns = ['state']\n",
 		},
 		{
 			name:    "new NOT NULL column with a default",
@@ -898,6 +931,90 @@ func TestPlan_NoRowWarningWithoutListedTable(t *testing.T) {
 			_, err := planWithDataConfig(t, ``, countryTable+countryRows, projectConfig)
 			require.NoError(t, err)
 			require.Empty(t, warnings.String())
+		})
+	}
+}
+
+// An INSERT in the schema files writes to the temporary schema of the plan
+// database or fails. The search path of the load ends in public, and a table
+// of that name there (a plan database that holds a copy of the real schema)
+// must not take the row: it would outlive the plan, and the desired state
+// would be read without it.
+func TestPlan_InsertStaysInTemporarySchema(t *testing.T) {
+	for name, desiredSQL := range map[string]string{
+		"table is not created":              `CREATE TABLE city (id integer PRIMARY KEY); INSERT INTO public.country VALUES ('AU', 'Australia');`,
+		"table is created after":            `INSERT INTO country VALUES ('AU', 'Australia'); ` + countryTable,
+		"comment between the key words":     `INSERT /* rows */ INTO "country" VALUES ('AU', 'Australia'); ` + countryTable,
+		"table is created after, no [data]": `INSERT INTO country VALUES ('AU', 'Australia'); ` + countryTable,
+	} {
+		t.Run(name, func(t *testing.T) {
+			projectConfig := countryListed
+			if strings.HasSuffix(name, "no [data]") {
+				projectConfig = ``
+			}
+			config := dataPlanConfig(t, "public", countryTable, desiredSQL, projectConfig)
+			planDB := usePlanDatabase(t, config)
+			_, err := planDB.Exec(countryTable)
+			require.NoError(t, err)
+
+			_, err = generateDataPlan(t, config)
+			require.ErrorContains(t, err, "does not exist")
+
+			var rows int
+			require.NoError(t, planDB.QueryRow(`SELECT count(*) FROM public.country`).Scan(&rows))
+			require.Zero(t, rows, "the plan wrote a row outside its temporary schema")
+		})
+	}
+}
+
+// A role that may read only some columns of a listed table is told so.
+// information_schema.columns hides the others, and the rows would be read,
+// compared and dumped without them.
+func TestPlan_RejectsDataTableWithHiddenColumns(t *testing.T) {
+	const reader, readerPassword = "pgschema_test_column_reader", "column_reader_password"
+	const color = `CREATE TABLE color (id integer PRIMARY KEY, name text NOT NULL); INSERT INTO color VALUES (1, 'red');`
+	grants := fmt.Sprintf(`
+DO $$ BEGIN
+    CREATE ROLE %[1]s LOGIN NOSUPERUSER PASSWORD '%[2]s';
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+GRANT USAGE ON SCHEMA public TO %[1]s;
+GRANT SELECT (id) ON color TO %[1]s;`, reader, readerPassword)
+
+	config := dataPlanConfig(t, "public", color+grants, color, colorListed)
+	usePlanDatabase(t, config)
+	config.User, config.Password = reader, readerPassword
+
+	_, err := generateDataPlan(t, config)
+	require.ErrorContains(t, err, `table "color"`)
+	require.ErrorContains(t, err, `1 of its 2 columns`)
+}
+
+// Rows are matched by the text of their key, read with a cast to text. A cast
+// function of the user's own for the type of a key column decides that text,
+// and need not keep two keys apart.
+func TestPlan_RejectsKeyWithCastToText(t *testing.T) {
+	const mood = `
+CREATE TYPE mood AS ENUM ('red', 'blue');
+CREATE FUNCTION mood_label(mood) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'label' $$;
+CREATE TABLE color (id mood PRIMARY KEY, name text);
+INSERT INTO color VALUES ('red', 'Red'), ('blue', 'Blue');
+`
+	for name, tc := range map[string]struct {
+		target string
+		want   string
+	}{
+		"cast function":                      {mood + `CREATE CAST (mood AS text) WITH FUNCTION mood_label(mood);`, `user-defined cast`},
+		"cast that uses the output function": {mood + `CREATE CAST (mood AS text) WITH INOUT;`, ``},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := planWithDataConfig(t, tc.target, mood, colorListed)
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `table "color": primary key column "id"`)
+			require.ErrorContains(t, err, tc.want)
 		})
 	}
 }

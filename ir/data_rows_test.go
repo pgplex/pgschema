@@ -424,6 +424,67 @@ func TestValidateDataTables_TypeQualifierSpellings(t *testing.T) {
 	}
 }
 
+// Every table and view is a composite type of its own name, which is not
+// among the types of the IR. A column that holds one, directly or inside
+// another type, is rejected: what is in it cannot be checked.
+func TestValidateDataTables_RowTypeOfTable(t *testing.T) {
+	const schemaName = "My Schema"
+	config := &DataConfig{Tables: []string{"t"}}
+	pair := &Type{Schema: schemaName, Name: "pair", Kind: TypeKindComposite, Columns: []*TypeColumn{
+		{Name: "label", DataType: "text", Position: 1},
+		{Name: "r", DataType: `"My Schema".ref`, Position: 2},
+	}}
+	wrapped := &Type{Schema: schemaName, Name: "wrapped", Kind: TypeKindDomain, BaseType: `"My Schema".pair[]`}
+	build := func(valueType string, ignored bool) (*IR, *DataConfig) {
+		table := &Table{
+			Schema: schemaName,
+			Name:   "t",
+			Columns: []*Column{
+				{Name: "id", Position: 1, DataType: "integer"},
+				{Name: "value", Position: 2, DataType: valueType, IsNullable: true},
+			},
+			Constraints: primaryKey(&ConstraintColumn{Name: "id", Position: 1}),
+		}
+		schema := dataSchemaIR(schemaName, table, pair, wrapped)
+		dbSchema := schema.Schemas[schemaName]
+		dbSchema.Tables["ref"] = &Table{Schema: schemaName, Name: "ref"}
+		dbSchema.Views = map[string]*View{"Ref View": {Schema: schemaName, Name: "Ref View"}}
+		cfg := config
+		if ignored {
+			cfg = &DataConfig{Tables: []string{"t"}, IgnoreColumns: []string{"value"}}
+		}
+		return schema, cfg
+	}
+
+	for valueType, relation := range map[string]string{
+		`"My Schema".ref`:        `"My Schema".ref`,
+		`My Schema.ref`:          `My Schema.ref`,
+		`"My Schema".ref[]`:      `"My Schema".ref`,
+		`"My Schema"."Ref View"`: `"My Schema"."Ref View"`,
+		`"My Schema".pair`:       `"My Schema".ref`,
+		`"My Schema".wrapped`:    `"My Schema".ref`,
+		`"My Schema".t`:          `"My Schema".t`,
+	} {
+		schema, cfg := build(valueType, false)
+		err := ValidateDataTables(schema, schemaName, cfg)
+		want := `column "value" has type ` + valueType + `, which holds a row of ` + relation + `;`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("column of type %s: error = %v, want it to contain %q", valueType, err, want)
+		}
+	}
+	for _, valueType := range []string{`other.ref`, `ref`, `"My Schema".missing`, `text`} {
+		schema, cfg := build(valueType, false)
+		if err := ValidateDataTables(schema, schemaName, cfg); err != nil {
+			t.Errorf("column of type %s: unexpected error: %v", valueType, err)
+		}
+	}
+	// An ignored column is never read.
+	schema, cfg := build(`"My Schema".ref`, true)
+	if err := ValidateDataTables(schema, schemaName, cfg); err != nil {
+		t.Errorf("ignored column: unexpected error: %v", err)
+	}
+}
+
 // PostgreSQL does not let a type contain itself, but the IR is not checked for
 // it: following the types must end all the same.
 func TestValidateDataTables_TypeContainingItself(t *testing.T) {

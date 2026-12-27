@@ -394,6 +394,9 @@ func (ep *EmbeddedPostgres) ApplySchema(ctx context.Context, schema string, sql 
 	schemaAgnosticSQL := qualifyShadowedTypeReferences(sql, schema, ep.tempSchema, catalogTypes)
 	schemaAgnosticSQL = stripSchemaQualifications(schemaAgnosticSQL, schema)
 
+	// Keep the rows of INSERT statements in the temporary schema
+	schemaAgnosticSQL = qualifyInsertTargets(schemaAgnosticSQL, ep.tempSchema)
+
 	// Replace schema names in ALTER DEFAULT PRIVILEGES statements
 	// These use "IN SCHEMA <schema>" syntax which isn't handled by stripSchemaQualifications
 	schemaAgnosticSQL = replaceSchemaInDefaultPrivileges(schemaAgnosticSQL, schema, ep.tempSchema)

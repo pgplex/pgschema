@@ -250,6 +250,9 @@ func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql 
 	schemaAgnosticSQL := qualifyShadowedTypeReferences(sql, schema, ed.tempSchema, catalogTypes)
 	schemaAgnosticSQL = stripSchemaQualifications(schemaAgnosticSQL, schema)
 
+	// Keep the rows of INSERT statements in the temporary schema
+	schemaAgnosticSQL = qualifyInsertTargets(schemaAgnosticSQL, ed.tempSchema)
+
 	// Replace schema names in ALTER DEFAULT PRIVILEGES statements
 	// These use "IN SCHEMA <schema>" syntax which isn't handled by stripSchemaQualifications
 	schemaAgnosticSQL = replaceSchemaInDefaultPrivileges(schemaAgnosticSQL, schema, ed.tempSchema)
