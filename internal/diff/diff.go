@@ -2719,13 +2719,14 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 		return func(_ *ir.Type, attr *ir.TypeColumn) bool { return attributeStages[attr] == stage }
 	}
 	for {
-		// An inheritance child cannot precede its parent. addedTables lists
+		// An inheritance child or partition cannot precede its parent. addedTables lists
 		// parents before children, so one pass reaches every level.
 		for _, table := range d.addedTables {
 			key := table.Schema + "." + table.Name
 			for _, parent := range table.Inherits {
 				batches[key] = max(batches[key], batches[parent.Schema+"."+parent.Name])
 			}
+			batches[key] = max(batches[key], batches[partitionParentKey(table)])
 		}
 		var storageBatches map[string]int
 		attributeStages, storageBatches = planCompositeAttributeStages(d.modifiedTypes, attributeStage)

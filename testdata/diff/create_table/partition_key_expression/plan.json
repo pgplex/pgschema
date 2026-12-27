@@ -49,6 +49,12 @@
           "type": "table",
           "operation": "create",
           "path": "public.buckets"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS a_bucket PARTITION OF buckets FOR VALUES IN (0);",
+          "type": "table",
+          "operation": "create",
+          "path": "public.a_bucket"
         }
       ]
     }

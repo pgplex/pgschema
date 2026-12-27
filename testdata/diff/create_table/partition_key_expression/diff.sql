@@ -29,3 +29,5 @@ $$;
 CREATE TABLE IF NOT EXISTS buckets (
     id integer NOT NULL
 ) PARTITION BY LIST (bucket(id));
+
+CREATE TABLE IF NOT EXISTS a_bucket PARTITION OF buckets FOR VALUES IN (0);

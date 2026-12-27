@@ -66,6 +66,8 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 		CREATE INDEX images_gin ON images USING gin (image_name extensions.gin_trgm_ops);
 		CREATE INDEX images_gist ON images USING gist (image_name extensions.gist_trgm_ops);
 		CREATE FUNCTION get_attrs(p extensions.hstore) RETURNS extensions.hstore LANGUAGE sql AS $$ SELECT p $$;
+		CREATE FUNCTION extensions.bucket(id integer) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT id % 10 $$;
+		CREATE TABLE buckets (id integer NOT NULL) PARTITION BY LIST (extensions.bucket(id));
 		COMMENT ON FUNCTION get_attrs(extensions.hstore) IS 'qualified extension type';
 		REVOKE EXECUTE ON FUNCTION get_attrs(extensions.hstore) FROM PUBLIC;
 		GRANT EXECUTE ON FUNCTION get_attrs(extensions.hstore) TO extension_reader;
@@ -86,6 +88,7 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 		"image_name extensions.gist_trgm_ops",
 		"attrs extensions.hstore",
 		"history extensions.hstore[]",
+		"PARTITION BY LIST (extensions.bucket(id))",
 		"p extensions.hstore",
 		"RETURNS extensions.hstore",
 		"COMMENT ON FUNCTION get_attrs(extensions.hstore)",
@@ -99,6 +102,7 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `
 		DROP TABLE images;
+		DROP TABLE buckets;
 		DROP FUNCTION get_attrs(extensions.hstore);
 		DROP PROCEDURE set_attrs(extensions.hstore);
 		SET search_path TO public;

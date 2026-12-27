@@ -18,6 +18,9 @@ CREATE TABLE public.buckets (
     id integer NOT NULL
 ) PARTITION BY LIST (public.bucket(id));
 
+-- Has to wait for its parent, which waits for the function.
+CREATE TABLE public.a_bucket PARTITION OF public.buckets FOR VALUES IN (0);
+
 CREATE TABLE public.events (
     region integer NOT NULL,
     created_at timestamptz NOT NULL

@@ -1412,12 +1412,19 @@ SELECT
         WHEN 'h' THEN 'HASH'
         ELSE 'UNKNOWN'
     END AS partition_strategy,
-    -- The key can hold expressions, collations and operator classes, so take the part
-    -- between the parentheses of e.g. RANGE (region, lower(name) COLLATE "C")
-    substring(pg_get_partkeydef(c.oid) FROM '^[A-Z]+ \((.*)\)$') AS partition_key
+    k.partition_key
 FROM pg_partitioned_table pt
 JOIN pg_class c ON pt.partrelid = c.oid
 JOIN pg_namespace n ON c.relnamespace = n.oid
+LEFT JOIN LATERAL (
+    SELECT
+        -- Render with search_path set to the table's own schema so names from
+        -- other schemas are always qualified
+        set_config('search_path', quote_ident(n.nspname), true) AS dummy,
+        -- The key can hold expressions, collations and operator classes, so take the part
+        -- between the parentheses of e.g. RANGE (region, lower(name) COLLATE "C")
+        substring(pg_get_partkeydef(c.oid) FROM '^[A-Z]+ \((.*)\)$') AS partition_key
+) k ON true
 WHERE n.nspname = $1
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend dep
