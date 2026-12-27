@@ -3,6 +3,7 @@ package apply
 import (
 	"context"
 	"database/sql"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1695,4 +1696,111 @@ func TestApplyCommand_LostSessionFails(t *testing.T) {
 	err = conn.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'lost_session_items'").Scan(&created)
 	require.NoError(t, err)
 	assert.Zero(t, created, "table must not be created in public")
+}
+
+// captureStdout returns what fn prints to standard output.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	original := os.Stdout
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout = writer
+	printed := make(chan string)
+	go func() {
+		data, _ := io.ReadAll(reader)
+		printed <- string(data)
+	}()
+	func() {
+		defer func() {
+			os.Stdout = original
+			writer.Close()
+		}()
+		fn()
+	}()
+	return <-printed
+}
+
+// TestApplyCommand_PlanFileWithRowChanges applies a plan of row changes from
+// a plan file, as apply --plan does. The file has no source diffs, so what
+// apply shows before it asks for approval comes from the steps alone: it must
+// be what plan showed, the rows with their old and new values included.
+func TestApplyCommand_PlanFileWithRowChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	embeddedPG := testutil.SetupPostgres(t)
+	defer embeddedPG.Stop()
+	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
+	defer conn.Close()
+
+	_, err := conn.Exec(`
+		CREATE TABLE country (code text PRIMARY KEY, name text NOT NULL);
+		INSERT INTO country VALUES ('CI', 'Ivory Coast'), ('NZ', 'New Zealand');
+	`)
+	require.NoError(t, err)
+
+	tmpDir := t.TempDir()
+	schemaFile := filepath.Join(tmpDir, "schema.sql")
+	require.NoError(t, os.WriteFile(schemaFile, []byte(`
+		CREATE TABLE country (code text PRIMARY KEY, name text NOT NULL);
+		INSERT INTO country VALUES ('NZ', 'Aotearoa New Zealand'), ('FR', 'France');
+	`), 0644))
+	configFile := filepath.Join(tmpDir, "pgschema.toml")
+	require.NoError(t, os.WriteFile(configFile, []byte("[data]\ntables = ['country']\n"), 0644))
+
+	planConfig := &planCmd.PlanConfig{
+		Host: host, Port: port, DB: dbname, User: user, Password: password,
+		Schema: "public", File: schemaFile, ConfigFile: configFile, ApplicationName: "pgschema-test",
+	}
+	generatedPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
+	require.NoError(t, err, "should generate plan")
+	planned := generatedPlan.HumanColored(false)
+	require.Contains(t, planned, `  tables: 1 to modify
+  rows: 1 to add, 1 to modify, 1 to drop
+
+Tables:
+  ~ country
+    - CI (row)
+    + FR (row)
+    ~ NZ (row)
+        name: 'New Zealand' → 'Aotearoa New Zealand'
+
+`)
+
+	planJSON, err := generatedPlan.ToJSON()
+	require.NoError(t, err)
+	planFile := filepath.Join(tmpDir, "plan.json")
+	require.NoError(t, os.WriteFile(planFile, []byte(planJSON), 0644))
+	planData, err := os.ReadFile(planFile)
+	require.NoError(t, err)
+	loadedPlan, err := plan.FromJSON(planData)
+	require.NoError(t, err, "should load plan from JSON")
+	require.Empty(t, loadedPlan.SourceDiffs)
+
+	printed := captureStdout(t, func() {
+		err = ApplyMigration(&ApplyConfig{
+			Host: host, Port: port, DB: dbname, User: user, Password: password,
+			Schema: "public", Plan: loadedPlan, ConfigFile: configFile,
+			AutoApprove: true, NoColor: true, ApplicationName: "pgschema-test",
+		}, nil)
+	})
+	require.NoError(t, err, "apply from the plan file should succeed")
+	require.True(t, strings.HasPrefix(printed, planned), "apply should show the plan that plan showed.\nplan:\n%s\napply:\n%s", planned, printed)
+
+	rows, err := conn.Query("SELECT code || '=' || name FROM country ORDER BY code")
+	require.NoError(t, err)
+	defer rows.Close()
+	var countries []string
+	for rows.Next() {
+		var country string
+		require.NoError(t, rows.Scan(&country))
+		countries = append(countries, country)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []string{"FR=France", "NZ=Aotearoa New Zealand"}, countries)
+
+	nextPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
+	require.NoError(t, err)
+	require.False(t, nextPlan.HasAnyChanges(), "the next plan should be empty, got:\n%s", nextPlan.HumanColored(false))
 }

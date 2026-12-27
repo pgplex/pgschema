@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/pgplex/pgschema/internal/color"
@@ -46,6 +47,13 @@ type Step struct {
 	// summary lists a row from it alone, so that a plan read back from JSON
 	// shows the same rows as the plan that was written.
 	Row *diff.RowChange `json:"row,omitempty"`
+}
+
+// isRowChange reports whether the step changes a row. The type of the step
+// and its row details say so together: FromJSON rejects a plan file in which
+// a step has one without the other.
+func (s Step) isRowChange() bool {
+	return s.Type == diff.DiffTypeTableData.String() && s.Row != nil
 }
 
 // ExecutionGroup represents a group of steps that should be executed together
@@ -416,16 +424,44 @@ func FromJSON(jsonData []byte) (*Plan, error) {
 	if err := json.Unmarshal(jsonData, &plan); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal plan JSON: %w", err)
 	}
-	// The summary lists a row change from its row details. Without them the
-	// plan would change a row that it does not show.
-	for _, group := range plan.Groups {
-		for _, step := range group.Steps {
-			if step.Type == diff.DiffTypeTableData.String() && step.Row == nil {
-				return nil, fmt.Errorf("plan step %q changes a row but has no row details; generate the plan again with this version of pgschema", step.Path)
+	for g, group := range plan.Groups {
+		for i, step := range group.Steps {
+			if err := checkRowDetails(step); err != nil {
+				return nil, fmt.Errorf("plan file: step %d of group %d (%q) %w; generate the plan again with this version of pgschema", i+1, g+1, step.Path, err)
 			}
 		}
 	}
 	return &plan, nil
+}
+
+// checkRowDetails holds a step of a plan file to what the summary takes for
+// granted: a step is a row change by its type and by its row details at once
+// (see Step.isRowChange), and its row details name a table and an operation
+// that the summary has a line for. Otherwise the plan would change a row that
+// it does not show, or show a row under a step that changes none.
+//
+// That the row details say what the statement does is not checked: a plan
+// file is written by plan, and the SQL section shows every statement in full.
+func checkRowDetails(step Step) error {
+	if step.Type != diff.DiffTypeTableData.String() {
+		if step.Row != nil {
+			return fmt.Errorf("has row details but is not a row change")
+		}
+		return nil
+	}
+	if step.Row == nil {
+		return fmt.Errorf("changes a row but has no row details")
+	}
+	switch step.Operation {
+	case "create", "alter", "drop":
+	default:
+		return fmt.Errorf("changes a row with operation %q, which is not create, alter or drop", step.Operation)
+	}
+	// The key may be empty: the empty string is a key value like any other.
+	if step.Row.Table == "" {
+		return fmt.Errorf("changes a row but names no table")
+	}
+	return nil
 }
 
 // ========== PRIVATE METHODS ==========
@@ -769,10 +805,12 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 	tableOperations := make(map[string]string) // table_path -> operation
 	type subResource struct {
 		operation string
-		path      string // of a row, its key: what rows are sorted by
+		path      string
 		subType   string
 		source    diff.DiffSource
-		row       *diff.RowChange // set for a row change
+		// row is set for a row change, which has no path to be sorted by: it
+		// is listed after the schema changes of its table, by its key.
+		row *diff.RowChange
 	}
 	subResources := make(map[string][]subResource)
 
@@ -825,7 +863,6 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 		tableNames[tablePath] = step.Row.Table
 		subResources[tablePath] = append(subResources[tablePath], subResource{
 			operation: step.Operation,
-			path:      step.Row.Key,
 			subType:   step.Type,
 			row:       step.Row,
 		})
@@ -887,12 +924,20 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 
 		// Show sub-resources for this table
 		if subResourceList, exists := subResources[tablePath]; exists {
-			// Sort sub-resources by type then path
+			// Sort sub-resources by type then path, and the rows after them by
+			// key: the row statements run after the schema changes.
 			sort.Slice(subResourceList, func(i, j int) bool {
-				if subResourceList[i].subType != subResourceList[j].subType {
-					return subResourceList[i].subType < subResourceList[j].subType
+				a, b := subResourceList[i], subResourceList[j]
+				if (a.row != nil) != (b.row != nil) {
+					return a.row == nil
 				}
-				return subResourceList[i].path < subResourceList[j].path
+				if a.row != nil {
+					return a.row.Key < b.row.Key
+				}
+				if a.subType != b.subType {
+					return a.subType < b.subType
+				}
+				return a.path < b.path
 			})
 
 			for _, subRes := range subResourceList {
@@ -953,7 +998,7 @@ func (p *Plan) rowSteps() []Step {
 	var steps []Step
 	for _, group := range p.Groups {
 		for _, step := range group.Steps {
-			if step.Row != nil {
+			if step.isRowChange() {
 				steps = append(steps, step)
 			}
 		}
@@ -970,6 +1015,12 @@ func rowTablePath(row *diff.RowChange) string {
 // writeRowChange lists one row change under its table: the row by its key,
 // and under a modified row one line for each column that its UPDATE sets,
 // with the value the database has and the value that is written.
+//
+// A key, a column name and a value are data, and the old value is whatever
+// the database holds. They are printed with their control characters written
+// out (see visible), so that none of them can add lines to the listing or
+// send the terminal an escape sequence. The SQL section has the statements
+// as they run.
 func writeRowChange(summary *strings.Builder, c *color.Color, operation string, row *diff.RowChange) {
 	symbol := c.PlanSymbol("change")
 	switch operation {
@@ -978,28 +1029,112 @@ func writeRowChange(summary *strings.Builder, c *color.Color, operation string, 
 	case "drop":
 		symbol = c.PlanSymbol("destroy")
 	}
-	fmt.Fprintf(summary, "    %s %s (row)\n", symbol, row.Key)
+	fmt.Fprintf(summary, "    %s %s (row)\n", symbol, strings.Join(visible(row.Key), ""))
 	for _, change := range row.Changes {
-		// No value was read from the database: the plan adds the column, or
-		// its values were generated.
-		if change.Old == nil {
-			fmt.Fprintf(summary, "        %s: %s\n", change.Column, cutValue(change.New))
-			continue
+		column := strings.Join(visible(change.Column), "")
+		written := shownValue(change.New)
+		switch {
+		case change.Old == nil:
+			// No value was read from the database: the plan adds the column,
+			// or its values were generated.
+			fmt.Fprintf(summary, "        %s: %s\n", column, written)
+		case *change.Old == change.New:
+			// The plan writes the column for every row, as after a change of
+			// its type, and this row reads as it did.
+			fmt.Fprintf(summary, "        %s: %s (written again, same value)\n", column, written)
+		default:
+			line := fmt.Sprintf("        %s: %s → %s", column, shownValue(*change.Old), written)
+			if shownValue(*change.Old) == written {
+				// The two differ where they are no longer shown.
+				line += " (differs past what is shown)"
+			}
+			summary.WriteString(line + "\n")
 		}
-		fmt.Fprintf(summary, "        %s: %s → %s\n", change.Column, cutValue(*change.Old), cutValue(change.New))
 	}
 }
 
 // maxValueLength is the most characters of a value that a row change shows.
 const maxValueLength = 80
 
-// cutValue shortens the literal of a value to maxValueLength characters, the
-// last of them an ellipsis. The statement of the row has the whole value.
-func cutValue(literal string) string {
-	if utf8.RuneCountInString(literal) <= maxValueLength {
-		return literal
+// shownValue returns the literal of a value as a row change shows it: with
+// its control characters written out, and cut to maxValueLength characters
+// when it is longer, the last of them an ellipsis. The cut counts the
+// characters that are printed. It never falls inside a character that is
+// written out, nor between a character and the marks that combine with it,
+// so it can leave fewer characters than fit. The statement of the row has the
+// whole value.
+func shownValue(literal string) string {
+	pieces := visible(literal)
+	length := 0
+	for _, piece := range pieces {
+		length += utf8.RuneCountInString(piece)
 	}
-	return string([]rune(literal)[:maxValueLength-1]) + "…"
+	if length <= maxValueLength {
+		return strings.Join(pieces, "")
+	}
+	kept, length := 0, 0
+	for kept < len(pieces) && length+utf8.RuneCountInString(pieces[kept]) <= maxValueLength-1 {
+		length += utf8.RuneCountInString(pieces[kept])
+		kept++
+	}
+	for kept > 0 && kept < len(pieces) && isCombiningMark(pieces[kept]) {
+		kept--
+	}
+	return strings.Join(pieces[:kept], "") + "…"
+}
+
+// isCombiningMark reports whether a piece of visible is a mark that is drawn
+// together with the character before it, such as a combining accent.
+func isCombiningMark(piece string) bool {
+	r, _ := utf8.DecodeRuneInString(piece)
+	return unicode.Is(unicode.M, r)
+}
+
+// visible returns text as the listing prints it, one piece for each character
+// of the text. A character that would change how the lines around it are
+// read is written out instead:
+//
+//   - a line break, a carriage return and a tab as \n, \r and \t;
+//   - the other C0 control characters and DEL as \x1b, and so is a byte that
+//     is not UTF-8, which a terminal may take for a control character;
+//   - the C1 control characters, the line and paragraph separators and the
+//     characters that change the direction of text as \u202e.
+//
+// A backslash is left as it is. In the literal of a value that keeps the
+// written-out form apart from the text it stands for: a value that holds a
+// backslash is an escape string, E'...', with the backslash doubled. A key
+// or a column name that holds the two characters \n prints like one that
+// holds a line break.
+func visible(text string) []string {
+	pieces := make([]string, 0, len(text))
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			pieces = append(pieces, fmt.Sprintf(`\x%02x`, text[i]))
+		case r == '\n':
+			pieces = append(pieces, `\n`)
+		case r == '\r':
+			pieces = append(pieces, `\r`)
+		case r == '\t':
+			pieces = append(pieces, `\t`)
+		case r < 0x20 || r == 0x7f:
+			pieces = append(pieces, fmt.Sprintf(`\x%02x`, r))
+		case r >= 0x80 && r <= 0x9f, r == 0x2028, r == 0x2029, isBidiControl(r):
+			pieces = append(pieces, fmt.Sprintf(`\u%04x`, r))
+		default:
+			pieces = append(pieces, text[i:i+size])
+		}
+		i += size
+	}
+	return pieces
+}
+
+// isBidiControl reports whether a character changes the direction that the
+// text after it is drawn in, which can make a line read as something else
+// than it holds.
+func isBidiControl(r rune) bool {
+	return r == 0x061c || r == 0x200e || r == 0x200f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // writeViewChanges handles view-specific output with proper grouping

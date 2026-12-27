@@ -6,11 +6,11 @@ Summary by type:
 
 Tables:
   ~ country
+    + country_name_idx (index)
     + FR (row)
     ~ IL (row)
         name: 'Israel' → 'State of Israel'
     - XX (row)
-    + country_name_idx (index)
 
 SQL to be executed:
 --------------------------------------------------

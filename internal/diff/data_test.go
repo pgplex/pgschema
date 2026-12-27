@@ -1556,6 +1556,32 @@ func TestRowChangeOf(t *testing.T) {
 	require.Nil(t, RowChangeOf(Diff{Type: DiffTypeTableData, Path: "public.country.FR"}))
 }
 
+// The old value of a column is the one the database has under that name,
+// wherever the column is in a row of the database: the two states need not
+// have their columns in the same order, the database can have a column that
+// the schema files dropped, and the key need not come first.
+func TestRowChangeOf_ColumnsInAnotherOrder(t *testing.T) {
+	current := dataTestTable("country", textColumns("name", "gone", "rank", "code"), []string{"code"},
+		[]string{"New Zealand", "GONE", "10", "NZ"},
+	)
+	desired := dataTestTable("country", textColumns("code", "rank", "name"), []string{"code"},
+		[]string{"NZ", "20", "Aotearoa"},
+	)
+
+	diffs, err := diffTableData(map[string]*ir.Table{"public.country": current}, map[string]*ir.Table{"public.country": desired}, dataTypes{}, "public")
+	require.NoError(t, err)
+	collector := newDiffCollector()
+	generateDataSQL(diffs, "public", collector)
+	require.Len(t, collector.diffs, 1)
+	require.Equal(t, "UPDATE country SET rank = '20', name = 'Aotearoa' WHERE code = 'NZ';", collector.diffs[0].Statements[0].SQL)
+
+	literal := func(text string) *string { return &text }
+	require.Equal(t, &RowChange{Schema: "public", Table: "country", Key: "NZ", Changes: []ColumnChange{
+		{Column: "rank", Old: literal("'10'"), New: "'20'"},
+		{Column: "name", Old: literal("'New Zealand'"), New: "'Aotearoa'"},
+	}}, RowChangeOf(collector.diffs[0]))
+}
+
 // withSlugNamed is a table of the given name with a generated column, slug.
 func withSlugNamed(name string, rows ...[]string) *ir.Table {
 	expression := "lower(name)"

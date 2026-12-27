@@ -14,8 +14,8 @@ Tables:
         size: '(1,2)' → '(1,2,)'
         sizes: '{"(3,4)"}' → '{"(3,4,)"}'
     ~ 2 (row)
-        size: NULL → NULL
-        sizes: NULL → NULL
+        size: NULL (written again, same value)
+        sizes: NULL (written again, same value)
 
 SQL to be executed:
 --------------------------------------------------

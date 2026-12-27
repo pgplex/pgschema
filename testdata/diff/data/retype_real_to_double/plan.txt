@@ -8,11 +8,11 @@ Tables:
   ~ t_type
     ~ c (column)
     ~ 1 (row)
-        c: 1.1 → 1.1
+        c: 1.1 (written again, same value)
     ~ 2 (row)
-        c: NULL → NULL
+        c: NULL (written again, same value)
     ~ 3 (row)
-        c: 0.5 → 0.5
+        c: 0.5 (written again, same value)
 
 SQL to be executed:
 --------------------------------------------------
