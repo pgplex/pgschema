@@ -429,11 +429,29 @@ func splitDollarQuotedSegments(sql string) []dollarQuotedSegment {
 	return segments
 }
 
-// dollarQuoteTagRe matches a PostgreSQL dollar-quote tag at the start of the
-// text: $$ or $identifier$ where the identifier must start with a letter or
-// underscore (not a digit). This avoids false positives on $1, $2 etc.
-// parameter references.
-var dollarQuoteTagRe = regexp.MustCompile(`^\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
+// dollarQuoteTag returns the PostgreSQL dollar-quote tag at the start of text,
+// or "" when there is none: $$, or $name$ where the name starts with a letter,
+// an underscore or a byte >= 0x80 and continues with those and digits
+// (dolq_start and dolq_cont in scan.l). A name cannot start with a digit, so a
+// parameter reference such as $1 is no tag. Bytes are looked at one by one, as
+// the lexer does, so a tag need not be valid UTF-8.
+func dollarQuoteTag(text string) string {
+	if text == "" || text[0] != '$' {
+		return ""
+	}
+	for i := 1; i < len(text); i++ {
+		ch := text[i]
+		switch {
+		case ch == '$':
+			return text[:i+1]
+		case isIdentStart(rune(ch)) || ch >= 0x80:
+		case ch >= '0' && ch <= '9' && i > 1:
+		default:
+			return ""
+		}
+	}
+	return ""
+}
 
 // findDollarQuoteOpeningTag returns the [start, end) byte range of the first
 // dollar-quote tag in text that is outside string literals, double-quoted
@@ -461,7 +479,7 @@ func findDollarQuoteOpeningTag(text string) (start, end int) {
 		if isIdentChar(rune(ch)) || ch >= 0x80 {
 			inIdentifier := runStart >= 0 && (isIdentStart(rune(text[runStart])) || text[runStart] >= 0x80)
 			if ch == '$' && !inIdentifier {
-				if tag := dollarQuoteTagRe.FindString(text[i:]); tag != "" {
+				if tag := dollarQuoteTag(text[i:]); tag != "" {
 					return i, i + len(tag)
 				}
 			}

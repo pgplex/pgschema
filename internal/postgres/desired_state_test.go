@@ -1505,3 +1505,92 @@ func TestQualifyInsertTargets(t *testing.T) {
 		t.Errorf("without a temporary schema: got %s", got)
 	}
 }
+
+// A dollar-quote tag may hold any byte >= 0x80 (dolq_start and dolq_cont in
+// scan.l), so $é$...$é$ is a string. Read as code, its contents were rewritten,
+// and a quote inside it turned the strings after it into code.
+func TestSplitDollarQuotedSegments_NonASCIITag(t *testing.T) {
+	tests := []struct {
+		name     string
+		sql      string
+		segments []dollarQuotedSegment
+		stripped string // stripSchemaQualifications(sql, "public")
+	}{
+		{
+			name: "tag of one non-ASCII letter",
+			sql:  "INSERT INTO public.note VALUES (1, $é$see public.country$é$);",
+			segments: []dollarQuotedSegment{
+				{text: "INSERT INTO public.note VALUES (1, ", quoted: false},
+				{text: "$é$see public.country$é$", quoted: true},
+				{text: ");", quoted: false},
+			},
+			stripped: "INSERT INTO note VALUES (1, $é$see public.country$é$);",
+		},
+		{
+			name: "tag that starts and ends with a non-ASCII letter",
+			sql:  `SELECT $été$SELECT * FROM "public"."country"$été$, public.f();`,
+			segments: []dollarQuotedSegment{
+				{text: "SELECT ", quoted: false},
+				{text: `$été$SELECT * FROM "public"."country"$été$`, quoted: true},
+				{text: ", public.f();", quoted: false},
+			},
+			stripped: `SELECT $été$SELECT * FROM "public"."country"$été$, f();`,
+		},
+		{
+			name: "non-ASCII letter after an ASCII one, then digits",
+			sql:  "SELECT $aé1$public.x$aé1$;",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT ", quoted: false},
+				{text: "$aé1$public.x$aé1$", quoted: true},
+				{text: ";", quoted: false},
+			},
+			stripped: "SELECT $aé1$public.x$aé1$;",
+		},
+		{
+			name: "a quote inside the block leaves later strings alone",
+			sql:  "COMMENT ON TABLE public.country IS $é$it's$é$; INSERT INTO public.note VALUES (2, 'see public.country');",
+			segments: []dollarQuotedSegment{
+				{text: "COMMENT ON TABLE public.country IS ", quoted: false},
+				{text: "$é$it's$é$", quoted: true},
+				{text: "; INSERT INTO public.note VALUES (2, 'see public.country');", quoted: false},
+			},
+			stripped: "COMMENT ON TABLE country IS $é$it's$é$; INSERT INTO note VALUES (2, 'see public.country');",
+		},
+		{
+			name: "a byte that is not valid UTF-8",
+			sql:  "SELECT $\xff$public.x$\xff$, public.f();",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT ", quoted: false},
+				{text: "$\xff$public.x$\xff$", quoted: true},
+				{text: ", public.f();", quoted: false},
+			},
+			stripped: "SELECT $\xff$public.x$\xff$, f();",
+		},
+		{
+			name: "a $ that continues a non-ASCII identifier opens nothing",
+			sql:  "SELECT é$$ FROM public.t; SELECT 'public.x';",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT é$$ FROM public.t; SELECT 'public.x';", quoted: false},
+			},
+			stripped: "SELECT é$$ FROM t; SELECT 'public.x';",
+		},
+		{
+			name: "a tag may not start with a digit",
+			sql:  "SELECT $1é$ FROM public.t;",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT $1é$ FROM public.t;", quoted: false},
+			},
+			stripped: "SELECT $1é$ FROM t;",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := splitDollarQuotedSegments(tt.sql); !reflect.DeepEqual(got, tt.segments) {
+				t.Errorf("segments:\n got %+v\nwant %+v", got, tt.segments)
+			}
+			if got := stripSchemaQualifications(tt.sql, "public"); got != tt.stripped {
+				t.Errorf("stripped:\n got %q\nwant %q", got, tt.stripped)
+			}
+		})
+	}
+}
