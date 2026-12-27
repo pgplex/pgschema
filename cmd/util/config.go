@@ -137,6 +137,15 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 		return nil, fmt.Errorf("invalid %s: %w (see %s)", filePath, err, configDocsURL)
 	}
 
+	// Only an entry that names one table: a pattern under [data] lists the
+	// tables that [ignore] leaves. An entry that a "!" entry excludes again
+	// lists nothing.
+	for _, table := range config.Data.ExactTables() {
+		if config.Data.IsDataTable(table) && config.Ignore.ShouldIgnoreTable(table) {
+			return nil, fmt.Errorf("invalid %s: table %q is listed under [data] tables and matched by [ignore] tables; a table cannot be both managed and ignored (see %s)", filePath, table, configDocsURL)
+		}
+	}
+
 	logger.Get().Debug("loaded config file", "file", filePath)
 
 	return &config, nil

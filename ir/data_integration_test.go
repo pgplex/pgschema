@@ -2,6 +2,8 @@ package ir_test
 
 import (
 	"context"
+	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/pgplex/pgschema/ir"
@@ -16,7 +18,14 @@ func validateData(t *testing.T, statements string, config *ir.DataConfig) error 
 	execSQL(t, conn, statements)
 	schemaIR, err := inspectData(conn, "public", config)
 	require.NoError(t, err)
-	return ir.ValidateDataTables(schemaIR, "public", config)
+	return validateTables(schemaIR, "public", config)
+}
+
+// validateTables is ir.ValidateDataTables, stopping the shared server if it
+// panics.
+func validateTables(schemaIR *ir.IR, schema string, config *ir.DataConfig) error {
+	defer stopOnPanic()
+	return ir.ValidateDataTables(schemaIR, schema, config)
 }
 
 // listed is the [data] config that lists the tables and ignores no column.
@@ -133,6 +142,32 @@ ALTER TABLE a ADD FOREIGN KEY (c_id) REFERENCES c (id);
 			want:   []string{"foreign key cycle", `"a" -> "c" -> "b" -> "a"`},
 		},
 		{
+			// The search must start from every table: aaa, the first one, has
+			// no foreign key at all.
+			name: "foreign key cycle that the first listed table does not reach",
+			statements: `
+CREATE TABLE aaa (id integer PRIMARY KEY);
+CREATE TABLE m (id integer PRIMARY KEY, n_id integer);
+CREATE TABLE n (id integer PRIMARY KEY, m_id integer REFERENCES m (id));
+ALTER TABLE m ADD FOREIGN KEY (n_id) REFERENCES n (id);
+`,
+			config: listed("aaa", "m", "n"),
+			want:   []string{`under [data]: "m" -> "n" -> "m";`},
+		},
+		{
+			// a_b_id_fkey is followed first and ends at b, which is on no
+			// cycle and must not be named.
+			name: "foreign key cycle found after a dead end",
+			statements: `
+CREATE TABLE b (id integer PRIMARY KEY);
+CREATE TABLE a (id integer PRIMARY KEY, b_id integer REFERENCES b (id), c_id integer);
+CREATE TABLE c (id integer PRIMARY KEY, a_id integer REFERENCES a (id));
+ALTER TABLE a ADD FOREIGN KEY (c_id) REFERENCES c (id);
+`,
+			config: listed("a", "b", "c"),
+			want:   []string{`under [data]: "a" -> "c" -> "a";`},
+		},
+		{
 			name:       "ignore_columns names a primary key column",
 			statements: ignoreColumnsSQL,
 			config:     &ir.DataConfig{Tables: []string{"country"}, IgnoreColumns: []string{"code"}},
@@ -190,6 +225,12 @@ ALTER TABLE a ADD FOREIGN KEY (c_id) REFERENCES c (id);
 			want:       []string{`column "created_by" of table "country"`, "must be nullable or have a default"},
 		},
 		{
+			name:       "column ignored for one table is NOT NULL without a default",
+			statements: `CREATE TABLE country (code text PRIMARY KEY, created_by text NOT NULL);`,
+			config:     &ir.DataConfig{Tables: []string{"country"}, IgnoreColumns: []string{"country.created_by"}},
+			want:       []string{`column "created_by" of table "country"`, "must be nullable or have a default"},
+		},
+		{
 			name:       "primary key column defaults to a function",
 			statements: `CREATE TABLE token (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), label text);`,
 			config:     listed("token"),
@@ -237,11 +278,13 @@ CREATE TABLE tier (id positive_int PRIMARY KEY);
 		},
 		{
 			// An enum of another schema is not in the IR, so it cannot be told
-			// from any other type of that schema.
+			// from any other type of that schema. The enum of the same name in
+			// the inspected schema is another type.
 			name: "primary key column is an enum of another schema",
 			statements: `
 CREATE SCHEMA shared;
 CREATE TYPE shared.status AS ENUM ('on', 'off');
+CREATE TYPE status AS ENUM ('active', 'retired');
 CREATE TABLE switch (id shared.status PRIMARY KEY);
 `,
 			config: listed("switch"),
@@ -278,6 +321,16 @@ CREATE TABLE country (code text COLLATE key_order PRIMARY KEY);
 `,
 			config: listed("country"),
 			want:   []string{`table "country"`, `primary key column "code" has collation public.key_order`, `"C"`, `"POSIX"`},
+		},
+		{
+			// Not the built-in "C", which is in pg_catalog and has no prefix.
+			name: `primary key column has a user collation called "C"`,
+			statements: `
+CREATE COLLATION public."C" (locale = 'POSIX');
+CREATE TABLE country (code text COLLATE public."C" PRIMARY KEY);
+`,
+			config: listed("country"),
+			want:   []string{`primary key column "code" has collation public."C"`},
 		},
 	}
 	for _, tc := range cases {
@@ -316,12 +369,148 @@ func TestValidateDataTables_RejectsOIDAliasColumns(t *testing.T) {
 				config := listed(table)
 				schemaIR, err := inspectData(conn, "public", config)
 				require.NoError(t, err)
-				err = ir.ValidateDataTables(schemaIR, "public", config)
+				err = validateTables(schemaIR, "public", config)
 				require.ErrorContains(t, err, `table "`+table+`"`)
 				require.ErrorContains(t, err, `column "target" has type `+columnType)
 				require.ErrorContains(t, err, "[data]")
 			})
 		}
+	}
+}
+
+// regdatabase is new in PostgreSQL 19.
+func TestValidateDataTables_RejectsRegdatabaseColumn(t *testing.T) {
+	conn := dataDatabase(t)
+	var exists bool
+	require.NoError(t, conn.QueryRow(`SELECT to_regtype('regdatabase') IS NOT NULL`).Scan(&exists))
+	if !exists {
+		t.Skip("this PostgreSQL version has no regdatabase type")
+	}
+	execSQL(t, conn, `CREATE TABLE tenant (id integer PRIMARY KEY, target regdatabase, targets regdatabase[])`)
+
+	for _, ignored := range []string{"targets", "target"} {
+		config := &ir.DataConfig{Tables: []string{"tenant"}, IgnoreColumns: []string{ignored}}
+		schemaIR, err := inspectData(conn, "public", config)
+		require.NoError(t, err)
+		err = validateTables(schemaIR, "public", config)
+		require.ErrorContains(t, err, `table "tenant"`)
+		require.ErrorContains(t, err, `has type regdatabase`)
+	}
+}
+
+// An OID-alias type inside a domain, a composite or a range of the schema
+// prints the same database-dependent name, at any depth and through arrays.
+func TestValidateDataTables_RejectsWrappedOIDAliasColumns(t *testing.T) {
+	conn := dataDatabase(t)
+	execSQL(t, conn, `
+CREATE DOMAIN ref AS regclass;
+CREATE DOMAIN type_refs AS regtype[];
+CREATE DOMAIN "Ref.Alias" AS ref;
+CREATE TYPE pair AS (a regclass, b integer);
+CREATE TYPE type_pair AS (b integer, a regtype);
+CREATE TYPE nested AS (label text, pairs pair[], proc regproc);
+CREATE TYPE deep AS (label text, alias "Ref.Alias");
+CREATE TYPE ref_range AS RANGE (subtype = regclass);
+`)
+	cases := []struct {
+		table      string
+		columnType string
+		// irType is how the IR spells columnType.
+		irType string
+		alias  string
+	}{
+		{"w_domain", "ref", "public.ref", "regclass"},
+		{"w_domain_array", "ref[]", "public.ref[]", "regclass"},
+		{"w_domain_of_array", "type_refs", "public.type_refs", "regtype"},
+		{"w_domain_of_domain", `"Ref.Alias"`, `public."Ref.Alias"`, "regclass"},
+		{"w_composite", "pair", "public.pair", "regclass"},
+		{"w_composite_array", "type_pair[]", "public.type_pair[]", "regtype"},
+		{"w_composite_nested", "nested", "public.nested", "regclass"},
+		{"w_composite_of_domain", "deep[]", "public.deep[]", "regclass"},
+		{"w_range", "ref_range", "public.ref_range", "regclass"},
+	}
+	for _, tc := range cases {
+		execSQL(t, conn, "CREATE TABLE "+tc.table+" (id integer PRIMARY KEY, target "+tc.columnType+")")
+	}
+	for _, tc := range cases {
+		t.Run(tc.columnType, func(t *testing.T) {
+			config := listed(tc.table)
+			schemaIR, err := inspectData(conn, "public", config)
+			require.NoError(t, err)
+			err = validateTables(schemaIR, "public", config)
+			require.ErrorContains(t, err, `table "`+tc.table+`": column "target" has type `+tc.irType+`, which contains `+tc.alias+`;`)
+			require.ErrorContains(t, err, "[data]")
+
+			// Like a plain OID-alias column, it is fine once ignored.
+			config.IgnoreColumns = []string{"target"}
+			schemaIR, err = inspectData(conn, "public", config)
+			require.NoError(t, err)
+			require.NoError(t, validateTables(schemaIR, "public", config))
+		})
+	}
+}
+
+// Every type outside the short list is refused as a key, including the ones
+// that look harmless.
+func TestValidateDataTables_RejectsOtherKeyTypes(t *testing.T) {
+	// SQL type -> how the IR spells it.
+	types := map[string]string{
+		"name":      "name",
+		"timestamp": "timestamp",
+		"real":      "real",
+		"bytea":     "bytea",
+		"int4range": "int4range",
+		"integer[]": "integer[]",
+		"oid":       "oid",
+		"inet":      "inet",
+		"time":      "time",
+		"interval":  "interval",
+		"money":     "money",
+		"jsonb":     "jsonb",
+	}
+	conn := dataDatabase(t)
+	tables := map[string]string{}
+	for typeName := range types {
+		table := "key_" + strings.NewReplacer("[]", "_array").Replace(typeName)
+		tables[typeName] = table
+		execSQL(t, conn, "CREATE TABLE "+table+" (id "+typeName+" PRIMARY KEY)")
+	}
+	for typeName, irType := range types {
+		t.Run(typeName, func(t *testing.T) {
+			config := listed(tables[typeName])
+			schemaIR, err := inspectData(conn, "public", config)
+			require.NoError(t, err)
+			err = validateTables(schemaIR, "public", config)
+			require.ErrorContains(t, err, `table "`+tables[typeName]+`": primary key column "id" has type `+irType+`;`)
+			require.ErrorContains(t, err, supportedKeyTypes)
+		})
+	}
+}
+
+// The types of a schema whose name needs quoting are found as well: the
+// inspector spells them "My Schema".status.
+func TestValidateDataTables_SchemaNameThatNeedsQuoting(t *testing.T) {
+	for _, schema := range []string{"My Schema", "my-schema", `odd"name`} {
+		t.Run(schema, func(t *testing.T) {
+			conn := dataDatabase(t)
+			quoted := ir.QuoteIdentifier(schema)
+			execSQL(t, conn, "CREATE SCHEMA "+quoted+"; SET search_path = "+quoted+`;
+CREATE TYPE status AS ENUM ('active', 'retired');
+CREATE TABLE status_label (status status PRIMARY KEY, label text);
+CREATE DOMAIN ref AS regclass;
+CREATE TABLE audit (id integer PRIMARY KEY, target ref);
+`)
+			config := listed("status_label")
+			schemaIR, err := inspectData(conn, schema, config)
+			require.NoError(t, err)
+			require.NoError(t, validateTables(schemaIR, schema, config))
+
+			config = listed("audit")
+			schemaIR, err = inspectData(conn, schema, config)
+			require.NoError(t, err)
+			err = validateTables(schemaIR, schema, config)
+			require.ErrorContains(t, err, `table "audit": column "target" has type `+quoted+`.ref, which contains regclass;`)
+		})
 	}
 }
 
@@ -467,6 +656,48 @@ CREATE TABLE city (
 			config:     listed("account", "member"),
 		},
 		{
+			// tenant.category is another table than category.
+			name: "foreign key to a table of the same name in another schema",
+			statements: `
+CREATE SCHEMA tenant;
+CREATE TABLE tenant.category (id integer PRIMARY KEY);
+CREATE TABLE category (id integer PRIMARY KEY, parent_id integer REFERENCES tenant.category (id));
+`,
+			config: listed("category"),
+		},
+		{
+			// account references tenant.team, not the listed team.
+			name: "foreign keys that form a cycle only if the schema is left out",
+			statements: `
+CREATE SCHEMA tenant;
+CREATE TABLE tenant.team (id integer PRIMARY KEY);
+CREATE TABLE account (id integer PRIMARY KEY, team_id integer REFERENCES tenant.team (id));
+CREATE TABLE team (id integer PRIMARY KEY, account_id integer REFERENCES account (id));
+`,
+			config: listed("account", "team"),
+		},
+		{
+			// A wrapper type is looked into, and these hold no OID-alias type.
+			name: "columns of domain, composite and range types",
+			statements: `
+CREATE TYPE status AS ENUM ('active', 'retired');
+CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0);
+CREATE DOMAIN positive_ints AS positive_int[];
+CREATE TYPE money_amount AS (amount numeric(10, 2), currency text, status status);
+CREATE TYPE price_list AS (label text, prices money_amount[], stock positive_ints);
+CREATE TYPE stock_range AS RANGE (subtype = integer);
+CREATE TABLE product (
+    id integer PRIMARY KEY,
+    stock positive_ints,
+    price money_amount,
+    prices price_list[],
+    reorder stock_range,
+    relation oid
+);
+`,
+			config: listed("product"),
+		},
+		{
 			name: "tables that are not listed are not checked",
 			statements: partitionedSQL + inheritanceSQL + `
 CREATE TABLE category (id integer PRIMARY KEY, parent_id integer REFERENCES category (id));
@@ -518,54 +749,150 @@ func TestValidateDataTables_IgnoreColumnsWithoutListedTable(t *testing.T) {
 			if name == "schema is not in the IR" {
 				schema = "other"
 			}
-			err = ir.ValidateDataTables(schemaIR, schema, config)
+			err = validateTables(schemaIR, schema, config)
 			require.ErrorContains(t, err, `entry "updated_at" matches no column`)
 		})
 	}
 }
 
-// A table cannot be both listed under [data] and matched by [ignore]. The
-// ignored table never reaches the IR, so inspection itself reports it.
-func TestInspectData_ListedAndIgnored(t *testing.T) {
+// inspectIgnoring inspects the public schema with [ignore] and [data] configs.
+func inspectIgnoring(conn *sql.DB, ignore *ir.IgnoreConfig, config *ir.DataConfig) (*ir.IR, error) {
+	defer stopOnPanic()
+	inspector := ir.NewInspector(conn, ignore)
+	inspector.DataConfig = config
+	return inspector.BuildIR(context.Background(), "public")
+}
+
+// A pattern under [data] lists whatever [ignore] leaves. That a table listed
+// by name is not ignored as well is checked when pgschema.toml is loaded.
+func TestInspectData_IgnoredTableIsNotListed(t *testing.T) {
 	conn := dataDatabase(t)
 	execSQL(t, conn, countrySQL+`CREATE TABLE ref_color (id integer PRIMARY KEY);`)
 
-	inspect := func(ignored []string, config *ir.DataConfig) (*ir.IR, error) {
-		inspector := ir.NewInspector(conn, &ir.IgnoreConfig{Tables: ignored})
-		inspector.DataConfig = config
-		return inspector.BuildIR(context.Background(), "public")
-	}
+	config := listed("ref_*", "count*")
+	schemaIR, err := inspectIgnoring(conn, &ir.IgnoreConfig{Tables: []string{"country"}}, config)
+	require.NoError(t, err)
+	require.NoError(t, validateTables(schemaIR, "public", config))
 
-	for name, ignored := range map[string][]string{
-		"ignored by name":    {"country"},
-		"ignored by pattern": {"count*"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			schemaIR, err := inspect(ignored, listed("country"))
-			require.ErrorContains(t, err, `table "country"`)
-			require.ErrorContains(t, err, "cannot be both managed and ignored")
-			require.ErrorContains(t, err, "[data]")
-			require.ErrorContains(t, err, "[ignore]")
+	dbSchema, _ := schemaIR.GetSchema("public")
+	require.NotContains(t, dbSchema.Tables, "country")
+	require.True(t, dataTable(t, schemaIR, "public", "ref_color").DataManaged)
+}
+
+// [ignore] constraints must not hide a foreign key of or to a table listed
+// under [data]: the checks for self-references and cycles would not see it,
+// and neither would the ordering of row changes.
+func TestInspectData_IgnoredForeignKey(t *testing.T) {
+	conn := dataDatabase(t)
+	execSQL(t, conn, `
+CREATE TABLE category (id integer PRIMARY KEY, parent_id integer REFERENCES category (id));
+CREATE TABLE country (
+    code text PRIMARY KEY,
+    name text UNIQUE,
+    CONSTRAINT country_code_check CHECK (code <> ''),
+    CONSTRAINT country_code_name_key UNIQUE (code, name)
+);
+CREATE TABLE city (
+    id integer PRIMARY KEY,
+    country_code text,
+    country_name text,
+    CONSTRAINT city_country_fkey FOREIGN KEY (country_code, country_name) REFERENCES country (code, name)
+);
+CREATE TABLE users (id integer PRIMARY KEY);
+CREATE TABLE session (id integer PRIMARY KEY, user_id integer REFERENCES users (id));
+CREATE SCHEMA tenant;
+CREATE TABLE tenant.country (code text PRIMARY KEY);
+CREATE TABLE visit (id integer PRIMARY KEY, country_code text REFERENCES tenant.country (code));
+CREATE TABLE tmp_country (code text PRIMARY KEY, parent text REFERENCES tmp_country (code));
+CREATE TABLE event (id integer, country_code text REFERENCES country (code)) PARTITION BY RANGE (id);
+CREATE TABLE event_low PARTITION OF event FOR VALUES FROM (0) TO (100);
+`)
+
+	rejected := []struct {
+		name    string
+		ignore  *ir.IgnoreConfig
+		config  *ir.DataConfig
+		message string
+	}{
+		{
+			name:    "foreign key of a listed table to itself",
+			ignore:  &ir.IgnoreConfig{Constraints: []string{"category_parent_id_fkey"}},
+			config:  listed("category"),
+			message: `foreign key "category_parent_id_fkey" on table "category" cannot be ignored: table "category" is listed under [data] tables`,
+		},
+		{
+			name:    "both matched by patterns",
+			ignore:  &ir.IgnoreConfig{Constraints: []string{"*_fkey"}},
+			config:  listed("cat*"),
+			message: `foreign key "category_parent_id_fkey" on table "category" cannot be ignored: table "category" is listed under [data] tables`,
+		},
+		{
+			name:    "foreign key of a listed table to another table",
+			ignore:  &ir.IgnoreConfig{Constraints: []string{"city_country_fkey"}},
+			config:  listed("city"),
+			message: `foreign key "city_country_fkey" on table "city" cannot be ignored: table "city" is listed under [data] tables`,
+		},
+		{
+			name:    "foreign key of another table to a listed table",
+			ignore:  &ir.IgnoreConfig{Constraints: []string{"city_country_fkey"}},
+			config:  listed("country"),
+			message: `foreign key "city_country_fkey" on table "city" cannot be ignored: table "country" is listed under [data] tables`,
+		},
+		{
+			// The partitions hold copies of the foreign key under its name.
+			name:    "foreign key of a partitioned table to a listed table",
+			ignore:  &ir.IgnoreConfig{Constraints: []string{"event_country_code_fkey"}},
+			config:  listed("country"),
+			message: `foreign key "event_country_code_fkey" on table "event" cannot be ignored: table "country" is listed under [data] tables`,
+		},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			schemaIR, err := inspectIgnoring(conn, tc.ignore, tc.config)
+			require.ErrorContains(t, err, tc.message)
+			require.ErrorContains(t, err, "[ignore] constraints")
 			require.Nil(t, schemaIR)
 		})
 	}
 
-	// A pattern under [data] lists whatever is left after [ignore].
-	t.Run("listed by pattern", func(t *testing.T) {
-		config := listed("ref_*", "count*")
-		schemaIR, err := inspect([]string{"country"}, config)
-		require.NoError(t, err)
-		require.NoError(t, ir.ValidateDataTables(schemaIR, "public", config))
-
-		dbSchema, _ := schemaIR.GetSchema("public")
-		require.NotContains(t, dbSchema.Tables, "country")
-		require.True(t, dataTable(t, schemaIR, "public", "ref_color").DataManaged)
-	})
-
-	// Ignoring another table is no conflict.
-	t.Run("another table ignored", func(t *testing.T) {
-		schemaIR, err := inspect([]string{"ref_*"}, listed("country"))
-		require.NoError(t, err)
-		require.True(t, dataTable(t, schemaIR, "public", "country").DataManaged)
-	})
+	accepted := []struct {
+		name   string
+		ignore *ir.IgnoreConfig
+		config *ir.DataConfig
+	}{
+		{
+			name:   "foreign key between tables that are not listed",
+			ignore: &ir.IgnoreConfig{Constraints: []string{"session_user_id_fkey"}},
+			config: listed("country", "city"),
+		},
+		{
+			name:   "other constraints of a listed table",
+			ignore: &ir.IgnoreConfig{Constraints: []string{"country_code_check", "country_name_key"}},
+			config: listed("country", "city"),
+		},
+		{
+			// visit references tenant.country, not the listed country.
+			name:   "foreign key to a table of the same name in another schema",
+			ignore: &ir.IgnoreConfig{Constraints: []string{"visit_country_code_fkey"}},
+			config: listed("country"),
+		},
+		{
+			// The pattern does not list tmp_country: [ignore] takes it out.
+			name:   "foreign key of an ignored table that a pattern would list",
+			ignore: &ir.IgnoreConfig{Tables: []string{"tmp_*"}, Constraints: []string{"tmp_*"}},
+			config: listed("*", "!category", "!event*"),
+		},
+		{
+			name:   "no [data] config",
+			ignore: &ir.IgnoreConfig{Constraints: []string{"*_fkey"}},
+			config: nil,
+		},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			schemaIR, err := inspectIgnoring(conn, tc.ignore, tc.config)
+			require.NoError(t, err)
+			require.NoError(t, validateTables(schemaIR, "public", tc.config))
+		})
+	}
 }

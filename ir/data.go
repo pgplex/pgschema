@@ -357,10 +357,12 @@ const dataKeyTypesText = "smallint, integer, bigint, text, varchar, char, uuid, 
 
 // oidAliasTypes print the name of the object an OID refers to. The name depends
 // on the search_path and on the schema the object is in, which differs in the
-// plan database (see DataSessionSettings).
+// plan database (see DataSessionSettings); a role or a database need not exist
+// there at all. regdatabase is new in PostgreSQL 19.
 var oidAliasTypes = []string{
 	"regclass", "regtype", "regproc", "regprocedure", "regoper", "regoperator",
 	"regnamespace", "regrole", "regconfig", "regdictionary", "regcollation",
+	"regdatabase",
 }
 
 // ValidateDataTables checks that pgschema can manage the rows of every table
@@ -372,8 +374,10 @@ var oidAliasTypes = []string{
 // the current state in plan. A target database that breaks a rule is repaired
 // by a plan, and that plan could not be made.
 //
-// A table that is both listed by name and matched by [ignore] is not reported
-// here: it is not in the IR, so the inspector reports it (see buildTables).
+// What needs no database is checked when pgschema.toml is loaded: the syntax
+// of the entries, and that no table is both listed by name and ignored. A
+// foreign key hidden by [ignore] constraints is not in the IR, so the
+// inspector reports it (see ignoredForeignKeyError).
 func ValidateDataTables(schemaIR *IR, schemaName string, cfg *DataConfig) error {
 	if cfg == nil {
 		return nil
@@ -467,8 +471,12 @@ func validateDataTable(dbSchema *Schema, table *Table, cfg *DataConfig) error {
 		if column.IsGenerated {
 			continue
 		}
-		if slices.Contains(oidAliasTypes, strings.TrimSuffix(column.DataType, "[]")) {
-			return fmt.Errorf("table %q: column %q has type %s, whose text names an object differently from one database to another; add the column to [data] ignore_columns or remove the table from [data] tables", table.Name, column.Name, column.DataType)
+		if alias := oidAliasIn(dbSchema, column.DataType, map[*Type]bool{}); alias != "" {
+			contains := ""
+			if strings.TrimSuffix(column.DataType, "[]") != alias {
+				contains = ", which contains " + alias
+			}
+			return fmt.Errorf("table %q: column %q has type %s%s; the text of a %s value names an object differently from one database to another; add the column to [data] ignore_columns or remove the table from [data] tables", table.Name, column.Name, column.DataType, contains, alias)
 		}
 	}
 	return nil
@@ -486,7 +494,8 @@ func validateDataKeyColumn(dbSchema *Schema, table *Table, column *Column, cfg *
 	if column.DefaultValue != nil && nextvalSequenceName(*column.DefaultValue) == "" {
 		return fmt.Errorf("table %q: primary key column %q has a default, %s; under [data] the only default a primary key column may have is a sequence (serial or nextval) or an identity", table.Name, column.Name, *column.DefaultValue)
 	}
-	if !slices.Contains(dataKeyTypes, column.DataType) && !isEnumOfSchema(dbSchema, column.DataType) {
+	keyType := schemaType(dbSchema, column.DataType)
+	if !slices.Contains(dataKeyTypes, column.DataType) && (keyType == nil || keyType.Kind != TypeKindEnum) {
 		typeName := column.DataType
 		if typeName == "char" {
 			// The one-byte internal type. char(n) is spelled "character".
@@ -502,18 +511,83 @@ func validateDataKeyColumn(dbSchema *Schema, table *Table, column *Column, cfg *
 	return nil
 }
 
-// isEnumOfSchema reports whether dataType names an enum of the schema. The
-// inspector spells the type of an enum column schema.name, each part quoted as
-// quote_ident does. An enum of another schema is not in the IR and is not
-// recognized.
-func isEnumOfSchema(dbSchema *Schema, dataType string) bool {
-	qualifier := nextIdentifier(dataType)
-	name, qualified := strings.CutPrefix(dataType[len(qualifier):], ".")
-	if qualifier == "" || !qualified || name == "" || nextIdentifier(name) != name {
-		return false
+// schemaType returns the type of the inspected schema that dataType names, or
+// nil. A column of a user-defined type, an attribute of a composite and the
+// base of a domain are all spelled schema.name, the name quoted as quote_ident
+// does. The schema is spelled in one of two ways: quoted by quote_ident in an
+// inspected database, and never quoted in the desired state of plan, where
+// the temporary schema of the plan database was renamed to the target schema
+// as plain text ("My Schema".status and My Schema.status).
+//
+// A type of another schema is not in the IR and is not found, whatever it is.
+func schemaType(dbSchema *Schema, dataType string) *Type {
+	for _, schemaName := range []string{dbSchema.Name, `"` + strings.ReplaceAll(dbSchema.Name, `"`, `""`) + `"`} {
+		name, qualified := strings.CutPrefix(dataType, schemaName+".")
+		if !qualified || name == "" || nextIdentifier(name) != name {
+			continue
+		}
+		if found, ok := dbSchema.Types[unquoteIdentifier(name)]; ok {
+			return found
+		}
 	}
-	enum, ok := dbSchema.Types[unquoteIdentifier(name)]
-	return ok && enum.Kind == TypeKindEnum && enum.Schema == unquoteIdentifier(qualifier)
+	return nil
+}
+
+// oidAliasIn returns the OID-alias type that a value of dataType holds, or ""
+// when it holds none. It looks through arrays and into the domains, composites
+// and ranges of the inspected schema, to any depth. visited holds the types
+// already looked into, so that a type that contains itself ends the search.
+//
+// Known limitation: a wrapper type of another schema is not in the IR (see
+// schemaType), and neither is a multirange, so an OID-alias type inside one of
+// those is not detected.
+func oidAliasIn(dbSchema *Schema, dataType string, visited map[*Type]bool) string {
+	element := strings.TrimSuffix(dataType, "[]")
+	if slices.Contains(oidAliasTypes, element) {
+		return element
+	}
+	wrapper := schemaType(dbSchema, element)
+	if wrapper == nil || visited[wrapper] {
+		return ""
+	}
+	visited[wrapper] = true
+	switch wrapper.Kind {
+	case TypeKindDomain:
+		return oidAliasIn(dbSchema, wrapper.BaseType, visited)
+	case TypeKindRange:
+		return oidAliasIn(dbSchema, wrapper.Subtype, visited)
+	case TypeKindComposite:
+		for _, attribute := range wrapper.Columns {
+			if alias := oidAliasIn(dbSchema, attribute.DataType, visited); alias != "" {
+				return alias
+			}
+		}
+	}
+	return ""
+}
+
+// ignoredForeignKeyError returns the error for a foreign key that [ignore]
+// constraints matches while its table, or the table of the same schema it
+// references, has its rows managed. An ignored constraint is not in the IR:
+// the checks for self-references and cycles would not see the foreign key,
+// and row changes could not be ordered by it.
+func (i *Inspector) ignoredForeignKeyError(schemaName, tableName, constraintName, referencedSchema, referencedTable string) error {
+	listed := ""
+	switch {
+	case i.managesRowsOf(tableName):
+		listed = tableName
+	case referencedSchema == schemaName && i.managesRowsOf(referencedTable):
+		listed = referencedTable
+	default:
+		return nil
+	}
+	return fmt.Errorf("foreign key %q on table %q cannot be ignored: table %q is listed under [data] tables, and pgschema orders the row changes of such a table by its foreign keys; change [ignore] constraints so that it no longer matches %q", constraintName, tableName, listed, constraintName)
+}
+
+// managesRowsOf reports whether the rows of the table are managed: it is
+// listed under [data] and not taken out again by [ignore] tables.
+func (i *Inspector) managesRowsOf(table string) bool {
+	return i.DataConfig.IsDataTable(table) && !i.ignoreConfig.ShouldIgnoreTable(table)
 }
 
 // ignoreColumnsEntryNamesAny reports whether an ignore_columns entry names a

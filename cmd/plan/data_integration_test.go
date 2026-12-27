@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/internal/plan"
+	"github.com/pgplex/pgschema/ir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,11 +14,19 @@ import (
 // from targetSQL, with the given pgschema.toml.
 func planWithDataConfig(t *testing.T, targetSQL, desiredSQL, projectConfig string) (*plan.Plan, error) {
 	t.Helper()
+	return planSchemaWithDataConfig(t, "public", targetSQL, desiredSQL, projectConfig)
+}
+
+// planSchemaWithDataConfig is planWithDataConfig for a schema other than
+// public. targetSQL runs with that schema, already created, as search_path.
+func planSchemaWithDataConfig(t *testing.T, schema, targetSQL, desiredSQL, projectConfig string) (*plan.Plan, error) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
 	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
-	_, err := conn.Exec(targetSQL)
+	quoted := ir.QuoteIdentifier(schema)
+	_, err := conn.Exec("CREATE SCHEMA IF NOT EXISTS " + quoted + "; SET search_path = " + quoted + "; " + targetSQL)
 	require.NoError(t, err)
 	_, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 
@@ -29,7 +38,7 @@ func planWithDataConfig(t *testing.T, targetSQL, desiredSQL, projectConfig strin
 
 	config := &PlanConfig{
 		Host: host, Port: port, DB: dbname, User: user, Password: password,
-		Schema: "public", File: schemaFile, ConfigFile: configFile, ApplicationName: "pgschema-test",
+		Schema: schema, File: schemaFile, ConfigFile: configFile, ApplicationName: "pgschema-test",
 		PlanDBHost: planHost, PlanDBPort: planPort, PlanDBDatabase: planDatabase,
 		PlanDBUser: planUser, PlanDBPassword: planPassword,
 	}
@@ -76,10 +85,53 @@ CREATE TABLE color (id serial PRIMARY KEY, name text);
 }
 
 // A table listed by name under [data] and matched by [ignore] is a
-// contradiction in pgschema.toml, reported whichever database shows it first.
+// contradiction in pgschema.toml, reported when the file is loaded: before
+// any database is inspected, and whether or not the table exists.
 func TestPlan_RejectsDataTableThatIsIgnored(t *testing.T) {
 	const country = `CREATE TABLE country (code text PRIMARY KEY, name text);`
-	_, err := planWithDataConfig(t, country, country, "[data]\ntables = ['country']\n\n[ignore]\ntables = ['count*']\n")
-	require.ErrorContains(t, err, `table "country" is listed under [data] tables and matched by [ignore] tables`)
-	require.ErrorContains(t, err, "cannot be both managed and ignored")
+	for name, statements := range map[string]string{
+		"table exists":         country,
+		"table does not exist": ``,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := planWithDataConfig(t, statements, statements, "[data]\ntables = ['country']\n\n[ignore]\ntables = ['count*']\n")
+			require.ErrorContains(t, err, `table "country" is listed under [data] tables and matched by [ignore] tables`)
+			require.ErrorContains(t, err, "cannot be both managed and ignored")
+			require.NotContains(t, err.Error(), "failed to")
+		})
+	}
+}
+
+// The types of the desired state are spelled with the target schema in place
+// of the plan database's temporary one, and without quotes even when the name
+// needs them. An enum key is still recognized, and an OID-alias type inside a
+// domain is still found.
+func TestPlan_DataTableTypesInSchemaThatNeedsQuoting(t *testing.T) {
+	const lookups = `
+CREATE TYPE status AS ENUM ('active', 'retired');
+CREATE TABLE status_label (status status PRIMARY KEY, label text);
+`
+	const audit = `
+CREATE DOMAIN ref AS regclass;
+CREATE TABLE audit (id integer PRIMARY KEY, target ref);
+`
+	const projectConfig = "[data]\ntables = ['status_label', 'audit']\n"
+	for _, schema := range []string{"My Schema", "my-schema"} {
+		t.Run(schema, func(t *testing.T) {
+			migration, err := planSchemaWithDataConfig(t, schema, ``, lookups, projectConfig)
+			require.NoError(t, err)
+			require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "CREATE TABLE IF NOT EXISTS status_label")
+
+			_, err = planSchemaWithDataConfig(t, schema, lookups, lookups+audit, projectConfig)
+			require.ErrorContains(t, err, `table "audit": column "target" has type `)
+			require.ErrorContains(t, err, `.ref, which contains regclass;`)
+		})
+	}
+}
+
+// [ignore] constraints cannot hide a foreign key of a [data] table.
+func TestPlan_RejectsIgnoredForeignKeyOfDataTable(t *testing.T) {
+	const category = `CREATE TABLE category (id integer PRIMARY KEY, parent_id integer REFERENCES category (id));`
+	_, err := planWithDataConfig(t, ``, category, "[data]\ntables = ['category']\n\n[ignore]\nconstraints = ['category_parent_id_fkey']\n")
+	require.ErrorContains(t, err, `foreign key "category_parent_id_fkey" on table "category" cannot be ignored`)
 }

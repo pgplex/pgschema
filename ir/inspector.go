@@ -460,11 +460,6 @@ func (i *Inspector) buildTables(ctx context.Context, schema *IR, targetSchema st
 
 		// Check if table should be ignored
 		if i.ignoreConfig != nil && i.ignoreConfig.ShouldIgnoreTable(tableName) {
-			// Reported here because the table never reaches the IR. Only a
-			// table listed by name: a pattern lists what [ignore] leaves.
-			if slices.Contains(i.DataConfig.ExactTables(), tableName) {
-				return fmt.Errorf("table %q is listed under [data] tables and matched by [ignore] tables; a table cannot be both managed and ignored", tableName)
-			}
 			continue
 		}
 
@@ -696,6 +691,11 @@ func (i *Inspector) buildConstraints(ctx context.Context, schema *IR, targetSche
 
 		// Skip ignored constraints early; they would be discarded anyway.
 		if i.ignoreConfig != nil && i.ignoreConfig.ShouldIgnoreConstraint(constraintName) {
+			if constraint.ConstraintType.String == "FOREIGN KEY" {
+				if err := i.ignoredForeignKeyError(schemaName, tableName, constraintName, constraint.ForeignTableSchema.String, constraint.ForeignTableName.String); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 

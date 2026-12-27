@@ -212,6 +212,55 @@ func TestLoadConfig_InvalidData(t *testing.T) {
 	}
 }
 
+// A table listed by name under [data] must not be matched by [ignore] tables.
+// It is a contradiction in the file itself, so it is found when the file is
+// loaded, whatever tables a database has.
+func TestLoadConfig_DataTableIgnored(t *testing.T) {
+	rejected := map[string]string{
+		"ignored by name":    "[data]\ntables = ['country']\n\n[ignore]\ntables = ['country']\n",
+		"ignored by pattern": "[data]\ntables = ['ref_*', 'country']\n\n[ignore]\ntables = ['count*']\n",
+	}
+	for name, content := range rejected {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, content)
+			config, err := LoadConfig(path)
+			if err == nil {
+				t.Fatal("LoadConfig() should return error for a table that is listed and ignored")
+			}
+			for _, want := range []string{path, `table "country"`, "[data] tables", "[ignore] tables", "cannot be both managed and ignored"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should mention %q", err.Error(), want)
+				}
+			}
+			if config != nil {
+				t.Error("LoadConfig() should return nil config")
+			}
+		})
+	}
+
+	accepted := map[string]string{
+		// A pattern lists whatever [ignore] leaves.
+		"listed by pattern": "[data]\ntables = ['count*']\n\n[ignore]\ntables = ['country']\n",
+		// The "!" entry takes the table out of [data] again.
+		"listed and excluded":   "[data]\ntables = ['country', '!country']\n\n[ignore]\ntables = ['country']\n",
+		"excluded by a pattern": "[data]\ntables = ['country', '!count*']\n\n[ignore]\ntables = ['country']\n",
+		// The "!" entry takes the table out of [ignore] again.
+		"not ignored after all": "[data]\ntables = ['country']\n\n[ignore]\ntables = ['count*', '!country']\n",
+		"another table ignored": "[data]\ntables = ['country']\n\n[ignore]\ntables = ['temp_*']\n",
+		// [ignore] views is about views, not tables.
+		"view of that name ignored": "[data]\ntables = ['country']\n\n[ignore]\nviews = ['country']\n",
+		"no ignore table":           "[data]\ntables = ['country']\n",
+		"no data table":             "[ignore]\ntables = ['country']\n",
+	}
+	for name, content := range accepted {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadConfig(writeConfig(t, content)); err != nil {
+				t.Errorf("LoadConfig() error = %v", err)
+			}
+		})
+	}
+}
+
 func TestLoadConfig_InvalidTOML(t *testing.T) {
 	path := writeConfig(t, `[ignore
 tables = ["temp_*"  # Missing closing brackets

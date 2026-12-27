@@ -38,8 +38,20 @@ func execSQL(t *testing.T, conn *sql.DB, statement string) {
 	require.NoError(t, err)
 }
 
+// stopOnPanic stops the shared server when the code under test panics. A panic
+// ends the test binary before TestMain gets to stop the server, which would
+// then keep running. Defer it directly around the call: it cannot catch a
+// panic on another goroutine.
+func stopOnPanic() {
+	if r := recover(); r != nil {
+		dataPostgres.Stop()
+		panic(r)
+	}
+}
+
 // inspectData inspects a schema with the given [data] config.
 func inspectData(conn *sql.DB, schema string, config *ir.DataConfig) (*ir.IR, error) {
+	defer stopOnPanic()
 	inspector := ir.NewInspector(conn, nil)
 	inspector.DataConfig = config
 	return inspector.BuildIR(context.Background(), schema)
