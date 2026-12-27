@@ -143,6 +143,10 @@ func stripSchemaQualificationsPreservingStrings(text string, schemaName string) 
 // or e'...') a backslash also escapes the character after it, so a backslash
 // and a quote do not end the string. In an ordinary string a backslash is an
 // ordinary character, as it is with standard_conforming_strings on.
+//
+// A double-quoted identifier is code and is passed to fn. A quote or a comment
+// marker inside it ("driver's license", "a--b") does not start a string or a
+// comment.
 func mapCodePreservingStrings(text string, fn func(string) string) string {
 	var result strings.Builder
 	result.Grow(len(text))
@@ -163,17 +167,46 @@ func mapCodePreservingStrings(text string, fn func(string) string) string {
 	}
 
 	for i < len(text) {
-		ch := text[i]
-
-		// Start of single-quoted string literal
-		if ch == '\'' {
+		if text[i] == '"' {
+			i = skipQuotedIdentifier(text, i)
+			continue
+		}
+		if end := skipStringOrComment(text, i); end > i {
 			flushCode(i)
-			// E'...' is an escape string unless the E ends a longer identifier
-			// (bytes >= 0x80 are identifier characters too).
-			escapeString := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') &&
-				(i < 2 || !(isIdentChar(rune(text[i-2])) || text[i-2] >= 0x80))
+			i = end
+			flushLiteral(i)
+			continue
+		}
+		i++
+	}
+	// Remaining text is code
+	flushCode(i)
+	return result.String()
+}
+
+// skipStringOrComment returns the index just past the single-quoted string
+// literal or SQL comment that starts at text[i], or i when none starts there.
+// A string or block comment that is not closed runs to the end of text.
+//
+// These follow PostgreSQL's lexer (scan.l), because a span read wrongly here
+// shifts every quote after it, to the end of the text:
+//   - a string goes on after its closing quote when the next quote is on a later
+//     line ('a'<newline>'b' is one literal), and an escape string stays one;
+//   - a line comment ends at a line feed or a carriage return;
+//   - block comments nest.
+func skipStringOrComment(text string, i int) int {
+	ch := text[i]
+
+	// Start of single-quoted string literal
+	if ch == '\'' {
+		// E'...' is an escape string unless the E ends a longer identifier
+		// (bytes >= 0x80 are identifier characters too).
+		escapeString := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') &&
+			(i < 2 || !(isIdentChar(rune(text[i-2])) || text[i-2] >= 0x80))
+		for {
 			i++ // skip opening quote
-			for i < len(text) {
+			closed := false
+			for i < len(text) && !closed {
 				if escapeString && text[i] == '\\' {
 					i = min(i+2, len(text)) // skip the backslash and the character it escapes
 				} else if text[i] == '\'' {
@@ -181,50 +214,94 @@ func mapCodePreservingStrings(text string, fn func(string) string) string {
 						i += 2 // skip escaped ''
 					} else {
 						i++ // skip closing quote
-						break
+						closed = true
 					}
 				} else {
 					i++
 				}
 			}
-			flushLiteral(i)
-			continue
+			next := stringContinuation(text, i)
+			if !closed || next == -1 {
+				return i
+			}
+			i = next
 		}
+	}
 
-		// Start of line comment (--)
-		if ch == '-' && i+1 < len(text) && text[i+1] == '-' {
-			flushCode(i)
-			i += 2
-			for i < len(text) && text[i] != '\n' {
+	// Start of line comment (--)
+	if ch == '-' && i+1 < len(text) && text[i+1] == '-' {
+		i = lineCommentEnd(text, i)
+		if i < len(text) {
+			i++ // skip the newline
+		}
+		return i
+	}
+
+	// Start of block comment (/* ... */)
+	if ch == '/' && i+1 < len(text) && text[i+1] == '*' {
+		i += 2
+		for depth := 1; i < len(text) && depth > 0; {
+			switch {
+			case text[i] == '/' && i+1 < len(text) && text[i+1] == '*':
+				depth++
+				i += 2
+			case text[i] == '*' && i+1 < len(text) && text[i+1] == '/':
+				depth--
+				i += 2
+			default:
 				i++
 			}
-			if i < len(text) {
-				i++ // skip the newline
-			}
-			flushLiteral(i)
-			continue
 		}
+		return i
+	}
 
-		// Start of block comment (/* ... */)
-		if ch == '/' && i+1 < len(text) && text[i+1] == '*' {
-			flushCode(i)
-			i += 2
-			for i < len(text) {
-				if text[i] == '*' && i+1 < len(text) && text[i+1] == '/' {
-					i += 2
-					break
-				}
-				i++
-			}
-			flushLiteral(i)
-			continue
-		}
+	return i
+}
 
+// lineCommentEnd returns the index of the line feed or carriage return that
+// ends the line comment starting at text[i], or len(text).
+func lineCommentEnd(text string, i int) int {
+	for i < len(text) && text[i] != '\n' && text[i] != '\r' {
 		i++
 	}
-	// Remaining text is code
-	flushCode(i)
-	return result.String()
+	return i
+}
+
+// stringContinuation returns the index of the quote that continues a string
+// literal whose closing quote is just before text[i], or -1 when the literal
+// ends there. Between the two quotes there may be whitespace and line comments
+// only, with at least one line break (quotecontinue in scan.l).
+func stringContinuation(text string, i int) int {
+	newline := false
+	for i < len(text) {
+		switch ch := text[i]; {
+		case ch == '\n' || ch == '\r':
+			newline = true
+			i++
+		case ch == ' ' || ch == '\t' || ch == '\f' || ch == '\v':
+			i++
+		case ch == '-' && i+1 < len(text) && text[i+1] == '-':
+			i = lineCommentEnd(text, i)
+		case ch == '\'' && newline:
+			return i
+		default:
+			return -1
+		}
+	}
+	return -1
+}
+
+// skipQuotedIdentifier returns the index just past the double-quoted identifier
+// that starts at text[i]. One that is not closed runs to the end of text.
+//
+// A quote inside a quoted identifier is written as two quotes. They close one
+// quoted span and open the next, so the identifier simply ends at the next quote.
+func skipQuotedIdentifier(text string, i int) int {
+	closing := strings.IndexByte(text[i+1:], '"')
+	if closing == -1 {
+		return len(text)
+	}
+	return i + closing + 2
 }
 
 // qualifyShadowedTypeReferences points target-schema qualifiers of the objects
@@ -305,26 +382,25 @@ type dollarQuotedSegment struct {
 // splitDollarQuotedSegments splits SQL text into segments that are either inside or outside
 // dollar-quoted blocks ($$...$$, $tag$...$tag$, etc.). This allows callers to process
 // only the non-quoted parts while preserving function/procedure bodies verbatim.
-// dollarQuoteRe matches PostgreSQL dollar-quote tags: $$ or $identifier$ where the
-// identifier must start with a letter or underscore (not a digit). This avoids
-// false positives on $1, $2 etc. parameter references.
-var dollarQuoteRe = regexp.MustCompile(`\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
-
+//
+// A tag opens a block only in code: inside a string literal, a double-quoted
+// identifier or a comment it is ordinary text ('costs $$', "a $$ b", -- $$).
+// A $ that continues an identifier (my$col$name, a$$) is part of its name.
 func splitDollarQuotedSegments(sql string) []dollarQuotedSegment {
 	var segments []dollarQuotedSegment
 
 	pos := 0
 	for pos < len(sql) {
 		// Find the next dollar-quote opening tag
-		loc := dollarQuoteRe.FindStringIndex(sql[pos:])
-		if loc == nil {
+		tagStart, tagEnd := findDollarQuoteOpeningTag(sql[pos:])
+		if tagStart == -1 {
 			// No more dollar quotes — rest is unquoted
 			segments = append(segments, dollarQuotedSegment{text: sql[pos:], quoted: false})
 			break
 		}
 
-		openStart := pos + loc[0]
-		openEnd := pos + loc[1]
+		openStart := pos + tagStart
+		openEnd := pos + tagEnd
 		tag := sql[openStart:openEnd]
 
 		// Add the unquoted segment before this tag
@@ -345,6 +421,60 @@ func splitDollarQuotedSegments(sql string) []dollarQuotedSegment {
 		}
 	}
 	return segments
+}
+
+// dollarQuoteTagRe matches a PostgreSQL dollar-quote tag at the start of the
+// text: $$ or $identifier$ where the identifier must start with a letter or
+// underscore (not a digit). This avoids false positives on $1, $2 etc.
+// parameter references.
+var dollarQuoteTagRe = regexp.MustCompile(`^\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
+
+// findDollarQuoteOpeningTag returns the [start, end) byte range of the first
+// dollar-quote tag in text that is outside string literals, double-quoted
+// identifiers and comments, or -1, -1 when there is none. Strings, quoted
+// identifiers and comments follow the rules of mapCodePreservingStrings.
+//
+// A $ that continues an unquoted identifier starts no tag. In PostgreSQL's
+// lexer (ident_start and ident_cont in scan.l) an identifier starts with a
+// letter, an underscore or a byte >= 0x80 and continues with those, digits and
+// $. A run of such characters is an identifier only if its first one may start
+// it: a$$ and my$col are identifiers, while in $1$$ and 1$$ a parameter or a
+// number ends before the $.
+//
+// Only text itself is looked at, so a tag at its very start opens a block
+// whatever came before text.
+//
+// Limitation: a number whose exponent follows a bare decimal point (1.e5$$) is
+// taken for the identifier e5$$.
+func findDollarQuoteOpeningTag(text string) (start, end int) {
+	// runStart is where the run of identifier characters that text[i-1] ends
+	// began, or -1 when text[i-1] is not one.
+	runStart := -1
+	for i := 0; i < len(text); {
+		ch := text[i]
+		if isIdentChar(rune(ch)) || ch >= 0x80 {
+			inIdentifier := runStart >= 0 && (isIdentStart(rune(text[runStart])) || text[runStart] >= 0x80)
+			if ch == '$' && !inIdentifier {
+				if tag := dollarQuoteTagRe.FindString(text[i:]); tag != "" {
+					return i, i + len(tag)
+				}
+			}
+			if runStart == -1 {
+				runStart = i
+			}
+			i++
+			continue
+		}
+		runStart = -1
+		if ch == '"' {
+			i = skipQuotedIdentifier(text, i)
+		} else if next := skipStringOrComment(text, i); next > i {
+			i = next
+		} else {
+			i++
+		}
+	}
+	return -1, -1
 }
 
 // schemaRegexes holds compiled regexes for a specific schema name, avoiding
@@ -514,12 +644,19 @@ func qualifyFunctionBodiesWithTempSchema(sql, schemaName, tempSchema string, obj
 // This handles both = and TO syntax, quoted and unquoted schema names (case-insensitive),
 // and preserves other schemas in the comma-separated list.
 //
+// Outside dollar-quoted blocks only code is rewritten: string literals and comments
+// are left alone, so data that happens to hold these words is not changed. That
+// includes a function body written as a string literal (AS 'begin ... end'), which
+// stripSchemaQualifications leaves alone as well. A string literal in the list
+// itself (SET search_path = 'a', public) is kept and the schemas around it are
+// still replaced; a comment counts as whitespace.
+//
 // Limitations:
-//   - Like stripSchemaQualifications and replaceSchemaInDefaultPrivileges, this function
-//     operates on the raw SQL string without dollar-quote awareness. A SET search_path
-//     inside a $$-quoted function body (e.g., dynamic SQL) would also be rewritten. In
-//     practice this is not an issue because such usage is extremely rare, and the round-trip
-//     through database inspection and normalizeSchemaNames restores the original schema name.
+//   - A dollar-quoted block is rewritten whole, its strings and comments included, so
+//     a SET search_path inside a $$-quoted function body (e.g., dynamic SQL) is also
+//     rewritten. In practice this is not an issue because such usage is extremely rare,
+//     and the round-trip through database inspection and normalizeSchemaNames restores
+//     the original schema name.
 //   - When targetSchema is "public", replacing it removes "public" from the function's
 //     search_path. If the function body references extension objects installed in "public"
 //     (e.g., citext), they may not be found. Most extension objects (uuid, jsonb, etc.) live
@@ -540,46 +677,91 @@ func replaceSchemaInSearchPath(sql string, targetSchema, tempSchema string) stri
 	// Handles both AS $$ (dollar-quoted) and BEGIN ATOMIC (SQL-standard, PG14+) syntax.
 	bodyStartPattern := regexp.MustCompile(`(?i)\s+(?:AS\s|BEGIN\s+ATOMIC\b)`)
 
-	return searchPathPattern.ReplaceAllStringFunc(sql, func(match string) string {
-		loc := searchPathPattern.FindStringSubmatchIndex(match)
-		if loc == nil {
-			return match
-		}
-		prefix := match[loc[2]:loc[3]]
-		value := match[loc[4]:loc[5]]
+	// rewrite replaces the target schema in the search_path clauses of text. The
+	// clauses and the items of their lists are looked for in view, which has the
+	// same offsets as text: text itself, or text with its string literals and
+	// comments blanked.
+	rewrite := func(text, view string) string {
+		var out strings.Builder
+		out.Grow(len(text))
+		copied := 0 // text[:copied] is in out
+		for _, loc := range searchPathPattern.FindAllStringSubmatchIndex(view, -1) {
+			// Separate the search_path value from any trailing function body start
+			start, end := loc[4], loc[5]
+			if asLoc := bodyStartPattern.FindStringIndex(view[start:end]); asLoc != nil {
+				end = start + asLoc[0]
+			}
 
-		// Separate the search_path value from any trailing function body start
-		suffix := ""
-		if asLoc := bodyStartPattern.FindStringIndex(value); asLoc != nil {
-			suffix = value[asLoc[0]:]
-			value = value[:asLoc[0]]
-		}
-
-		// Tokenize the comma-separated search_path list and replace matching schemas.
-		// This avoids regex pitfalls with quoted identifiers (e.g., "PUBLIC" should not
-		// be matched by a case-insensitive unquoted pattern for "public").
-		tokens := strings.Split(value, ",")
-		for i, token := range tokens {
-			trimmed := strings.TrimSpace(token)
-			if strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
-				// Quoted identifier: case-sensitive exact match.
-				// "public" matches targetSchema "public", but "PUBLIC" does not
-				// (in PostgreSQL, quoted identifiers preserve case).
-				inner := trimmed[1 : len(trimmed)-1]
-				if inner == targetSchema {
-					tokens[i] = strings.Replace(token, trimmed, replacement, 1)
+			// Tokenize the comma-separated search_path list and replace matching schemas.
+			// This avoids regex pitfalls with quoted identifiers (e.g., "PUBLIC" should not
+			// be matched by a case-insensitive unquoted pattern for "public").
+			for _, token := range strings.Split(view[start:end], ",") {
+				trimmed := strings.TrimSpace(token)
+				var matches bool
+				if len(trimmed) >= 2 && strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
+					// Quoted identifier: case-sensitive exact match.
+					// "public" matches targetSchema "public", but "PUBLIC" does not
+					// (in PostgreSQL, quoted identifiers preserve case).
+					matches = trimmed[1:len(trimmed)-1] == targetSchema
+				} else {
+					// Unquoted identifier: case-insensitive match.
+					// PostgreSQL folds unquoted identifiers to lowercase.
+					matches = strings.EqualFold(trimmed, targetSchema)
 				}
-			} else {
-				// Unquoted identifier: case-insensitive match.
-				// PostgreSQL folds unquoted identifiers to lowercase.
-				if strings.EqualFold(trimmed, targetSchema) {
-					tokens[i] = strings.Replace(token, trimmed, replacement, 1)
+				if matches {
+					at := start + strings.Index(token, trimmed)
+					out.WriteString(text[copied:at])
+					out.WriteString(replacement)
+					copied = at + len(trimmed)
 				}
+				start += len(token) + 1 // the token and its comma
 			}
 		}
+		out.WriteString(text[copied:])
+		return out.String()
+	}
 
-		return prefix + strings.Join(tokens, ",") + suffix
-	})
+	var result strings.Builder
+	result.Grow(len(sql))
+	for _, seg := range splitDollarQuotedSegments(sql) {
+		if seg.quoted {
+			result.WriteString(rewrite(seg.text, seg.text))
+		} else {
+			result.WriteString(rewrite(seg.text, blankStringsAndComments(seg.text)))
+		}
+	}
+	return result.String()
+}
+
+// blankStringsAndComments returns text with every string literal overwritten by
+// quote characters and every comment by spaces. Length and line breaks are
+// kept, so offsets into the result are offsets into text.
+//
+// A pattern run on the result sees a string literal as one opaque item, whatever
+// it holds, and a comment as whitespace.
+func blankStringsAndComments(text string) string {
+	out := []byte(text)
+	for i := 0; i < len(text); {
+		if text[i] == '"' {
+			i = skipQuotedIdentifier(text, i)
+			continue
+		}
+		end := skipStringOrComment(text, i)
+		if end == i {
+			i++
+			continue
+		}
+		fill := byte(' ')
+		if text[i] == '\'' {
+			fill = '\''
+		}
+		for ; i < end; i++ {
+			if out[i] != '\n' && out[i] != '\r' {
+				out[i] = fill
+			}
+		}
+	}
+	return string(out)
 }
 
 // replaceSchemaInDefaultPrivileges replaces schema names in ALTER DEFAULT PRIVILEGES statements.
@@ -595,6 +777,10 @@ func replaceSchemaInSearchPath(sql string, targetSchema, tempSchema string) stri
 //	ALTER DEFAULT PRIVILEGES IN SCHEMA pgschema_tmp_xxx GRANT SELECT ON TABLES TO app_user;
 //
 // This ensures default privileges are created in the temporary schema where we can inspect them.
+//
+// Outside dollar-quoted blocks only code is rewritten: string literals and comments
+// are left alone, a function body written as a string literal included. A
+// dollar-quoted block is rewritten whole.
 func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema string) string {
 	if targetSchema == "" || tempSchema == "" {
 		return sql
@@ -607,15 +793,27 @@ func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema strin
 	// Pattern 1: IN SCHEMA "schema" (quoted)
 	pattern1 := fmt.Sprintf(`(?i)(IN\s+SCHEMA\s+)"%s"`, escapedTarget)
 	re1 := regexp.MustCompile(pattern1)
-	result := re1.ReplaceAllString(sql, fmt.Sprintf(`${1}"%s"`, tempSchema))
 
 	// Pattern 2: IN SCHEMA schema (unquoted)
 	// Use word boundary to avoid partial matches
 	pattern2 := fmt.Sprintf(`(?i)(IN\s+SCHEMA\s+)%s\b`, escapedTarget)
 	re2 := regexp.MustCompile(pattern2)
-	result = re2.ReplaceAllString(result, fmt.Sprintf(`${1}"%s"`, tempSchema))
 
-	return result
+	rewrite := func(text string) string {
+		text = re1.ReplaceAllString(text, fmt.Sprintf(`${1}"%s"`, tempSchema))
+		return re2.ReplaceAllString(text, fmt.Sprintf(`${1}"%s"`, tempSchema))
+	}
+
+	var result strings.Builder
+	result.Grow(len(sql))
+	for _, seg := range splitDollarQuotedSegments(sql) {
+		if seg.quoted {
+			result.WriteString(rewrite(seg.text))
+		} else {
+			result.WriteString(mapCodePreservingStrings(seg.text, rewrite))
+		}
+	}
+	return result.String()
 }
 
 // enhanceApplyError extracts the surrounding SQL context from a PostgreSQL error's
