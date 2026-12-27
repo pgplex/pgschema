@@ -60,7 +60,7 @@ const (
 // plan rejects a state whose rows cannot be compared before it gets here (see
 // validateDataState in cmd/plan). Such a state is an error here as well, since
 // not every caller is plan: a row change computed from it would be a guess.
-func diffTableData(oldTables, newTables map[string]*ir.Table) ([]*tableDataDiff, error) {
+func diffTableData(oldTables, newTables map[string]*ir.Table, types dataTypes, targetSchema string) ([]*tableDataDiff, error) {
 	var keys []string
 	for key, table := range newTables {
 		if table.DataManaged && !table.IsExternal {
@@ -71,7 +71,7 @@ func diffTableData(oldTables, newTables map[string]*ir.Table) ([]*tableDataDiff,
 
 	var result []*tableDataDiff
 	for _, key := range keys {
-		d, err := diffRows(oldTables[key], newTables[key])
+		d, err := diffRows(oldTables[key], newTables[key], types, targetSchema)
 		if err != nil {
 			return nil, err
 		}
@@ -81,6 +81,87 @@ func diffTableData(oldTables, newTables map[string]*ir.Table) ([]*tableDataDiff,
 	}
 	return result, nil
 }
+
+// dataTypes is the user-defined types of the two states, by schema and name
+// ("public.mood"). The rows of a column of such a type depend on them: on what
+// the plan does to the type, and on the default of a domain.
+type dataTypes struct {
+	old, new map[string]*ir.Type
+}
+
+// find returns the type that a column or attribute of a table or type in
+// schema names, or nil when it is not a type of that schema. The two states
+// spell the schema differently when its name needs quoting (see
+// ir.Table.DataKeyType), and both spellings are understood.
+func (t dataTypes) find(types map[string]*ir.Type, schema, dataType string) *ir.Type {
+	return types[schema+"."+unquoteIdent(stripSchemaPrefix(dataType, schema))]
+}
+
+// rewrites reports whether the plan changes how the values of a type read, so
+// that a row holding one is no longer what was read from the database:
+// (1,2) is (1,2,) once its composite type has a third attribute. It follows
+// the types a type is made of. Arrays read as their elements do.
+//
+// Only what the plan has a statement for counts, and of the changes to a type
+// that is still in use, that is a composite type gaining, losing or retyping
+// an attribute. An enum only gains labels, and a label keeps its text. A
+// domain changes its default, its constraints or NOT NULL, none of which
+// changes a value. Where the two states differ in another way (the order of
+// attributes, the base type of a domain, the kind of the type) the plan
+// leaves the type, and the rows, as they are.
+func (t dataTypes) rewrites(schema, dataType string) bool {
+	dataType = strings.TrimSuffix(dataType, "[]")
+	before, after := t.find(t.old, schema, dataType), t.find(t.new, schema, dataType)
+	if before == nil || after == nil || before.Kind != after.Kind {
+		return false
+	}
+	switch after.Kind {
+	case ir.TypeKindComposite:
+		if !typesEqual(before, after) {
+			return true
+		}
+		for _, attribute := range after.Columns {
+			if t.rewrites(schema, attribute.DataType) {
+				return true
+			}
+		}
+	case ir.TypeKindDomain:
+		return t.rewrites(schema, after.BaseType)
+	case ir.TypeKindRange:
+		return t.rewrites(schema, after.Subtype)
+	}
+	return false
+}
+
+// fillsNewColumn reports whether adding the column gives the rows the table
+// has a value: a default of the column or of its domain. A domain created
+// over another one has the default of that one as its own.
+//
+// An identity column is numbered as well, but it is NOT NULL: no row wants
+// NULL there, and every row is written without asking here.
+func (t dataTypes) fillsNewColumn(schema string, column *ir.Column) bool {
+	if column.DefaultValue != nil && *column.DefaultValue != "" {
+		return true
+	}
+	domain := t.find(t.new, schema, column.DataType)
+	return domain != nil && domain.Default != ""
+}
+
+// columnWrite says when a row that is in both states has a column written.
+type columnWrite int
+
+const (
+	// writeChanged: when the text of the value differs.
+	writeChanged columnWrite = iota
+	// writeAlways: for every row, since the plan changes what the rows hold
+	// in the column before the row statements run.
+	writeAlways
+	// writeUnlessNull: for every row but those that want NULL, which is what
+	// a new column without a default holds.
+	writeUnlessNull
+	// writeNever: a primary key column, which the rows are matched by.
+	writeNever
+)
 
 // dataState names one of the two states in an error.
 type dataState string
@@ -160,7 +241,13 @@ func keyRows(table *ir.Table, state dataState) (*keyedRows, error) {
 //
 // Columns are matched by name, since the two states need not have the same
 // data columns: the plan may add a column, drop one or make one generated.
-func diffRows(oldTable, newTable *ir.Table) (*tableDataDiff, error) {
+//
+// The schema changes of the plan run before the row statements, and some
+// change what a row holds: a new column has its default in every row, and a
+// column of another type holds the old value cast to it, which need not read
+// as before. Such a column is written for every row that is in both states,
+// whatever was read from the database (see columnWrite).
+func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string) (*tableDataDiff, error) {
 	newRows, err := keyRows(newTable, desiredDataState)
 	if err != nil {
 		return nil, err
@@ -189,16 +276,39 @@ func diffRows(oldTable, newTable *ir.Table) (*tableDataDiff, error) {
 				return nil, fmt.Errorf("table %q: primary key column %q has type %s %s and %s %s; the rows of a table listed under [data] are matched by the text of their primary key, so a plan cannot change its type",
 					newTable.Name, column, oldType, currentDataState, newType, desiredDataState)
 			}
+			if types.rewrites(newTable.Schema, newType) {
+				return nil, fmt.Errorf("table %q: the plan changes the definition of type %s, the type of primary key column %q; the rows of a table listed under [data] are matched by the text of their primary key, which that changes",
+					newTable.Name, newType, column)
+			}
 		}
 	}
 
 	// oldIdx[i] is where column i of the desired state is in a current row,
-	// or -1 for a column that the current rows do not have.
+	// or -1 for a column that the current rows do not have. write[i] is when
+	// the column is written for a row that both states have.
 	oldIdx := make([]int, len(d.Columns))
-	for i, column := range d.Columns {
-		oldIdx[i] = -1
-		if idx, ok := oldRows.colIdx[column.Name]; ok {
-			oldIdx[i] = idx
+	write := make([]columnWrite, len(d.Columns))
+	if oldTable != nil {
+		oldColumns := make(map[string]*ir.Column, len(oldTable.Columns))
+		for _, column := range oldTable.Columns {
+			oldColumns[column.Name] = column
+		}
+		for i, column := range d.Columns {
+			oldIdx[i] = -1
+			if idx, ok := oldRows.colIdx[column.Name]; ok {
+				oldIdx[i] = idx
+			}
+			was := oldColumns[column.Name]
+			switch {
+			case slices.Contains(d.pkIdx, i):
+				write[i] = writeNever
+			case was == nil && !types.fillsNewColumn(newTable.Schema, column):
+				write[i] = writeUnlessNull
+			case was == nil:
+				write[i] = writeAlways
+			case columnTypeChanged(was, column, targetSchema), types.rewrites(newTable.Schema, column.DataType):
+				write[i] = writeAlways
+			}
 		}
 	}
 
@@ -211,15 +321,31 @@ func diffRows(oldTable, newTable *ir.Table) (*tableDataDiff, error) {
 		}
 		var changed []int
 		for i, column := range d.Columns {
-			// What a row holds in a column the plan adds is decided by the
-			// schema change, a default for one, so it is written whatever
-			// the desired value is.
-			if oldIdx[i] >= 0 && equalValue(oldRow.Values[oldIdx[i]], newRow.Values[i]) {
+			// A column of the current table whose values were not read never
+			// reads the same: it was generated, the plan drops its
+			// expression, and the rows keep what they had.
+			same := oldIdx[i] >= 0 && equalValue(oldRow.Values[oldIdx[i]], newRow.Values[i])
+			switch write[i] {
+			case writeNever:
 				continue
+			case writeChanged:
+				if same {
+					continue
+				}
+			case writeUnlessNull:
+				if newRow.Values[i] == nil {
+					continue
+				}
 			}
 			// An INSERT can give such a column a value, an UPDATE cannot:
-			// PostgreSQL only lets it be updated to DEFAULT.
+			// PostgreSQL only lets it be updated to DEFAULT. A value that
+			// reads the same needs none, also when the plan changes the type
+			// of the column: an identity column is of an integer type, and
+			// an integer reads the same under each of them.
 			if column.Identity != nil && column.Identity.Generation == "ALWAYS" {
+				if same {
+					continue
+				}
 				return nil, fmt.Errorf("table %q: column %q is GENERATED ALWAYS AS IDENTITY, which an UPDATE cannot set, and the row with primary key (%s) needs %s there; add the column to [data] ignore_columns, or make it GENERATED BY DEFAULT AS IDENTITY",
 					newTable.Name, column.Name, displayKey(k), formatDataLiteral(column, newRow.Values[i]))
 			}

@@ -1,0 +1,22 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ t_type
+    ~ c (column)
+    ~ 1 (data)
+    ~ 2 (data)
+    ~ 3 (data)
+
+SQL to be executed:
+--------------------------------------------------
+
+ALTER TABLE t_type ALTER COLUMN c TYPE double precision USING c::double precision;
+
+UPDATE t_type SET c = 1.1 WHERE id = 1;
+
+UPDATE t_type SET c = NULL WHERE id = 2;
+
+UPDATE t_type SET c = 0.5 WHERE id = 3;

@@ -1,0 +1,22 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ country
+    + region (column)
+    + FR (data)
+    ~ NZ (data)
+    - XX (data)
+
+SQL to be executed:
+--------------------------------------------------
+
+ALTER TABLE country ADD COLUMN region text;
+
+INSERT INTO country (code, name, region) VALUES ('FR', 'France', NULL);
+
+UPDATE country SET region = 'Oceania' WHERE code = 'NZ';
+
+DELETE FROM country WHERE code = 'XX';

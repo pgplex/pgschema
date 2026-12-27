@@ -883,16 +883,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	diff.allNewTables = newTables
 	diff.oldTables = oldTables
 
-	// Compare the rows of the tables listed under [data]. A dump has no row
-	// changes: it writes the rows of a table itself, not as a migration.
-	if !dump {
-		dataDiffs, err := diffTableData(oldTables, newTables)
-		if err != nil {
-			return nil, err
-		}
-		diff.dataDiffs = dataDiffs
-	}
-
 	// What a parent's column changes do to its inheritance children (see inherit.go)
 	diff.inheritanceChildEffects = planInheritanceEffects(diff.modifiedTables, oldTables, newTables, diff.droppedTables, targetSchema)
 
@@ -1123,6 +1113,17 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 				})
 			}
 		}
+	}
+
+	// Compare the rows of the tables listed under [data]. What a row holds can
+	// depend on the types, so they come first. A dump has no row changes: it
+	// writes the rows of a table itself, not as a migration.
+	if !dump {
+		dataDiffs, err := diffTableData(oldTables, newTables, dataTypes{old: oldTypes, new: newTypes}, targetSchema)
+		if err != nil {
+			return nil, err
+		}
+		diff.dataDiffs = dataDiffs
 	}
 
 	// Compare views across all schemas

@@ -1,0 +1,32 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "9edec1d4b21d8700b6ca4c0d6779e997756c0cecc463d62993593ccce388ddc1"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE country ADD COLUMN region region_name;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.country.region"
+        },
+        {
+          "sql": "UPDATE country SET region = NULL WHERE code = 'AU';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.AU"
+        },
+        {
+          "sql": "UPDATE country SET region = 'Unknown' WHERE code = 'NZ';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.NZ"
+        }
+      ]
+    }
+  ]
+}
