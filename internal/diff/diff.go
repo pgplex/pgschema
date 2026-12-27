@@ -528,6 +528,12 @@ type tableDiff struct {
 	// PartitionAddedColumns identifies additions propagated from a parent.
 	// Keep them in AddedColumns so dependent objects wait for them to exist.
 	PartitionAddedColumns map[string]bool
+	// PartitionDroppedColumns identifies drops propagated from a parent. They
+	// stay in DroppedColumns because dependent objects go away with them too.
+	PartitionDroppedColumns map[string]bool
+	// AfterPartitionParent is set when the parent's changes reach this
+	// partition, so what it sets itself has to come after them.
+	AfterPartitionParent bool
 	// ConstraintCommentChanges lists constraints whose only change is their
 	// comment; they keep their definition and get COMMENT ON CONSTRAINT (#674).
 	ConstraintCommentChanges []*ConstraintDiff
