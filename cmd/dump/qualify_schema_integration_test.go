@@ -28,6 +28,8 @@ CREATE TABLE swatch (
     label  text COLLATE my_coll,
     code   text COLLATE "C"
 );
+-- index collation: same-schema, plus a pg_catalog one that must stay bare
+CREATE INDEX swatch_collate_idx ON swatch (code COLLATE my_coll, lower(label) COLLATE "C");
 -- domain base type: same-schema enum (scalar and array)
 CREATE DOMAIN color_domain AS color;
 CREATE DOMAIN color_list AS color[];
@@ -79,6 +81,7 @@ func TestDumpCommand_QualifySchemaTypeReferences(t *testing.T) {
 		"shades public.color[]",    // column type: same-schema array
 		"label text COLLATE public.my_coll", // column collation: same-schema (#593)
 		"code text COLLATE \"C\"",           // column collation: pg_catalog stays bare (#593)
+		"(code COLLATE public.my_coll, lower(label) COLLATE \"C\")", // index collation
 		"AS public.color;",         // domain base type: scalar (CREATE DOMAIN ... AS public.color)
 		"AS public.color[]",        // domain base type: array (CREATE DOMAIN ... AS public.color[])
 		"currency public.color",    // composite attribute: scalar
@@ -106,6 +109,7 @@ func TestDumpCommand_QualifySchemaTypeReferences(t *testing.T) {
 		"shade color",
 		"shades color[]",
 		"label text COLLATE my_coll",
+		"(code COLLATE my_coll, lower(label) COLLATE \"C\")",
 		"AS color;",    // domain base type: scalar
 		"AS color[]",   // domain base type: array
 		"currency color",

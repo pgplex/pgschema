@@ -9,10 +9,22 @@
     {
       "steps": [
         {
-          "sql": "CREATE TABLE IF NOT EXISTS users (\n    id integer,\n    email varchar(255) NOT NULL,\n    name varchar(100),\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
+          "sql": "CREATE TABLE IF NOT EXISTS users (\n    id integer,\n    email varchar(255) NOT NULL,\n    name varchar(100),\n    code text COLLATE \"C\",\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
           "type": "table",
           "operation": "create",
           "path": "public.users"
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_users_code ON users (lower(code));",
+          "type": "table.index",
+          "operation": "create",
+          "path": "public.users.idx_users_code"
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_users_code_default ON users (lower(code) COLLATE \"default\");",
+          "type": "table.index",
+          "operation": "create",
+          "path": "public.users.idx_users_code_default"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_email ON users (email varchar_pattern_ops);",

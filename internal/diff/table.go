@@ -2639,7 +2639,7 @@ func indexesStructurallyEqual(oldIndex, newIndex *ir.Index) bool {
 			oldCol.Direction != newCol.Direction ||
 			oldCol.NullOrder != newCol.NullOrder ||
 			oldCol.Operator != newCol.Operator ||
-			oldCol.Collation != newCol.Collation {
+			stripSchemaPrefix(oldCol.Collation, oldIndex.Schema) != stripSchemaPrefix(newCol.Collation, newIndex.Schema) {
 			return false
 		}
 	}

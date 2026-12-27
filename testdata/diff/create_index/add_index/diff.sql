@@ -2,8 +2,13 @@ CREATE TABLE IF NOT EXISTS users (
     id integer,
     email varchar(255) NOT NULL,
     name varchar(100),
+    code text COLLATE "C",
     CONSTRAINT users_pkey PRIMARY KEY (id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_users_code ON users (lower(code));
+
+CREATE INDEX IF NOT EXISTS idx_users_code_default ON users (lower(code) COLLATE "default");
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email varchar_pattern_ops);
 

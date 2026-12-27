@@ -173,7 +173,7 @@ func generateIndexSQLWithOptions(index *ir.Index, indexName string, targetSchema
 
 		if col.Collation != "" {
 			builder.WriteString(" COLLATE ")
-			builder.WriteString(col.Collation)
+			builder.WriteString(stripSchemaPrefixMode(col.Collation, targetSchema, qualifySchema))
 		}
 
 		// Add operator class if specified (non-default operator class)
