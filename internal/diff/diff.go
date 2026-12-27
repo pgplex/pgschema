@@ -2069,6 +2069,10 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	for _, name := range append(oldIR.Metadata.ShadowedTypes, newIR.Metadata.ShadowedTypes...) {
 		collector.shadowedTypes[name] = true
 	}
+	collector.shadowedFunctions = make(map[string]bool)
+	for _, name := range append(oldIR.Metadata.ShadowedFunctions, newIR.Metadata.ShadowedFunctions...) {
+		collector.shadowedFunctions[name] = true
+	}
 	diff.partitionIndexes = planPartitionIndexCreation(diff.addedTables, newTables, dump)
 	diff.collectMigrationSQL(targetSchema, collector)
 	return collector.diffs

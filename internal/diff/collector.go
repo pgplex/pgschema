@@ -22,6 +22,11 @@ type diffCollector struct {
 	// shadowedTypes is the union of both sides' Metadata.ShadowedTypes:
 	// same-schema references to these keep their schema qualifier (issue #701).
 	shadowedTypes map[string]bool
+
+	// shadowedFunctions is the union of both sides'
+	// Metadata.ShadowedFunctions: drops of these routine names keep their
+	// schema qualifier (issue #790).
+	shadowedFunctions map[string]bool
 }
 
 // newDiffCollector creates a new diffCollector

@@ -30,6 +30,13 @@ type Metadata struct {
 	// "name"). pg_catalog is searched first, so a same-schema reference to
 	// such a type must stay schema-qualified (issue #701).
 	ShadowedTypes []string `json:"shadowed_types,omitempty"`
+	// ShadowedFunctions lists the function and procedure names in the
+	// inspected and managed schemas of which at least one overload has the
+	// argument types of a pg_catalog function of the same name (e.g. a
+	// public.lower(text)). pg_catalog is searched first, so DROP FUNCTION or
+	// DROP PROCEDURE with the bare name resolves to the built-in: drops of
+	// these names stay schema-qualified (issue #790).
+	ShadowedFunctions []string `json:"shadowed_functions,omitempty"`
 }
 
 // Schema represents a single database schema (namespace)

@@ -54,16 +54,7 @@ func generateModifyProceduresSQL(diffs []*procedureDiff, targetSchema string, co
 		}
 
 		// Drop the old procedure first
-		procedureName := qualifyEntityName(oldProc.Schema, oldProc.Name, targetSchema)
-		var dropSQL string
-
-		// For DROP statements, we need the full parameter signature including modes and names
-		paramSignature := formatProcedureParametersForDrop(oldProc)
-		if paramSignature != "" {
-			dropSQL = fmt.Sprintf("DROP PROCEDURE IF EXISTS %s(%s);", procedureName, paramSignature)
-		} else {
-			dropSQL = fmt.Sprintf("DROP PROCEDURE IF EXISTS %s();", procedureName)
-		}
+		dropSQL := generateDropProcedureSQL(oldProc, targetSchema, collector.shadowedFunctions)
 
 		// Create the new procedure. Pass collector.qualifySchema for coherence: this is
 		// a CREATE statement and should honor forced qualification like other creates.
@@ -107,17 +98,7 @@ func generateDropProceduresSQL(procedures []*ir.Procedure, targetSchema string, 
 	})
 
 	for _, procedure := range sortedProcedures {
-		procedureName := qualifyEntityName(procedure.Schema, procedure.Name, targetSchema)
-		var sql string
-
-		// For DROP statements, we need the full parameter signature including modes and names
-		// Extract the complete signature from the procedure
-		paramSignature := formatProcedureParametersForDrop(procedure)
-		if paramSignature != "" {
-			sql = fmt.Sprintf("DROP PROCEDURE IF EXISTS %s(%s);", procedureName, paramSignature)
-		} else {
-			sql = fmt.Sprintf("DROP PROCEDURE IF EXISTS %s();", procedureName)
-		}
+		sql := generateDropProcedureSQL(procedure, targetSchema, collector.shadowedFunctions)
 
 		// Create context for this statement
 		context := &diffContext{
@@ -318,6 +299,20 @@ func proceduresEqualExceptComment(old, new *ir.Procedure) bool {
 	}
 
 	return true
+}
+
+// generateDropProcedureSQL generates a DROP PROCEDURE IF EXISTS statement. As
+// for functions, the name keeps its schema when a pg_catalog function shadows
+// it (issue #790).
+func generateDropProcedureSQL(procedure *ir.Procedure, targetSchema string, shadowedFunctions map[string]bool) string {
+	procedureName := qualifyEntityNameMode(procedure.Schema, procedure.Name, targetSchema, shadowedFunctions[procedure.Name])
+
+	// For DROP statements, we need the full parameter signature including modes and names
+	paramSignature := formatProcedureParametersForDrop(procedure)
+	if paramSignature != "" {
+		return fmt.Sprintf("DROP PROCEDURE IF EXISTS %s(%s);", procedureName, paramSignature)
+	}
+	return fmt.Sprintf("DROP PROCEDURE IF EXISTS %s();", procedureName)
 }
 
 // formatProcedureParametersForDrop formats procedure parameters for DROP PROCEDURE statements

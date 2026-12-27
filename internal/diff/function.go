@@ -147,7 +147,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 			// Return type, OUT parameters, or parameter names changed - must DROP then CREATE
 			// PostgreSQL does not allow CREATE OR REPLACE to change these.
 			// See https://github.com/pgplex/pgschema/issues/326
-			dropSQL := generateDropFunctionSQL(oldFunc, targetSchema)
+			dropSQL := generateDropFunctionSQL(oldFunc, targetSchema, collector.shadowedFunctions)
 			createSQL := generateFunctionSQL(newFunc, targetSchema, collector.qualifySchema, collector.shadowedTypes)
 
 			alterContext := &diffContext{
@@ -198,7 +198,7 @@ func generateDropFunctionsSQL(functions []*ir.Function, targetSchema string, col
 	sortedFunctions := reverseSlice(topologicallySortFunctions(functions))
 
 	for _, function := range sortedFunctions {
-		sql := generateDropFunctionSQL(function, targetSchema)
+		sql := generateDropFunctionSQL(function, targetSchema, collector.shadowedFunctions)
 
 		// Create context for this statement
 		context := &diffContext{
@@ -232,9 +232,11 @@ func functionPrivilegeObjectName(fn *ir.Function) string {
 	return fn.Name + "(" + fn.IdentityArguments + ")"
 }
 
-// generateDropFunctionSQL generates a DROP FUNCTION IF EXISTS statement
-func generateDropFunctionSQL(function *ir.Function, targetSchema string) string {
-	functionName := qualifyEntityName(function.Schema, function.Name, targetSchema)
+// generateDropFunctionSQL generates a DROP FUNCTION IF EXISTS statement. The
+// name keeps its schema when a pg_catalog function shadows it: the bare name
+// would resolve to the built-in (issue #790).
+func generateDropFunctionSQL(function *ir.Function, targetSchema string, shadowedFunctions map[string]bool) string {
+	functionName := qualifyEntityNameMode(function.Schema, function.Name, targetSchema, shadowedFunctions[function.Name])
 	argsList := function.GetArguments()
 	if argsList != "" {
 		return fmt.Sprintf("DROP FUNCTION IF EXISTS %s(%s);", functionName, argsList)
