@@ -168,6 +168,17 @@ func validateDataState(current, desired *ir.IR, schema string, cfg *ir.DataConfi
 		}
 	}
 
+	// A table that a pattern selects is in the list as much as one that is
+	// named. Without this the plan would drop it, and its rows with it, for
+	// being absent from the schema files: the one thing a plan never does to
+	// the rows of a listed table (see "has no rows in the schema files"
+	// below). Dropping it takes a word in pgschema.toml first.
+	for _, name := range slices.Sorted(maps.Keys(currentTables)) {
+		if _, ok := desiredTables[name]; !ok && cfg.IsDataTable(name) {
+			return fmt.Errorf("table %q is not in the schema files, but it is in the database and [data] tables selects it, so the plan would drop it with its rows; to keep it, add its CREATE TABLE and its rows to the schema files (pgschema dump writes them), and to drop it, exclude it first by adding %q to [data] tables", name, "!"+name)
+		}
+	}
+
 	for _, name := range slices.Sorted(maps.Keys(desiredTables)) {
 		table := desiredTables[name]
 		if !cfg.IsDataTable(name) {

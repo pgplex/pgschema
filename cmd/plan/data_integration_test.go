@@ -205,6 +205,29 @@ func TestPlan_RejectsDesiredRows(t *testing.T) {
 			want:    []string{`table "country" is not in the schema files`},
 		},
 		{
+			// A name in the list gets the error above. A table that only a
+			// pattern selects must not be dropped with its rows instead.
+			name:          "table that a pattern selects is not in the schema files",
+			target:        `CREATE TABLE ref_country (code text PRIMARY KEY, name text); INSERT INTO ref_country VALUES ('AU', 'Australia');`,
+			desired:       `CREATE TABLE city (id integer PRIMARY KEY);`,
+			projectConfig: "[data]\ntables = ['ref_*']\n",
+			want:          []string{`table "ref_country" is not in the schema files`, `would drop it`, `"!ref_country"`},
+		},
+		{
+			name:          "table that a pattern selects is not in the schema files, and has no rows",
+			target:        `CREATE TABLE ref_country (code text PRIMARY KEY, name text);`,
+			desired:       `CREATE TABLE city (id integer PRIMARY KEY);`,
+			projectConfig: "[data]\ntables = ['ref_*']\n",
+			want:          []string{`table "ref_country" is not in the schema files`},
+		},
+		{
+			name:          "table that a pattern selects is not in the schema files, and has no primary key",
+			target:        `CREATE TABLE ref_country (code text, name text); INSERT INTO ref_country VALUES ('AU', 'Australia');`,
+			desired:       `CREATE TABLE city (id integer PRIMARY KEY);`,
+			projectConfig: "[data]\ntables = ['ref_*']\n",
+			want:          []string{`table "ref_country" is not in the schema files`},
+		},
+		{
 			name:    "listed name is a view in the schema files",
 			desired: `CREATE TABLE nation (code text PRIMARY KEY, name text); CREATE VIEW country AS SELECT code, name FROM nation;`,
 			want:    []string{`table "country" is not in the schema files`},
@@ -373,6 +396,20 @@ func TestPlan_AcceptsDesiredRows(t *testing.T) {
 			name:    "rows in the schema files only",
 			target:  countryTable,
 			desired: countryTable + countryRows,
+		},
+		{
+			// The way out of the error for a table that a pattern selects.
+			name:          "table excluded from the pattern is dropped",
+			target:        `CREATE TABLE ref_country (code text PRIMARY KEY, name text); INSERT INTO ref_country VALUES ('AU', 'Australia');`,
+			desired:       `CREATE TABLE city (id integer PRIMARY KEY);`,
+			projectConfig: "[data]\ntables = ['ref_*', '!ref_country']\n",
+			wantSQL:       "DROP TABLE IF EXISTS ref_country",
+		},
+		{
+			name:    "table that is not selected is dropped as before",
+			target:  countryTable + countryRows + `CREATE TABLE city (id integer PRIMARY KEY); INSERT INTO city VALUES (1);`,
+			desired: countryTable + countryRows,
+			wantSQL: "DROP TABLE IF EXISTS city",
 		},
 		{
 			name:          "pattern that matches no table",
