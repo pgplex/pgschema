@@ -36,6 +36,10 @@ type Config struct {
 	// Ignore lists the objects excluded from dump, plan, and apply. It is nil
 	// when the file has no [ignore] table.
 	Ignore *ir.IgnoreConfig `toml:"ignore,omitempty"`
+
+	// Data lists the tables whose rows are part of the schema. It is nil when
+	// the file has no [data] table.
+	Data *ir.DataConfig `toml:"data,omitempty"`
 }
 
 // AddConfigFlag registers --config on a command.
@@ -127,6 +131,19 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 			keys[i] = key.String()
 		}
 		return nil, fmt.Errorf("unknown key(s) in %s: %s (see %s)", filePath, strings.Join(keys, ", "), configDocsURL)
+	}
+
+	if err := config.Data.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid %s: %w (see %s)", filePath, err, configDocsURL)
+	}
+
+	// Only an entry that names one table: a pattern under [data] lists the
+	// tables that [ignore] leaves. An entry that a "!" entry excludes again
+	// lists nothing.
+	for _, table := range config.Data.ExactTables() {
+		if config.Data.IsDataTable(table) && config.Ignore.ShouldIgnoreTable(table) {
+			return nil, fmt.Errorf("invalid %s: table %q is listed under [data] tables and matched by [ignore] tables; a table cannot be both managed and ignored (see %s)", filePath, table, configDocsURL)
+		}
 	}
 
 	logger.Get().Debug("loaded config file", "file", filePath)

@@ -125,6 +125,24 @@ type Table struct {
 	// parent's DROP CONSTRAINT as local constraints. Inspection metadata,
 	// excluded from serialization and fingerprints.
 	MergedInheritedChecks map[string]bool `json:"-"`
+	// DataManaged is true when the table is listed under [data] in
+	// pgschema.toml, so its rows are part of the schema. Set by the inspector,
+	// like the two fields below; all three are inspection state, excluded from
+	// serialization and so from plan files and fingerprints.
+	DataManaged bool `json:"-"`
+	// IgnoredDataColumns names the columns of this table that [data]
+	// ignore_columns says to leave alone, in position order. They are not part
+	// of DataColumns, so their values are never read.
+	IgnoredDataColumns []string `json:"-"`
+	// Rows holds the rows of a DataManaged table, ordered by primary key, with
+	// one value per column of DataColumns. Nil when the rows were not read:
+	// the table is not DataManaged, or it has no primary key to order by.
+	Rows []*Row `json:"-"`
+	// KeyFromSequence is true when a row of a DataManaged table took a primary
+	// key value from the sequence of a serial or identity column, which means
+	// an INSERT left the key out. Only the inspection of a plan database sets
+	// it (see keyFromSequence); inspection state like the fields above.
+	KeyFromSequence bool `json:"-"`
 }
 
 // TableRef identifies a table within a schema.

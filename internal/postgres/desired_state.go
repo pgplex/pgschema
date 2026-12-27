@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pgplex/pgschema/cmd/util"
 )
 
 // DesiredStateProvider is an interface that abstracts the desired state database provider.
@@ -32,7 +33,12 @@ type DesiredStateProvider interface {
 	// ApplySchema applies the desired state SQL to a schema.
 	// For embedded postgres: resets the schema (drop/recreate)
 	// For external database: creates temporary schema with timestamp suffix
-	ApplySchema(ctx context.Context, schema string, sql string) error
+	//
+	// sessionSettings holds statements that run in the session of the desired
+	// state SQL just before it, such as ir.DataLoadSettings, which pins how
+	// the text of a row is read. Empty leaves the session as the plan database
+	// configures it.
+	ApplySchema(ctx context.Context, schema string, sql string, sessionSettings string) error
 
 	// Stop performs cleanup.
 	// For embedded postgres: stops instance and removes temp directory
@@ -814,6 +820,66 @@ func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema strin
 		}
 	}
 	return result.String()
+}
+
+// insertTargetRe matches INSERT INTO and the first name of its target, and
+// the dot after that name when the target is qualified.
+var insertTargetRe = regexp.MustCompile(`(?i)\bINSERT\s+INTO\s+("(?:[^"]|"")*"|(?:[A-Za-z_]|[^\x00-\x7F])(?:[A-Za-z0-9_$]|[^\x00-\x7F])*)(\s*\.)?`)
+
+// qualifyInsertTargets names the temporary schema in every INSERT whose target
+// has no schema, so that a row goes to a table the SQL itself creates there or
+// the statement fails.
+//
+// Without it the target is looked up along the search path, which ends in
+// public (and may hold the managed schema, see buildDesiredStateSearchPath).
+// A plan database that has a table of that name there would take the row when
+// the temporary schema has none: because the CREATE TABLE is missing, or comes
+// after the INSERT. The row would stay in the plan database after the plan,
+// and the desired state would be read without it.
+//
+// It runs after stripSchemaQualifications, so a target that named the managed
+// schema is covered. One that names another schema is left as written. Only
+// statements are rewritten: string literals, comments and dollar-quoted blocks
+// (function bodies, DO blocks) are left alone, and what those write when they
+// run is resolved along the search path as before.
+func qualifyInsertTargets(sql, tempSchema string) string {
+	if tempSchema == "" {
+		return sql
+	}
+	qualifier := quoteIdent(tempSchema) + "."
+
+	var result strings.Builder
+	result.Grow(len(sql))
+	for _, seg := range splitDollarQuotedSegments(sql) {
+		if seg.quoted {
+			result.WriteString(seg.text)
+			continue
+		}
+		// Offsets into the blanked text are offsets into the segment.
+		last := 0
+		for _, m := range insertTargetRe.FindAllStringSubmatchIndex(blankStringsAndComments(seg.text), -1) {
+			if m[4] >= 0 {
+				continue // already qualified
+			}
+			result.WriteString(seg.text[last:m[2]])
+			result.WriteString(qualifier)
+			last = m[2]
+		}
+		result.WriteString(seg.text[last:])
+	}
+	return result.String()
+}
+
+// applySessionSettings runs the caller's settings in the session that is about
+// to load the desired state SQL (see DesiredStateProvider.ApplySchema).
+func applySessionSettings(ctx context.Context, conn *sql.Conn, sessionSettings string) error {
+	if sessionSettings == "" {
+		return nil
+	}
+	if _, err := util.ExecContextWithLogging(ctx, conn, sessionSettings, "set session settings for desired state"); err != nil {
+		return fmt.Errorf("failed to set the session settings for the desired state: %w", err)
+	}
+	return nil
 }
 
 // enhanceApplyError extracts the surrounding SQL context from a PostgreSQL error's

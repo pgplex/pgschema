@@ -349,31 +349,9 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		return nil, err
 	}
 
-	// Apply desired state SQL to the provider (embedded postgres or external database)
-	if err := provider.ApplySchema(ctx, config.Schema, desiredState); err != nil {
-		return nil, fmt.Errorf("failed to apply desired state: %w", err)
-	}
-
-	// Inspect the provider database to get desired state IR
-	inspection := config.providerConnection(provider)
-
-	// Get the temporary schema name where desired state SQL was applied.
-	// Both embedded and external database providers use temporary schemas with unique timestamps
-	// (e.g., pgschema_tmp_20251030_154501_123456789) to ensure isolation and prevent conflicts.
-	schemaToInspect := provider.GetSchemaName()
-	if schemaToInspect == "" {
-		schemaToInspect = config.Schema
-	}
-
-	// managedSchema is config.Schema (not schemaToInspect): when the provider
-	// uses a temporary comparison schema, schemaToInspect is that temp
-	// schema's literal name, but config.Schema is the real schema it stands
-	// in for - the Inspector needs both to correctly scope extension-owned
-	// type handling to the real schema, not the temp one (PR #608 review
-	// feedback; see Inspector.SetManagedSchema).
-	desiredStateIR, err := projectConfig.InspectDatabase(&inspection, schemaToInspect, config.Schema)
+	desiredStateIR, schemaToInspect, err := loadDesiredState(ctx, config, provider, projectConfig, desiredState)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get desired state: %w", err)
+		return nil, err
 	}
 
 	// Normalize schema names in the IR from temporary schema to target schema.
@@ -386,6 +364,17 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 	if desiredSchema, ok := desiredStateIR.GetSchema(config.Schema); ok {
 		restorePartitionParents(desiredSchema, partitionParents)
+	}
+
+	// Only the desired state is held to the [data] rules. A target database
+	// that breaks one is repaired by this plan: checking currentStateIR as
+	// well would fail before the plan that removes the problem is made.
+	if err := ir.ValidateDataTables(desiredStateIR, config.Schema, projectConfig.Data); err != nil {
+		return nil, err
+	}
+	// What takes both states to decide: see validateDataState.
+	if err := validateDataState(currentStateIR, desiredStateIR, config.Schema, projectConfig.Data); err != nil {
+		return nil, err
 	}
 
 	// Extract the target database's major version (e.g. "PostgreSQL 18.1" -> 18)
@@ -408,6 +397,52 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)
 
 	return migrationPlan, nil
+}
+
+// loadDesiredState loads the schema files into the plan database and inspects
+// the result. The IR it returns still names the schema of the plan database
+// that the files were loaded into, which is the second result; GeneratePlan
+// renames it to the target schema.
+func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres.DesiredStateProvider, projectConfig *util.Config, desiredState string) (*ir.IR, string, error) {
+	// Apply desired state SQL to the provider (embedded postgres or external database)
+	if err := provider.ApplySchema(ctx, config.Schema, desiredState, dataLoadSettings(projectConfig.Data)); err != nil {
+		return nil, "", fmt.Errorf("failed to apply desired state: %w", err)
+	}
+
+	// Inspect the provider database to get desired state IR
+	inspection := config.providerConnection(provider)
+
+	// Get the temporary schema name where desired state SQL was applied.
+	// Both embedded and external database providers use temporary schemas with unique timestamps
+	// (e.g., pgschema_tmp_20251030_154501_123456789) to ensure isolation and prevent conflicts.
+	schemaToInspect := provider.GetSchemaName()
+	if schemaToInspect == "" {
+		schemaToInspect = config.Schema
+	}
+
+	// managedSchema is config.Schema (not schemaToInspect): when the provider
+	// uses a temporary comparison schema, schemaToInspect is that temp
+	// schema's literal name, but config.Schema is the real schema it stands
+	// in for - the Inspector needs both to correctly scope extension-owned
+	// type handling to the real schema, not the temp one (PR #608 review
+	// feedback; see Inspector.SetManagedSchema).
+	desiredStateIR, err := projectConfig.InspectDatabase(&inspection, schemaToInspect, config.Schema)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to get desired state: %w", err)
+	}
+
+	if err := warnUnmanagedRows(ctx, warningWriter, &inspection, desiredStateIR, schemaToInspect, projectConfig.Data); err != nil {
+		return nil, "", err
+	}
+
+	// Before the temporary schema is renamed: its name in a row is the trace
+	// of a rewrite, and the rename does not touch rows.
+	if schemaToInspect != config.Schema {
+		if err := rejectRowsChangedByLoad(desiredStateIR, schemaToInspect); err != nil {
+			return nil, "", err
+		}
+	}
+	return desiredStateIR, schemaToInspect, nil
 }
 
 // outputSpec represents a single output specification

@@ -1456,3 +1456,52 @@ COMMENT ON TABLE "tmp".name IS 'see public.name';`
 		t.Errorf("qualifyShadowedTypeReferences() changed SQL without shadowed types:\n%s", got)
 	}
 }
+
+func TestQualifyInsertTargets(t *testing.T) {
+	const tmp = "pgschema_tmp_1"
+	for name, tc := range map[string]struct{ sql, want string }{
+		"bare name":             {`INSERT INTO country VALUES ('AU');`, `INSERT INTO "pgschema_tmp_1".country VALUES ('AU');`},
+		"quoted name":           {`insert into "Country Code" (code) values ('AU');`, `insert into "pgschema_tmp_1"."Country Code" (code) values ('AU');`},
+		"name with a dot in it": {`INSERT INTO "a.b" VALUES (1);`, `INSERT INTO "pgschema_tmp_1"."a.b" VALUES (1);`},
+		"non-ASCII name":        {`INSERT INTO país VALUES (1);`, `INSERT INTO "pgschema_tmp_1".país VALUES (1);`},
+		"other schema":          {`INSERT INTO other.country VALUES ('AU');`, `INSERT INTO other.country VALUES ('AU');`},
+		"other schema, spaced":  {`INSERT INTO "Other" . country VALUES ('AU');`, `INSERT INTO "Other" . country VALUES ('AU');`},
+		"comment and line break between the key words": {
+			"INSERT -- rows\n  /* here */ INTO country VALUES ('AU');",
+			"INSERT -- rows\n  /* here */ INTO \"pgschema_tmp_1\".country VALUES ('AU');",
+		},
+		"several statements": {
+			`INSERT INTO a VALUES (1); INSERT INTO b SELECT * FROM a;`,
+			`INSERT INTO "pgschema_tmp_1".a VALUES (1); INSERT INTO "pgschema_tmp_1".b SELECT * FROM a;`,
+		},
+		"in a CTE": {
+			`WITH moved AS (INSERT INTO a VALUES (1) RETURNING id) SELECT * FROM moved;`,
+			`WITH moved AS (INSERT INTO "pgschema_tmp_1".a VALUES (1) RETURNING id) SELECT * FROM moved;`,
+		},
+		"text that reads like one": {
+			`INSERT INTO note VALUES ('INSERT INTO country'); -- INSERT INTO country`,
+			`INSERT INTO "pgschema_tmp_1".note VALUES ('INSERT INTO country'); -- INSERT INTO country`,
+		},
+		"dollar-quoted value": {
+			`INSERT INTO note VALUES ($$INSERT INTO country$$);`,
+			`INSERT INTO "pgschema_tmp_1".note VALUES ($$INSERT INTO country$$);`,
+		},
+		"function body is left alone": {
+			`CREATE FUNCTION log() RETURNS void LANGUAGE sql AS $$ INSERT INTO audit VALUES (1) $$;`,
+			`CREATE FUNCTION log() RETURNS void LANGUAGE sql AS $$ INSERT INTO audit VALUES (1) $$;`,
+		},
+		"not an INSERT statement": {
+			`GRANT INSERT ON country TO app; CREATE TRIGGER t AFTER INSERT ON country FOR EACH ROW EXECUTE FUNCTION f(); SELECT 1 INTO reinsert_into;`,
+			`GRANT INSERT ON country TO app; CREATE TRIGGER t AFTER INSERT ON country FOR EACH ROW EXECUTE FUNCTION f(); SELECT 1 INTO reinsert_into;`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := qualifyInsertTargets(tc.sql, tmp); got != tc.want {
+				t.Errorf("qualifyInsertTargets(%q)\n got: %s\nwant: %s", tc.sql, got, tc.want)
+			}
+		})
+	}
+	if got := qualifyInsertTargets(`INSERT INTO a VALUES (1);`, ""); got != `INSERT INTO a VALUES (1);` {
+		t.Errorf("without a temporary schema: got %s", got)
+	}
+}
