@@ -636,6 +636,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 				index.Where = stripQualifiers(replaceString(index.Where))
 				for _, col := range index.Columns {
 					col.Operator = ir.StripSchemaQualifiers(replaceString(col.Operator), toSchema)
+					col.Collation = replaceString(col.Collation)
 					if index.IsExpression {
 						col.Name = stripQualifiers(replaceString(col.Name))
 					}
@@ -674,6 +675,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 				index.Where = stripQualifiers(replaceString(index.Where))
 				for _, col := range index.Columns {
 					col.Operator = ir.StripSchemaQualifiers(replaceString(col.Operator), toSchema)
+					col.Collation = replaceString(col.Collation)
 					if index.IsExpression {
 						col.Name = stripQualifiers(replaceString(col.Name))
 					}

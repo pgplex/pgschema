@@ -543,6 +543,9 @@ func generateIndexSQL(index *ir.Index, isConcurrent bool) string {
 	var columnParts []string
 	for _, col := range index.Columns {
 		part := col.Name
+		if col.Collation != "" {
+			part += " COLLATE " + ir.StripSchemaQualifiers(col.Collation, index.Schema)
+		}
 		if col.Operator != "" {
 			part += " " + col.Operator
 		}

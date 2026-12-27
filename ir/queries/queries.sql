@@ -672,6 +672,28 @@ WITH index_base AS (
             LEFT JOIN pg_namespace opn ON opn.oid = opc.opcnamespace
         ) as column_opclasses,
         ARRAY(
+            -- Explicit collation, only when it differs from the collation of the column
+            -- or expression (same rule as pg_get_indexdef). The collation of an expression
+            -- is not in the catalog, so look for the COLLATE that pg_get_indexdef prints.
+            -- Schema-qualified unless it lives in pg_catalog, like column collations.
+            SELECT CASE
+                WHEN coll.oid IS NULL OR coll.oid = ta.attcollation THEN ''
+                WHEN ta.attcollation IS NULL AND strpos(
+                    pg_get_indexdef(idx.indexrelid, 0, true),
+                    pg_get_indexdef(idx.indexrelid, k::int, true) || ' COLLATE ' ||
+                    CASE WHEN pg_collation_is_visible(coll.oid) THEN '' ELSE quote_ident(colln.nspname) || '.' END ||
+                    quote_ident(coll.collname)
+                ) = 0 THEN ''
+                WHEN colln.nspname = 'pg_catalog' THEN quote_ident(coll.collname)
+                ELSE quote_ident(colln.nspname) || '.' || quote_ident(coll.collname)
+            END
+            FROM generate_series(1, idx.indnkeyatts) k
+            LEFT JOIN pg_collation coll ON coll.oid = idx.indcollation[k-1]
+            LEFT JOIN pg_namespace colln ON colln.oid = coll.collnamespace
+            LEFT JOIN pg_attribute ta ON ta.attrelid = idx.indrelid AND ta.attnum = idx.indkey[k-1] AND ta.attnum <> 0
+            ORDER BY k
+        ) as column_collations,
+        ARRAY(
             SELECT pg_get_indexdef(idx.indexrelid, k::int, true)
             FROM generate_series(idx.indnkeyatts + 1, idx.indnatts) k
         ) as include_columns
@@ -737,6 +759,7 @@ SELECT
     ib.column_directions,
     ib.column_null_orderings,
     ib.column_opclasses,
+    ib.column_collations,
     ib.include_columns
 FROM index_base ib
 CROSS JOIN LATERAL (
