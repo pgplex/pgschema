@@ -563,6 +563,9 @@ func (i *Inspector) buildColumns(ctx context.Context, schema *IR, targetSchema s
 
 		if scale := i.safeInterfaceToInt64(col.NumericScale, -1); scale >= 0 {
 			scaleInt := int(scale)
+			if scaleInt > 1000 { // information_schema shows a negative scale as its 11 bits: -2 is 2046
+				scaleInt -= 2048
+			}
 			column.Scale = &scaleInt
 		}
 

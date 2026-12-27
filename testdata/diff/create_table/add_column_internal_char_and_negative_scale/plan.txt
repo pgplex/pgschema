@@ -1,0 +1,25 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ items
+    + code (column)
+    + flags (column)
+    + kind (column)
+    + ratio (column)
+    + thousands (column)
+
+SQL to be executed:
+--------------------------------------------------
+
+ALTER TABLE items ADD COLUMN kind "char" DEFAULT 'a'::"char" NOT NULL;
+
+ALTER TABLE items ADD COLUMN flags "char"[];
+
+ALTER TABLE items ADD COLUMN code character(1);
+
+ALTER TABLE items ADD COLUMN thousands numeric(5,-3);
+
+ALTER TABLE items ADD COLUMN ratio numeric(3,5);
