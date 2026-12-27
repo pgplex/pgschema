@@ -7,6 +7,7 @@ import (
 	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/internal/dump"
+	"github.com/pgplex/pgschema/ir"
 	"github.com/spf13/cobra"
 )
 
@@ -103,6 +104,12 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 	schemaIR, err := projectConfig.InspectDatabase(target, config.Schema, "")
 	if err != nil {
 		return "", fmt.Errorf("failed to get database schema: %w", err)
+	}
+
+	// The dump is a desired state, so it is held to the [data] rules that plan
+	// applies to one.
+	if err := ir.ValidateDataTables(schemaIR, config.Schema, projectConfig.Data); err != nil {
+		return "", err
 	}
 
 	// Generate the complete schema, preserving partitioned index identities.

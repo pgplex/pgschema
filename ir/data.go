@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -40,18 +41,21 @@ func (c *DataConfig) IgnoresColumn(table, column string) bool {
 		return false
 	}
 	for _, entry := range c.IgnoreColumns {
-		entryTable, entryColumn, qualified := strings.Cut(entry, ".")
-		if !qualified {
-			if entry == column {
-				return true
-			}
-			continue
-		}
-		if entryTable == table && entryColumn == column {
+		if ignoreColumnsEntryNames(entry, table, column) {
 			return true
 		}
 	}
 	return false
+}
+
+// ignoreColumnsEntryNames reports whether one ignore_columns entry names the
+// column of the table. Nothing in an entry is a pattern.
+func ignoreColumnsEntryNames(entry, table, column string) bool {
+	entryTable, entryColumn, qualified := strings.Cut(entry, ".")
+	if !qualified {
+		return entry == column
+	}
+	return entryTable == table && entryColumn == column
 }
 
 // ExactTables returns the tables entries that name one table: those with no
@@ -339,4 +343,240 @@ func readTableRows(ctx context.Context, tx queries.DBTX, table *Table) ([]*Row, 
 		return nil, fmt.Errorf("failed to read rows of table %q: %w", table.Name, err)
 	}
 	return rows, nil
+}
+
+// dataKeyTypes are the built-in types a primary key column of a table listed
+// under [data] may have, as the inspector spells them in Column.DataType:
+// varchar(n) is "varchar" and char(n) is "character". An enum of the inspected
+// schema is allowed too. Rows are matched by the text of their key values, and
+// v1 accepts no other type for them: a domain is rejected whatever it is over.
+var dataKeyTypes = []string{"smallint", "integer", "bigint", "text", "varchar", "character", "uuid", "boolean", "date"}
+
+// dataKeyTypesText names the allowed key types the way a user writes them.
+const dataKeyTypesText = "smallint, integer, bigint, text, varchar, char, uuid, boolean, date or an enum of the same schema"
+
+// oidAliasTypes print the name of the object an OID refers to. The name depends
+// on the search_path and on the schema the object is in, which differs in the
+// plan database (see DataSessionSettings).
+var oidAliasTypes = []string{
+	"regclass", "regtype", "regproc", "regprocedure", "regoper", "regoperator",
+	"regnamespace", "regrole", "regconfig", "regdictionary", "regcollation",
+}
+
+// ValidateDataTables checks that pgschema can manage the rows of every table
+// of the schema that is listed under [data], and that every ignore_columns
+// entry names a column of one of them. It returns the first problem it finds.
+//
+// It checks one database state, and that must be a state the user writes: the
+// desired state in plan, the inspected database in dump. It must not run on
+// the current state in plan. A target database that breaks a rule is repaired
+// by a plan, and that plan could not be made.
+//
+// A table that is both listed by name and matched by [ignore] is not reported
+// here: it is not in the IR, so the inspector reports it (see buildTables).
+func ValidateDataTables(schemaIR *IR, schemaName string, cfg *DataConfig) error {
+	if cfg == nil {
+		return nil
+	}
+
+	var tables []*Table
+	if dbSchema, ok := schemaIR.GetSchema(schemaName); ok {
+		for _, name := range slices.Sorted(maps.Keys(dbSchema.Tables)) {
+			if cfg.IsDataTable(name) {
+				tables = append(tables, dbSchema.Tables[name])
+			}
+		}
+		for _, table := range tables {
+			if err := validateDataTable(dbSchema, table, cfg); err != nil {
+				return err
+			}
+		}
+	}
+
+	for _, entry := range cfg.IgnoreColumns {
+		if !ignoreColumnsEntryNamesAny(entry, tables) {
+			return fmt.Errorf("[data] ignore_columns: entry %q matches no column of a table listed under [data] tables; an entry is a \"column\" or \"table.column\" name, not a pattern", entry)
+		}
+	}
+
+	if cycle := dataForeignKeyCycle(tables); cycle != nil {
+		quoted := make([]string, len(cycle))
+		for i, name := range cycle {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		return fmt.Errorf("foreign key cycle between tables listed under [data]: %s; pgschema cannot order the row changes of tables that reference each other", strings.Join(quoted, " -> "))
+	}
+	return nil
+}
+
+// validateDataTable checks one listed table on its own.
+func validateDataTable(dbSchema *Schema, table *Table, cfg *DataConfig) error {
+	// Before the primary key: a partition has no primary key of its own in the
+	// IR, and "has no primary key" would send the user the wrong way.
+	if table.IsPartitioned {
+		return fmt.Errorf("table %q is partitioned; [data] tables cannot list a partitioned table", table.Name)
+	}
+	if table.PartitionOf != "" {
+		return fmt.Errorf("table %q is a partition of %q; [data] tables cannot list a partition", table.Name, table.PartitionOf)
+	}
+
+	key := table.PrimaryKeyColumns()
+	if len(key) == 0 {
+		return fmt.Errorf("table %q has no primary key; a table listed under [data] needs one, because its rows are matched by primary key", table.Name)
+	}
+	columns := table.columnsByPosition()
+	for _, name := range key {
+		for _, column := range columns {
+			if column.Name != name {
+				continue
+			}
+			if err := validateDataKeyColumn(dbSchema, table, column, cfg); err != nil {
+				return err
+			}
+		}
+	}
+
+	if len(table.AllInheritanceChildren) > 0 {
+		children := make([]string, len(table.AllInheritanceChildren))
+		for i, child := range table.AllInheritanceChildren {
+			children[i] = fmt.Sprintf("%q", child.Name)
+			if child.Schema != table.Schema {
+				children[i] = fmt.Sprintf("%q.%q", child.Schema, child.Name)
+			}
+		}
+		sort.Strings(children)
+		return fmt.Errorf("table %q has INHERITS children (%s); [data] tables cannot list a table that other tables inherit from, because reading it returns their rows too", table.Name, strings.Join(children, ", "))
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(table.Constraints)) {
+		constraint := table.Constraints[name]
+		if constraint.Type == ConstraintTypeForeignKey && constraint.ReferencedSchema == table.Schema && constraint.ReferencedTable == table.Name {
+			return fmt.Errorf("table %q has a foreign key to itself (%s); [data] tables cannot list a table whose rows reference each other", table.Name, name)
+		}
+	}
+
+	for _, column := range columns {
+		if cfg.IgnoresColumn(table.Name, column.Name) {
+			// A generated column is never written, and an identity column
+			// always has a value to fall back on.
+			if !column.IsNullable && column.DefaultValue == nil && column.Identity == nil && !column.IsGenerated {
+				return fmt.Errorf("[data] ignore_columns: column %q of table %q is NOT NULL and has no default; an ignored column must be nullable or have a default, because pgschema inserts rows without it", column.Name, table.Name)
+			}
+			continue
+		}
+		if column.IsGenerated {
+			continue
+		}
+		if slices.Contains(oidAliasTypes, strings.TrimSuffix(column.DataType, "[]")) {
+			return fmt.Errorf("table %q: column %q has type %s, whose text names an object differently from one database to another; add the column to [data] ignore_columns or remove the table from [data] tables", table.Name, column.Name, column.DataType)
+		}
+	}
+	return nil
+}
+
+// validateDataKeyColumn checks one primary key column of a listed table.
+func validateDataKeyColumn(dbSchema *Schema, table *Table, column *Column, cfg *DataConfig) error {
+	if column.IsGenerated {
+		return fmt.Errorf("table %q: primary key column %q is generated; a table listed under [data] needs a primary key that can be written", table.Name, column.Name)
+	}
+	if cfg.IgnoresColumn(table.Name, column.Name) {
+		return fmt.Errorf("[data] ignore_columns: column %q of table %q is part of the primary key, which identifies the rows and cannot be ignored", column.Name, table.Name)
+	}
+	// An identity column has no DefaultValue.
+	if column.DefaultValue != nil && nextvalSequenceName(*column.DefaultValue) == "" {
+		return fmt.Errorf("table %q: primary key column %q has a default, %s; under [data] the only default a primary key column may have is a sequence (serial or nextval) or an identity", table.Name, column.Name, *column.DefaultValue)
+	}
+	if !slices.Contains(dataKeyTypes, column.DataType) && !isEnumOfSchema(dbSchema, column.DataType) {
+		typeName := column.DataType
+		if typeName == "char" {
+			// The one-byte internal type. char(n) is spelled "character".
+			typeName = `"char"`
+		}
+		return fmt.Errorf("table %q: primary key column %q has type %s; under [data] a primary key column must be %s", table.Name, column.Name, typeName, dataKeyTypesText)
+	}
+	// Collation is already quoted. Which collations are deterministic is in the
+	// catalog, and v1 does not look there.
+	if column.Collation != "" && column.Collation != `"C"` && column.Collation != `"POSIX"` {
+		return fmt.Errorf("table %q: primary key column %q has collation %s; under [data] a primary key column must have the default collation, \"C\" or \"POSIX\"", table.Name, column.Name, column.Collation)
+	}
+	return nil
+}
+
+// isEnumOfSchema reports whether dataType names an enum of the schema. The
+// inspector spells the type of an enum column schema.name, each part quoted as
+// quote_ident does. An enum of another schema is not in the IR and is not
+// recognized.
+func isEnumOfSchema(dbSchema *Schema, dataType string) bool {
+	qualifier := nextIdentifier(dataType)
+	name, qualified := strings.CutPrefix(dataType[len(qualifier):], ".")
+	if qualifier == "" || !qualified || name == "" || nextIdentifier(name) != name {
+		return false
+	}
+	enum, ok := dbSchema.Types[unquoteIdentifier(name)]
+	return ok && enum.Kind == TypeKindEnum && enum.Schema == unquoteIdentifier(qualifier)
+}
+
+// ignoreColumnsEntryNamesAny reports whether an ignore_columns entry names a
+// column of one of the tables.
+func ignoreColumnsEntryNamesAny(entry string, tables []*Table) bool {
+	for _, table := range tables {
+		for _, column := range table.Columns {
+			if ignoreColumnsEntryNames(entry, table.Name, column.Name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// dataForeignKeyCycle returns the names of tables whose foreign keys form a
+// cycle, the first one repeated at the end, or nil when there is no cycle.
+// Only foreign keys from one of the given tables to another count: a cycle
+// that goes through a table pgschema does not write rows to is no obstacle.
+func dataForeignKeyCycle(tables []*Table) []string {
+	byName := make(map[string]*Table, len(tables))
+	for _, table := range tables {
+		byName[table.Name] = table
+	}
+
+	const (
+		unvisited = iota
+		onPath
+		done
+	)
+	state := make(map[string]int, len(tables))
+	var path []string
+	var visit func(table *Table) []string
+	visit = func(table *Table) []string {
+		state[table.Name] = onPath
+		path = append(path, table.Name)
+		for _, name := range slices.Sorted(maps.Keys(table.Constraints)) {
+			constraint := table.Constraints[name]
+			referenced, listed := byName[constraint.ReferencedTable]
+			if constraint.Type != ConstraintTypeForeignKey || constraint.ReferencedSchema != table.Schema || !listed {
+				continue
+			}
+			switch state[referenced.Name] {
+			case onPath:
+				start := slices.Index(path, referenced.Name)
+				return append(slices.Clone(path[start:]), referenced.Name)
+			case unvisited:
+				if cycle := visit(referenced); cycle != nil {
+					return cycle
+				}
+			}
+		}
+		path = path[:len(path)-1]
+		state[table.Name] = done
+		return nil
+	}
+	for _, table := range tables {
+		if state[table.Name] != unvisited {
+			continue
+		}
+		if cycle := visit(table); cycle != nil {
+			return cycle
+		}
+	}
+	return nil
 }

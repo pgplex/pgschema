@@ -388,6 +388,13 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		restorePartitionParents(desiredSchema, partitionParents)
 	}
 
+	// Only the desired state is held to the [data] rules. A target database
+	// that breaks one is repaired by this plan: checking currentStateIR as
+	// well would fail before the plan that removes the problem is made.
+	if err := ir.ValidateDataTables(desiredStateIR, config.Schema, projectConfig.Data); err != nil {
+		return nil, err
+	}
+
 	// Extract the target database's major version (e.g. "PostgreSQL 18.1" -> 18)
 	// to gate version-specific DDL and rewrites. Zero (unknown) is handled
 	// differently by the two consumers: the diff assumes a current server and
