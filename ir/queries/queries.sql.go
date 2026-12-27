@@ -2517,13 +2517,20 @@ WITH index_base AS (
         ) as column_null_orderings,
         ARRAY(
             SELECT CASE
-                WHEN opc.opcdefault THEN ''  -- Omit default operator classes
+                WHEN opc.opcdefault AND ia.attoptions IS NULL THEN ''  -- Omit default operator classes
                 WHEN opn.nspname IN ('pg_catalog', n.nspname) THEN quote_ident(opc.opcname)
                 ELSE quote_ident(opn.nspname) || '.' || quote_ident(opc.opcname)
-            END
+            END || COALESCE(
+                -- Operator class parameters, e.g. gist_trgm_ops (siglen='32')
+                (SELECT ' (' || string_agg(quote_ident(option_name) || '=' || quote_literal(option_value), ', ' ORDER BY option_name) || ')'
+                 FROM pg_options_to_table(ia.attoptions)),
+                ''
+            )
             FROM generate_series(1, idx.indnkeyatts) k
             LEFT JOIN pg_opclass opc ON opc.oid = idx.indclass[k-1]
             LEFT JOIN pg_namespace opn ON opn.oid = opc.opcnamespace
+            LEFT JOIN pg_attribute ia ON ia.attrelid = idx.indexrelid AND ia.attnum = k
+            ORDER BY k
         ) as column_opclasses,
         ARRAY(
             -- Explicit collation, only when it differs from the collation of the column

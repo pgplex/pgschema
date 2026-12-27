@@ -416,7 +416,7 @@ type IndexColumn struct {
 	Position  int    `json:"position"`
 	Direction string `json:"direction,omitempty"`  // ASC, DESC
 	NullOrder string `json:"null_order,omitempty"` // NULLS FIRST, NULLS LAST (only when non-default)
-	Operator  string `json:"operator,omitempty"`   // operator class
+	Operator  string `json:"operator,omitempty"`   // operator class with its parameters, e.g. gist_trgm_ops (siglen='32')
 	Collation string `json:"collation,omitempty"`  // explicit collation, quoted, schema-qualified unless in pg_catalog (only when it differs from the column's)
 }
 
