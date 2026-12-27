@@ -250,6 +250,13 @@ func TestDumpCommand_Issue731DomainCollation(t *testing.T) {
 	runExactMatchTest(t, "issue_731_domain_collation")
 }
 
+func TestDumpCommand_Issue789DomainNotValid(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	runExactMatchTest(t, "issue_789_domain_not_valid")
+}
+
 // Reproduces a bug where a column declared as `name` is dumped as `char[]`.
 // The inspector classifies any base type with pg_type.typelem <> 0 as an array,
 // but the `name` type has typelem = 18 (the OID of "char") despite not being an array.

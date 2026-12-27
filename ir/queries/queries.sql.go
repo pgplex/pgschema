@@ -1527,7 +1527,8 @@ SELECT
     n.nspname AS domain_schema,
     t.typname AS domain_name,
     c.conname AS constraint_name,
-    pg_get_constraintdef(c.oid, true) AS constraint_definition
+    pg_get_constraintdef(c.oid, true) AS constraint_definition,
+    c.convalidated AS is_valid
 FROM pg_constraint c
 JOIN pg_type t ON c.contypid = t.oid
 JOIN pg_namespace n ON t.typnamespace = n.oid
@@ -1552,6 +1553,7 @@ type GetDomainConstraintsRow struct {
 	DomainName           string         `db:"domain_name" json:"domain_name"`
 	ConstraintName       string         `db:"constraint_name" json:"constraint_name"`
 	ConstraintDefinition sql.NullString `db:"constraint_definition" json:"constraint_definition"`
+	IsValid              bool           `db:"is_valid" json:"is_valid"`
 }
 
 // GetDomainConstraints retrieves constraints for domains
@@ -1569,6 +1571,7 @@ func (q *Queries) GetDomainConstraints(ctx context.Context) ([]GetDomainConstrai
 			&i.DomainName,
 			&i.ConstraintName,
 			&i.ConstraintDefinition,
+			&i.IsValid,
 		); err != nil {
 			return nil, err
 		}
@@ -1588,7 +1591,8 @@ SELECT
     n.nspname AS domain_schema,
     t.typname AS domain_name,
     c.conname AS constraint_name,
-    pg_get_constraintdef(c.oid, true) AS constraint_definition
+    pg_get_constraintdef(c.oid, true) AS constraint_definition,
+    c.convalidated AS is_valid
 FROM pg_constraint c
 JOIN pg_type t ON c.contypid = t.oid
 JOIN pg_namespace n ON t.typnamespace = n.oid
@@ -1611,6 +1615,7 @@ type GetDomainConstraintsForSchemaRow struct {
 	DomainName           string         `db:"domain_name" json:"domain_name"`
 	ConstraintName       string         `db:"constraint_name" json:"constraint_name"`
 	ConstraintDefinition sql.NullString `db:"constraint_definition" json:"constraint_definition"`
+	IsValid              bool           `db:"is_valid" json:"is_valid"`
 }
 
 // GetDomainConstraintsForSchema retrieves constraints for domains in a specific schema
@@ -1628,6 +1633,7 @@ func (q *Queries) GetDomainConstraintsForSchema(ctx context.Context, dollar_1 sq
 			&i.DomainName,
 			&i.ConstraintName,
 			&i.ConstraintDefinition,
+			&i.IsValid,
 		); err != nil {
 			return nil, err
 		}

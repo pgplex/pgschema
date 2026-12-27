@@ -43,7 +43,21 @@ func generateCreateTypesSQL(types []*ir.Type, replaced map[string]*typeDiff, tar
 			CanRunInTransaction: true,
 		}
 
-		collector.collect(context, sql)
+		statements := []SQLStatement{{SQL: sql, CanRunInTransaction: true}}
+
+		// CREATE DOMAIN does not accept NOT VALID: a constraint that is not
+		// validated is added right after the domain, in the same step
+		// (issue #789).
+		if typeObj.Kind == ir.TypeKindDomain {
+			domainName := qualifyEntityNameMode(typeObj.Schema, typeObj.Name, targetSchema, collector.qualifySchema)
+			for _, constraint := range typeObj.Constraints {
+				if constraint.NotValid {
+					statements = append(statements, SQLStatement{SQL: alterDomainAddConstraintSQL(domainName, constraint), CanRunInTransaction: true})
+				}
+			}
+		}
+
+		collector.collectStatements(context, statements)
 
 		// A replaced type was dropped first, which discards its comment
 		// along with its ACL: re-emit the desired comment right after the
@@ -417,27 +431,48 @@ func generateAlterDomainStatements(oldDomain, newDomain *ir.Type, targetSchema s
 				statements = append(statements, fmt.Sprintf("ALTER DOMAIN %s DROP CONSTRAINT %s;", domainName, ir.QuoteIdentifier(oldConstraint.Name)))
 			}
 			// Note: unnamed constraints cannot be dropped individually
-		} else if oldConstraint.Name != "" && oldConstraint.Definition != newConstraint.Definition {
-			// Constraint exists but definition changed - need to drop and recreate
+		} else if oldConstraint.Name != "" && domainConstraintNeedsRecreate(oldConstraint, newConstraint) {
+			// Constraint exists but definition or validity changed - need to drop and recreate
 			statements = append(statements, fmt.Sprintf("ALTER DOMAIN %s DROP CONSTRAINT %s;", domainName, ir.QuoteIdentifier(oldConstraint.Name)))
 		}
 	}
 
-	// Add new constraints
+	// Add new constraints, and validate the ones that are now valid
 	for key, newConstraint := range newConstraints {
 		oldConstraint, exists := oldConstraints[key]
-		if !exists || (exists && oldConstraint.Definition != newConstraint.Definition) {
-			// Either new constraint or definition changed
-			constraintDef := newConstraint.Definition
-			if newConstraint.Name != "" {
-				statements = append(statements, fmt.Sprintf("ALTER DOMAIN %s ADD CONSTRAINT %s %s;", domainName, ir.QuoteIdentifier(newConstraint.Name), constraintDef))
-			} else {
-				statements = append(statements, fmt.Sprintf("ALTER DOMAIN %s ADD %s;", domainName, constraintDef))
-			}
+		switch {
+		case !exists || domainConstraintNeedsRecreate(oldConstraint, newConstraint):
+			// Either new constraint or definition or validity changed
+			statements = append(statements, alterDomainAddConstraintSQL(domainName, newConstraint))
+		case oldConstraint.NotValid && !newConstraint.NotValid && newConstraint.Name != "":
+			// Same definition, no longer NOT VALID: validate it in place
+			// rather than dropping and adding it again
+			statements = append(statements, fmt.Sprintf("ALTER DOMAIN %s VALIDATE CONSTRAINT %s;", domainName, ir.QuoteIdentifier(newConstraint.Name)))
 		}
 	}
 
 	return statements
+}
+
+// domainConstraintNeedsRecreate reports whether an existing domain constraint
+// must be dropped and added again to reach the desired one: its definition
+// changed, or it is validated and the desired one is NOT VALID, which no
+// ALTER DOMAIN can undo. Table CHECK constraints are recreated alike.
+func domainConstraintNeedsRecreate(oldConstraint, newConstraint *ir.DomainConstraint) bool {
+	return oldConstraint.Definition != newConstraint.Definition || (!oldConstraint.NotValid && newConstraint.NotValid)
+}
+
+// alterDomainAddConstraintSQL generates the ALTER DOMAIN ... ADD statement of
+// a domain constraint, with NOT VALID when the constraint is not validated.
+func alterDomainAddConstraintSQL(domainName string, constraint *ir.DomainConstraint) string {
+	constraintDef := constraint.Definition
+	if constraint.NotValid {
+		constraintDef += " NOT VALID"
+	}
+	if constraint.Name == "" {
+		return fmt.Sprintf("ALTER DOMAIN %s ADD %s;", domainName, constraintDef)
+	}
+	return fmt.Sprintf("ALTER DOMAIN %s ADD CONSTRAINT %s %s;", domainName, ir.QuoteIdentifier(constraint.Name), constraintDef)
 }
 
 // generateTypeSQL generates CREATE TYPE statement
@@ -488,8 +523,17 @@ func generateTypeSQL(typeObj *ir.Type, targetSchema string, qualifySchema bool) 
 			baseType += " COLLATE " + stripSchemaPrefixMode(typeObj.Collation, targetSchema, qualifySchema)
 		}
 
+		// NOT VALID constraints are not part of CREATE DOMAIN: the caller
+		// adds them with ALTER DOMAIN once the domain exists (issue #789).
+		var inlineConstraints []*ir.DomainConstraint
+		for _, constraint := range typeObj.Constraints {
+			if !constraint.NotValid {
+				inlineConstraints = append(inlineConstraints, constraint)
+			}
+		}
+
 		// Use multi-line format for better readability if there are constraints
-		hasConstraints := len(typeObj.Constraints) > 0 || typeObj.NotNull || typeObj.Default != ""
+		hasConstraints := len(inlineConstraints) > 0 || typeObj.NotNull || typeObj.Default != ""
 
 		if !hasConstraints {
 			return fmt.Sprintf("CREATE DOMAIN %s AS %s;", typeName, baseType)
@@ -507,7 +551,7 @@ func generateTypeSQL(typeObj *ir.Type, targetSchema string, qualifySchema bool) 
 
 		// Add domain constraints (CHECK constraints)
 		// Normalize VALUE to uppercase for consistency
-		for _, constraint := range typeObj.Constraints {
+		for _, constraint := range inlineConstraints {
 			constraintDef := constraint.Definition
 			if constraint.Name != "" {
 				lines = append(lines, fmt.Sprintf("  CONSTRAINT %s %s", ir.QuoteIdentifier(constraint.Name), constraintDef))
@@ -664,7 +708,7 @@ func typesEqual(old, new *ir.Type) bool {
 		}
 		for i, constraint := range old.Constraints {
 			newConstraint := new.Constraints[i]
-			if constraint.Name != newConstraint.Name || constraint.Definition != newConstraint.Definition {
+			if constraint.Name != newConstraint.Name || constraint.Definition != newConstraint.Definition || constraint.NotValid != newConstraint.NotValid {
 				return false
 			}
 		}

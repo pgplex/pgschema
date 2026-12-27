@@ -2662,9 +2662,13 @@ func (i *Inspector) buildTypes(ctx context.Context, schema *IR, targetSchema str
 			continue
 		}
 
+		// pg_get_constraintdef appends " NOT VALID" to a constraint that is
+		// not validated; keep it out of the definition and record it in
+		// NotValid, as table CHECK constraints do with IsValid.
 		domainConstraint := &DomainConstraint{
 			Name:       constraintName,
-			Definition: constraintDef,
+			Definition: strings.TrimSuffix(constraintDef, " NOT VALID"),
+			NotValid:   !constraint.IsValid,
 		}
 
 		domainConstraintsMap[key] = append(domainConstraintsMap[key], domainConstraint)

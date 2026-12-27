@@ -530,7 +530,12 @@ type TypeColumn struct {
 // DomainConstraint represents a constraint on a domain
 type DomainConstraint struct {
 	Name       string `json:"name"`
-	Definition string `json:"definition"`
+	Definition string `json:"definition"` // without the NOT VALID suffix; see NotValid
+	// NotValid is set when the constraint was added NOT VALID and has not been
+	// validated (pg_constraint.convalidated is false). CREATE DOMAIN does not
+	// accept NOT VALID, so such a constraint is added by ALTER DOMAIN after
+	// the domain is created (issue #789).
+	NotValid bool `json:"not_valid,omitempty"`
 }
 
 // Type represents a PostgreSQL user-defined type
