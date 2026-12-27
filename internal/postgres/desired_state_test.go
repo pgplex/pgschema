@@ -517,6 +517,11 @@ func TestReplaceSchemaInSearchPath_StringsAndComments(t *testing.T) {
 			expected: `SET search_path = "--x", "pgschema_tmp_x"`,
 		},
 		{
+			name:     "string literal after a quoted identifier that holds an apostrophe",
+			sql:      `CREATE TABLE t ("driver's license" text); INSERT INTO t VALUES ('SET search_path = public');`,
+			expected: `CREATE TABLE t ("driver's license" text); INSERT INTO t VALUES ('SET search_path = public');`,
+		},
+		{
 			name:     "dollar-quoted block is rewritten whole, comments included",
 			sql:      "DO $$ BEGIN SET search_path = public, pg_temp; -- SET search_path TO public\n END $$;",
 			expected: "DO $$ BEGIN SET search_path = \"pgschema_tmp_x\", pg_temp; -- SET search_path TO \"pgschema_tmp_x\"\n END $$;",
@@ -631,6 +636,16 @@ func TestReplaceSchemaInDefaultPrivileges(t *testing.T) {
 			name:     "statement after a string literal with the same words",
 			sql:      "INSERT INTO t VALUES ('run ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r');\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r;",
 			expected: "INSERT INTO t VALUES ('run ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r');\nALTER DEFAULT PRIVILEGES IN SCHEMA \"pgschema_tmp_x\" GRANT SELECT ON TABLES TO r;",
+		},
+		{
+			name:     "string literal after a quoted identifier that holds an apostrophe",
+			sql:      `CREATE TABLE t ("driver's license" text); INSERT INTO t VALUES ('IN SCHEMA public');`,
+			expected: `CREATE TABLE t ("driver's license" text); INSERT INTO t VALUES ('IN SCHEMA public');`,
+		},
+		{
+			name:     "statement after a quoted identifier that holds a line comment marker",
+			sql:      `CREATE TABLE "a--b" (id int); ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r;`,
+			expected: `CREATE TABLE "a--b" (id int); ALTER DEFAULT PRIVILEGES IN SCHEMA "pgschema_tmp_x" GRANT SELECT ON TABLES TO r;`,
 		},
 		{
 			name:     "dollar-quoted block is rewritten whole, strings included",
@@ -785,6 +800,66 @@ func TestStripSchemaQualifications_EscapeStrings(t *testing.T) {
 			name:     "code is stripped and the string after it is preserved",
 			sql:      `INSERT INTO public.t VALUES ('public.t');`,
 			expected: `INSERT INTO t VALUES ('public.t');`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := stripSchemaQualifications(tt.sql, "public")
+			if result != tt.expected {
+				t.Errorf("stripSchemaQualifications(%q, %q)\n  got:  %q\n  want: %q", tt.sql, "public", result, tt.expected)
+			}
+		})
+	}
+}
+
+// A double-quoted identifier is code: a quote or a comment marker inside it does
+// not start a string literal or a comment, and its schema qualifier is stripped.
+func TestStripSchemaQualifications_QuotedIdentifiers(t *testing.T) {
+	tests := []struct {
+		name     string
+		sql      string
+		expected string
+	}{
+		{
+			name:     "string literal after a quoted identifier that holds an apostrophe",
+			sql:      `CREATE TABLE t ("driver's license" text); INSERT INTO t VALUES ('see public.users');`,
+			expected: `CREATE TABLE t ("driver's license" text); INSERT INTO t VALUES ('see public.users');`,
+		},
+		{
+			name:     "code after a quoted identifier that holds an apostrophe",
+			sql:      `SELECT "it's" FROM public.t;`,
+			expected: `SELECT "it's" FROM t;`,
+		},
+		{
+			name:     "apostrophe after an escaped quote in a quoted identifier",
+			sql:      `SELECT "a""b'c" FROM public.t; INSERT INTO t VALUES ('public.x');`,
+			expected: `SELECT "a""b'c" FROM t; INSERT INTO t VALUES ('public.x');`,
+		},
+		{
+			name:     "line comment marker in a quoted identifier",
+			sql:      `CREATE TABLE public."a--b" (id int); CREATE TABLE public.t (id int);`,
+			expected: `CREATE TABLE "a--b" (id int); CREATE TABLE t (id int);`,
+		},
+		{
+			name:     "block comment marker in a quoted identifier",
+			sql:      `CREATE TABLE public."a/*b" (id int); CREATE TABLE public.t (id int);`,
+			expected: `CREATE TABLE "a/*b" (id int); CREATE TABLE t (id int);`,
+		},
+		{
+			name:     "quoted schema is stripped from quoted and unquoted objects",
+			sql:      `SELECT * FROM "public"."t" JOIN "public".u ON true;`,
+			expected: `SELECT * FROM "t" JOIN u ON true;`,
+		},
+		{
+			name:     "schema is stripped from a quoted object that holds an apostrophe",
+			sql:      `CREATE TABLE public."my'tbl" (id int); CREATE TABLE public.u (id int);`,
+			expected: `CREATE TABLE "my'tbl" (id int); CREATE TABLE u (id int);`,
+		},
+		{
+			name:     "quoted identifier that is not closed runs to the end",
+			sql:      `SELECT public.a, "it's`,
+			expected: `SELECT a, "it's`,
 		},
 	}
 
@@ -1088,6 +1163,15 @@ LANGUAGE sql AS $$ SELECT * FROM public.name $$;
 COMMENT ON FUNCTION f IS 'public.name';`
 	if got := qualifyShadowedTypeReferences(sql, "public", "tmp", catalogTypes); got != want {
 		t.Errorf("qualifyShadowedTypeReferences() =\n%s\nwant:\n%s", got, want)
+	}
+
+	// An apostrophe inside a quoted identifier does not open a string literal.
+	quotedIdent := `CREATE TABLE public.name ("driver's license" text);
+COMMENT ON TABLE public.name IS 'see public.name';`
+	wantQuotedIdent := `CREATE TABLE "tmp".name ("driver's license" text);
+COMMENT ON TABLE "tmp".name IS 'see public.name';`
+	if got := qualifyShadowedTypeReferences(quotedIdent, "public", "tmp", catalogTypes); got != wantQuotedIdent {
+		t.Errorf("qualifyShadowedTypeReferences() =\n%s\nwant:\n%s", got, wantQuotedIdent)
 	}
 
 	// No created object shares a pg_catalog type name: unchanged.

@@ -143,6 +143,10 @@ func stripSchemaQualificationsPreservingStrings(text string, schemaName string) 
 // or e'...') a backslash also escapes the character after it, so a backslash
 // and a quote do not end the string. In an ordinary string a backslash is an
 // ordinary character, as it is with standard_conforming_strings on.
+//
+// A double-quoted identifier is code and is passed to fn. A quote or a comment
+// marker inside it ("driver's license", "a--b") does not start a string or a
+// comment.
 func mapCodePreservingStrings(text string, fn func(string) string) string {
 	var result strings.Builder
 	result.Grow(len(text))
@@ -163,6 +167,10 @@ func mapCodePreservingStrings(text string, fn func(string) string) string {
 	}
 
 	for i < len(text) {
+		if text[i] == '"' {
+			i = skipQuotedIdentifier(text, i)
+			continue
+		}
 		if end := skipStringOrComment(text, i); end > i {
 			flushCode(i)
 			i = end
@@ -232,6 +240,19 @@ func skipStringOrComment(text string, i int) int {
 	}
 
 	return i
+}
+
+// skipQuotedIdentifier returns the index just past the double-quoted identifier
+// that starts at text[i]. One that is not closed runs to the end of text.
+//
+// A quote inside a quoted identifier is written as two quotes. They close one
+// quoted span and open the next, so the identifier simply ends at the next quote.
+func skipQuotedIdentifier(text string, i int) int {
+	closing := strings.IndexByte(text[i+1:], '"')
+	if closing == -1 {
+		return len(text)
+	}
+	return i + closing + 2
 }
 
 // qualifyShadowedTypeReferences points target-schema qualifiers of the objects
@@ -360,9 +381,8 @@ var dollarQuoteTagRe = regexp.MustCompile(`^\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
 
 // findDollarQuoteOpeningTag returns the [start, end) byte range of the first
 // dollar-quote tag in text that is outside string literals, double-quoted
-// identifiers and comments, or -1, -1 when there is none. Strings and comments
-// follow the rules of mapCodePreservingStrings; a quote inside a quoted
-// identifier is written as two quotes.
+// identifiers and comments, or -1, -1 when there is none. Strings, quoted
+// identifiers and comments follow the rules of mapCodePreservingStrings.
 func findDollarQuoteOpeningTag(text string) (start, end int) {
 	i := 0
 	for i < len(text) {
@@ -372,13 +392,7 @@ func findDollarQuoteOpeningTag(text string) (start, end int) {
 		}
 		switch text[i] {
 		case '"':
-			// The two quotes of an escaped quote close one quoted span and open
-			// the next, so a quoted identifier simply ends at the next quote.
-			closing := strings.IndexByte(text[i+1:], '"')
-			if closing == -1 {
-				return -1, -1
-			}
-			i += closing + 2
+			i = skipQuotedIdentifier(text, i)
 		case '$':
 			if tag := dollarQuoteTagRe.FindString(text[i:]); tag != "" {
 				return i, i + len(tag)
@@ -674,19 +688,6 @@ func blankStringsAndComments(text string) string {
 		}
 	}
 	return string(out)
-}
-
-// skipQuotedIdentifier returns the index just past the double-quoted identifier
-// that starts at text[i]. One that is not closed runs to the end of text.
-//
-// A quote inside a quoted identifier is written as two quotes. They close one
-// quoted span and open the next, so the identifier simply ends at the next quote.
-func skipQuotedIdentifier(text string, i int) int {
-	closing := strings.IndexByte(text[i+1:], '"')
-	if closing == -1 {
-		return len(text)
-	}
-	return i + closing + 2
 }
 
 // replaceSchemaInDefaultPrivileges replaces schema names in ALTER DEFAULT PRIVILEGES statements.
