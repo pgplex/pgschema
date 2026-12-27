@@ -1,13 +1,31 @@
 {
   "version": "1.0.0",
-  "pgschema_version": "2.0.2",
+  "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
-    "hash": "a6d455e0695bf779e36a81592e6b9e2cbb29cd0d7778dc021d19ed76feacfe53"
+    "hash": "58f5cc54c128e17eba90f374f39e75f7128e3592f9cdab9f62c406bf58a8cdf2"
   },
   "groups": [
     {
       "steps": [
+        {
+          "sql": "ALTER SEQUENCE batch_id_seq AS integer MAXVALUE 2147483647;",
+          "type": "sequence",
+          "operation": "alter",
+          "path": "public.batch_id_seq"
+        },
+        {
+          "sql": "ALTER SEQUENCE countdown_seq AS integer MINVALUE -32768;",
+          "type": "sequence",
+          "operation": "alter",
+          "path": "public.countdown_seq"
+        },
+        {
+          "sql": "ALTER SEQUENCE order_id_seq AS integer START WITH 1000;",
+          "type": "sequence",
+          "operation": "alter",
+          "path": "public.order_id_seq"
+        },
         {
           "sql": "ALTER SEQUENCE user_id_seq INCREMENT BY 5 CYCLE;",
           "type": "sequence",

@@ -194,38 +194,39 @@ func (d *sequenceDiff) generateAlterSequenceStatements(targetSchema string) []st
 	// Check for changes in sequence parameters
 	var alterParts []string
 
+	oldMin, oldMax := sequenceBounds(d.Old)
+	newMin, newMax := sequenceBounds(d.New)
+
+	if oldType, newType := sequenceDataType(d.Old), sequenceDataType(d.New); oldType != newType {
+		alterParts = append(alterParts, fmt.Sprintf("AS %s", newType))
+
+		// PostgreSQL moves a bound that is at the old type's limit to the new type's
+		// limit, so compare against the moved value.
+		oldTypeMin, oldTypeMax := sequenceTypeLimits(oldType)
+		newTypeMin, newTypeMax := sequenceTypeLimits(newType)
+		if oldMin == oldTypeMin {
+			oldMin = newTypeMin
+		}
+		if oldMax == oldTypeMax {
+			oldMax = newTypeMax
+		}
+	}
+
 	if d.Old.Increment != d.New.Increment {
 		alterParts = append(alterParts, fmt.Sprintf("INCREMENT BY %d", d.New.Increment))
 	}
 
-	// Handle MinValue changes with defaults
-	oldMin := defaultSequenceMinValue
-	if d.Old.MinValue != nil {
-		oldMin = *d.Old.MinValue
-	}
-	newMin := defaultSequenceMinValue
-	if d.New.MinValue != nil {
-		newMin = *d.New.MinValue
-	}
 	if oldMin != newMin {
 		alterParts = append(alterParts, fmt.Sprintf("MINVALUE %d", newMin))
 	}
 
-	// Handle MaxValue changes with defaults
-	oldMax := defaultSequenceMaxValue
-	if d.Old.MaxValue != nil {
-		oldMax = *d.Old.MaxValue
-	}
-	newMax := defaultSequenceMaxValue
-	if d.New.MaxValue != nil {
-		newMax = *d.New.MaxValue
-	}
 	if oldMax != newMax {
 		alterParts = append(alterParts, fmt.Sprintf("MAXVALUE %d", newMax))
 	}
 
 	if d.Old.StartValue != d.New.StartValue {
-		alterParts = append(alterParts, fmt.Sprintf("RESTART WITH %d", d.New.StartValue))
+		// Not RESTART: that moves the current value and leaves the start value unchanged.
+		alterParts = append(alterParts, fmt.Sprintf("START WITH %d", d.New.StartValue))
 	}
 
 	// Handle Cache changes
@@ -259,6 +260,40 @@ func (d *sequenceDiff) generateAlterSequenceStatements(targetSchema string) []st
 	return statements
 }
 
+// sequenceDataType returns the sequence's type, bigint when none is recorded.
+func sequenceDataType(seq *ir.Sequence) string {
+	if seq.DataType == "" {
+		return "bigint"
+	}
+	return seq.DataType
+}
+
+// sequenceTypeLimits returns the smallest and largest value of a sequence type.
+func sequenceTypeLimits(dataType string) (int64, int64) {
+	switch dataType {
+	case "smallint":
+		return math.MinInt16, math.MaxInt16
+	case "integer":
+		return math.MinInt32, math.MaxInt32
+	default:
+		return math.MinInt64, math.MaxInt64
+	}
+}
+
+// sequenceBounds returns the sequence's MINVALUE and MAXVALUE. The inspector leaves
+// them unset when they are 1 and the type's largest value.
+func sequenceBounds(seq *ir.Sequence) (int64, int64) {
+	minValue := defaultSequenceMinValue
+	if seq.MinValue != nil {
+		minValue = *seq.MinValue
+	}
+	_, maxValue := sequenceTypeLimits(sequenceDataType(seq))
+	if seq.MaxValue != nil {
+		maxValue = *seq.MaxValue
+	}
+	return minValue, maxValue
+}
+
 // sequencesEqual checks if two sequences are structurally equal
 func sequencesEqual(old, new *ir.Sequence) bool {
 	if old.Schema != new.Schema {
@@ -268,16 +303,7 @@ func sequencesEqual(old, new *ir.Sequence) bool {
 		return false
 	}
 
-	// Compare DataType (default is bigint if empty)
-	oldDataType := old.DataType
-	if oldDataType == "" {
-		oldDataType = "bigint"
-	}
-	newDataType := new.DataType
-	if newDataType == "" {
-		newDataType = "bigint"
-	}
-	if oldDataType != newDataType {
+	if sequenceDataType(old) != sequenceDataType(new) {
 		return false
 	}
 
@@ -288,29 +314,9 @@ func sequencesEqual(old, new *ir.Sequence) bool {
 		return false
 	}
 
-	// Handle MinValue comparison with defaults
-	oldMin := defaultSequenceMinValue
-	if old.MinValue != nil {
-		oldMin = *old.MinValue
-	}
-	newMin := defaultSequenceMinValue
-	if new.MinValue != nil {
-		newMin = *new.MinValue
-	}
-	if oldMin != newMin {
-		return false
-	}
-
-	// Handle MaxValue comparison with defaults
-	oldMax := defaultSequenceMaxValue
-	if old.MaxValue != nil {
-		oldMax = *old.MaxValue
-	}
-	newMax := defaultSequenceMaxValue
-	if new.MaxValue != nil {
-		newMax = *new.MaxValue
-	}
-	if oldMax != newMax {
+	oldMin, oldMax := sequenceBounds(old)
+	newMin, newMax := sequenceBounds(new)
+	if oldMin != newMin || oldMax != newMax {
 		return false
 	}
 
