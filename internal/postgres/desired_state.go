@@ -187,6 +187,13 @@ func mapCodePreservingStrings(text string, fn func(string) string) string {
 // skipStringOrComment returns the index just past the single-quoted string
 // literal or SQL comment that starts at text[i], or i when none starts there.
 // A string or block comment that is not closed runs to the end of text.
+//
+// These follow PostgreSQL's lexer (scan.l), because a span read wrongly here
+// shifts every quote after it, to the end of the text:
+//   - a string goes on after its closing quote when the next quote is on a later
+//     line ('a'<newline>'b' is one literal), and an escape string stays one;
+//   - a line comment ends at a line feed or a carriage return;
+//   - block comments nest.
 func skipStringOrComment(text string, i int) int {
 	ch := text[i]
 
@@ -196,30 +203,34 @@ func skipStringOrComment(text string, i int) int {
 		// (bytes >= 0x80 are identifier characters too).
 		escapeString := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') &&
 			(i < 2 || !(isIdentChar(rune(text[i-2])) || text[i-2] >= 0x80))
-		i++ // skip opening quote
-		for i < len(text) {
-			if escapeString && text[i] == '\\' {
-				i = min(i+2, len(text)) // skip the backslash and the character it escapes
-			} else if text[i] == '\'' {
-				if i+1 < len(text) && text[i+1] == '\'' {
-					i += 2 // skip escaped ''
+		for {
+			i++ // skip opening quote
+			closed := false
+			for i < len(text) && !closed {
+				if escapeString && text[i] == '\\' {
+					i = min(i+2, len(text)) // skip the backslash and the character it escapes
+				} else if text[i] == '\'' {
+					if i+1 < len(text) && text[i+1] == '\'' {
+						i += 2 // skip escaped ''
+					} else {
+						i++ // skip closing quote
+						closed = true
+					}
 				} else {
-					i++ // skip closing quote
-					break
+					i++
 				}
-			} else {
-				i++
 			}
+			next := stringContinuation(text, i)
+			if !closed || next == -1 {
+				return i
+			}
+			i = next
 		}
-		return i
 	}
 
 	// Start of line comment (--)
 	if ch == '-' && i+1 < len(text) && text[i+1] == '-' {
-		i += 2
-		for i < len(text) && text[i] != '\n' {
-			i++
-		}
+		i = lineCommentEnd(text, i)
 		if i < len(text) {
 			i++ // skip the newline
 		}
@@ -229,17 +240,55 @@ func skipStringOrComment(text string, i int) int {
 	// Start of block comment (/* ... */)
 	if ch == '/' && i+1 < len(text) && text[i+1] == '*' {
 		i += 2
-		for i < len(text) {
-			if text[i] == '*' && i+1 < len(text) && text[i+1] == '/' {
+		for depth := 1; i < len(text) && depth > 0; {
+			switch {
+			case text[i] == '/' && i+1 < len(text) && text[i+1] == '*':
+				depth++
 				i += 2
-				break
+			case text[i] == '*' && i+1 < len(text) && text[i+1] == '/':
+				depth--
+				i += 2
+			default:
+				i++
 			}
-			i++
 		}
 		return i
 	}
 
 	return i
+}
+
+// lineCommentEnd returns the index of the line feed or carriage return that
+// ends the line comment starting at text[i], or len(text).
+func lineCommentEnd(text string, i int) int {
+	for i < len(text) && text[i] != '\n' && text[i] != '\r' {
+		i++
+	}
+	return i
+}
+
+// stringContinuation returns the index of the quote that continues a string
+// literal whose closing quote is just before text[i], or -1 when the literal
+// ends there. Between the two quotes there may be whitespace and line comments
+// only, with at least one line break (quotecontinue in scan.l).
+func stringContinuation(text string, i int) int {
+	newline := false
+	for i < len(text) {
+		switch ch := text[i]; {
+		case ch == '\n' || ch == '\r':
+			newline = true
+			i++
+		case ch == ' ' || ch == '\t' || ch == '\f' || ch == '\v':
+			i++
+		case ch == '-' && i+1 < len(text) && text[i+1] == '-':
+			i = lineCommentEnd(text, i)
+		case ch == '\'' && newline:
+			return i
+		default:
+			return -1
+		}
+	}
+	return -1
 }
 
 // skipQuotedIdentifier returns the index just past the double-quoted identifier
@@ -385,49 +434,47 @@ var dollarQuoteTagRe = regexp.MustCompile(`^\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
 // identifiers and comments, or -1, -1 when there is none. Strings, quoted
 // identifiers and comments follow the rules of mapCodePreservingStrings.
 //
-// A $ that continues an identifier starts no tag. Only text itself is looked
-// at, so a tag at its very start opens a block whatever came before text.
+// A $ that continues an unquoted identifier starts no tag. In PostgreSQL's
+// lexer (ident_start and ident_cont in scan.l) an identifier starts with a
+// letter, an underscore or a byte >= 0x80 and continues with those, digits and
+// $. A run of such characters is an identifier only if its first one may start
+// it: a$$ and my$col are identifiers, while in $1$$ and 1$$ a parameter or a
+// number ends before the $.
+//
+// Only text itself is looked at, so a tag at its very start opens a block
+// whatever came before text.
+//
+// Limitation: a number whose exponent follows a bare decimal point (1.e5$$) is
+// taken for the identifier e5$$.
 func findDollarQuoteOpeningTag(text string) (start, end int) {
-	i := 0
-	for i < len(text) {
-		if next := skipStringOrComment(text, i); next > i {
-			i = next
-			continue
-		}
-		switch text[i] {
-		case '"':
-			i = skipQuotedIdentifier(text, i)
-		case '$':
-			if !continuesIdentifier(text, i) {
+	// runStart is where the run of identifier characters that text[i-1] ends
+	// began, or -1 when text[i-1] is not one.
+	runStart := -1
+	for i := 0; i < len(text); {
+		ch := text[i]
+		if isIdentChar(rune(ch)) || ch >= 0x80 {
+			inIdentifier := runStart >= 0 && (isIdentStart(rune(text[runStart])) || text[runStart] >= 0x80)
+			if ch == '$' && !inIdentifier {
 				if tag := dollarQuoteTagRe.FindString(text[i:]); tag != "" {
 					return i, i + len(tag)
 				}
 			}
+			if runStart == -1 {
+				runStart = i
+			}
 			i++
-		default:
+			continue
+		}
+		runStart = -1
+		if ch == '"' {
+			i = skipQuotedIdentifier(text, i)
+		} else if next := skipStringOrComment(text, i); next > i {
+			i = next
+		} else {
 			i++
 		}
 	}
 	return -1, -1
-}
-
-// continuesIdentifier reports whether text[i] comes after the start of an
-// unquoted identifier and so, being an identifier character, belongs to it.
-//
-// In PostgreSQL's lexer (ident_start and ident_cont in scan.l) an identifier
-// starts with a letter, an underscore or a byte >= 0x80 and continues with
-// those, digits and $. The characters before text[i] that may continue an
-// identifier are one only if the first of them may start it: a$$ and my$col are
-// identifiers, while in $1$$ and 1$$ a parameter or a number ends before the $.
-//
-// Limitation: a number whose exponent follows a bare decimal point (1.e5$$) is
-// taken for the identifier e5$$.
-func continuesIdentifier(text string, i int) bool {
-	start := i
-	for start > 0 && (isIdentChar(rune(text[start-1])) || text[start-1] >= 0x80) {
-		start--
-	}
-	return start < i && (isIdentStart(rune(text[start])) || text[start] >= 0x80)
 }
 
 // schemaRegexes holds compiled regexes for a specific schema name, avoiding
@@ -598,9 +645,11 @@ func qualifyFunctionBodiesWithTempSchema(sql, schemaName, tempSchema string, obj
 // and preserves other schemas in the comma-separated list.
 //
 // Outside dollar-quoted blocks only code is rewritten: string literals and comments
-// are left alone, so data that happens to hold these words is not changed. A string
-// literal in the list itself (SET search_path = 'a', public) is kept and the schemas
-// around it are still replaced; a comment counts as whitespace.
+// are left alone, so data that happens to hold these words is not changed. That
+// includes a function body written as a string literal (AS 'begin ... end'), which
+// stripSchemaQualifications leaves alone as well. A string literal in the list
+// itself (SET search_path = 'a', public) is kept and the schemas around it are
+// still replaced; a comment counts as whitespace.
 //
 // Limitations:
 //   - A dollar-quoted block is rewritten whole, its strings and comments included, so
@@ -685,8 +734,8 @@ func replaceSchemaInSearchPath(sql string, targetSchema, tempSchema string) stri
 }
 
 // blankStringsAndComments returns text with every string literal overwritten by
-// quote characters and every comment by spaces. Length and newlines are kept,
-// so offsets into the result are offsets into text.
+// quote characters and every comment by spaces. Length and line breaks are
+// kept, so offsets into the result are offsets into text.
 //
 // A pattern run on the result sees a string literal as one opaque item, whatever
 // it holds, and a comment as whitespace.
@@ -707,7 +756,7 @@ func blankStringsAndComments(text string) string {
 			fill = '\''
 		}
 		for ; i < end; i++ {
-			if out[i] != '\n' {
+			if out[i] != '\n' && out[i] != '\r' {
 				out[i] = fill
 			}
 		}
@@ -730,7 +779,8 @@ func blankStringsAndComments(text string) string {
 // This ensures default privileges are created in the temporary schema where we can inspect them.
 //
 // Outside dollar-quoted blocks only code is rewritten: string literals and comments
-// are left alone. A dollar-quoted block is rewritten whole.
+// are left alone, a function body written as a string literal included. A
+// dollar-quoted block is rewritten whole.
 func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema string) string {
 	if targetSchema == "" || tempSchema == "" {
 		return sql

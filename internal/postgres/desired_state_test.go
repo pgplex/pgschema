@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -162,6 +163,26 @@ func TestSplitDollarQuotedSegments_TagsOutsideCode(t *testing.T) {
 			stripped: "-- price in $$\nCREATE FUNCTION \"f $$\"() RETURNS int LANGUAGE sql AS $body$ SELECT public.g() $body$;",
 		},
 		{
+			name: "function body after a nested block comment that holds an apostrophe",
+			sql:  "/* a /* b */ don't */\nCREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\nCREATE TABLE public.u (c text DEFAULT 'see public.x');",
+			segments: []dollarQuotedSegment{
+				{text: "/* a /* b */ don't */\nCREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS ", quoted: false},
+				{text: "$$ SELECT 1 $$", quoted: true},
+				{text: ";\nCREATE TABLE public.u (c text DEFAULT 'see public.x');", quoted: false},
+			},
+			stripped: "/* a /* b */ don't */\nCREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\nCREATE TABLE u (c text DEFAULT 'see public.x');",
+		},
+		{
+			name: "function body after an escape string continued on the next line",
+			sql:  "SELECT E'a'\n'b\\'c';\nCREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\nCREATE TABLE public.u (c text DEFAULT 'see public.x');",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT E'a'\n'b\\'c';\nCREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS ", quoted: false},
+				{text: "$$ SELECT 1 $$", quoted: true},
+				{text: ";\nCREATE TABLE public.u (c text DEFAULT 'see public.x');", quoted: false},
+			},
+			stripped: "SELECT E'a'\n'b\\'c';\nCREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\nCREATE TABLE u (c text DEFAULT 'see public.x');",
+		},
+		{
 			name: "quotes and comment markers inside a body do not hide its closing tag",
 			sql:  "CREATE FUNCTION public.f() RETURNS text LANGUAGE sql AS $$ SELECT 'don''t' || ' -- \" /* $$; SELECT public.g('$$');",
 			segments: []dollarQuotedSegment{
@@ -186,6 +207,20 @@ func TestSplitDollarQuotedSegments_TagsOutsideCode(t *testing.T) {
 				t.Errorf("stripSchemaQualifications(%q, \"public\")\n  got:  %q\n  want: %q", tt.sql, got, tt.stripped)
 			}
 		})
+	}
+}
+
+// A long run of $ after a letter is one identifier. Looking back to its start
+// from every $ made the scan quadratic: 400,000 of them took over a minute.
+func TestSplitDollarQuotedSegments_LongIdentifierIsLinear(t *testing.T) {
+	sql := "a" + strings.Repeat("$", 400000)
+	start := time.Now()
+	got := splitDollarQuotedSegments(sql)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("splitDollarQuotedSegments took %v on %d bytes", elapsed, len(sql))
+	}
+	if want := []dollarQuotedSegment{{text: sql, quoted: false}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("splitDollarQuotedSegments split a single identifier into %d segments", len(got))
 	}
 }
 
@@ -295,6 +330,16 @@ func TestSplitDollarQuotedSegments_DollarAfterIdentifier(t *testing.T) {
 			stripped: "SELECT 'a'$$ public.a $$, b;",
 		},
 		{
+			name: "comment right after an identifier that ends in $",
+			sql:  "SELECT x$/* $$ */ FROM public.t; DO $$ body $$;",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT x$/* $$ */ FROM public.t; DO ", quoted: false},
+				{text: "$$ body $$", quoted: true},
+				{text: ";", quoted: false},
+			},
+			stripped: "SELECT x$/* $$ */ FROM t; DO $$ body $$;",
+		},
+		{
 			name: "tag right after a closing tag opens a block",
 			sql:  "$$a$$$$b$$",
 			segments: []dollarQuotedSegment{
@@ -390,10 +435,7 @@ func TestSplitDollarQuotedSegments_UnchangedWithoutQuotesOrComments(t *testing.T
 		"$$$",
 		"$$$$",
 		"SELECT $1 + $2 FROM t;",
-		"SELECT $1$$ body $$;",
-		"SELECT a$$ FROM t; SELECT b$$ FROM u;",
 		"SELECT tbl$1 FROM t;",
-		"SELECT my$col$name FROM t; SELECT other$col$ FROM u;",
 		"AS $a$ x $$ y $a$ z $$ w $$;",
 		"AS $1a$ body $1a$;",
 		"AS $_$ body $_$; AS $a1$ body $a1$;",
@@ -691,6 +733,21 @@ func TestReplaceSchemaInSearchPath_StringsAndComments(t *testing.T) {
 			expected: `CREATE TABLE t ("driver's license" text); INSERT INTO t VALUES ('SET search_path = public');`,
 		},
 		{
+			name:     "body-start words inside a comment in the list",
+			sql:      "SET search_path = pg_catalog /* AS */, public",
+			expected: "SET search_path = pg_catalog /* AS */, \"pgschema_tmp_x\"",
+		},
+		{
+			name:     "list ends with a carriage return and a line feed",
+			sql:      "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = public\r\nAS $$ SELECT 1 $$;",
+			expected: "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = \"pgschema_tmp_x\"\r\nAS $$ SELECT 1 $$;",
+		},
+		{
+			name:     "function body written as a string literal is not rewritten",
+			sql:      "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS 'begin set search_path = public; end';",
+			expected: "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS 'begin set search_path = public; end';",
+		},
+		{
 			name:     "dollar-quoted block is rewritten whole, comments included",
 			sql:      "DO $$ BEGIN SET search_path = public, pg_temp; -- SET search_path TO public\n END $$;",
 			expected: "DO $$ BEGIN SET search_path = \"pgschema_tmp_x\", pg_temp; -- SET search_path TO \"pgschema_tmp_x\"\n END $$;",
@@ -749,9 +806,39 @@ func TestBlankStringsAndComments(t *testing.T) {
 			expected: `"it's" ''' "a--b" ''' "c/*d" '''`,
 		},
 		{
+			name:     "nested block comment ends at its own closing marker",
+			text:     "a /* x /* y */ 'z */ b 'c'",
+			expected: "a " + strings.Repeat(" ", 18) + " b '''",
+		},
+		{
+			name:     "escape string continued on the next line is one literal",
+			text:     "E'a'\n  'b\\'c' d 'e'",
+			expected: "E'''\n'''''''' d '''",
+		},
+		{
+			name:     "string continued after a line comment is one literal",
+			text:     "E'a' -- x\n'b\\'c' d",
+			expected: "E''''''''\n'''''' d",
+		},
+		{
+			name:     "string on the same line is not a continuation",
+			text:     "E'a' 'b\\'c' d",
+			expected: "E''' ''''c'''",
+		},
+		{
+			name:     "line comment ends at a carriage return",
+			text:     "a -- x\rb 'c'",
+			expected: "a     \rb '''",
+		},
+		{
+			name:     "quoted identifier that is not closed runs to the end",
+			text:     `"abc 'x'`,
+			expected: `"abc 'x'`,
+		},
+		{
 			name:     "double quote inside a string literal or a comment does not open an identifier",
-			text:     "'a\"b' -- \"\n'c'",
-			expected: "'''''     \n'''",
+			text:     "'a\"b' x -- \"\n'c'",
+			expected: "''''' x     \n'''",
 		},
 	}
 
@@ -964,6 +1051,26 @@ func TestStripSchemaQualifications_EscapeStrings(t *testing.T) {
 			name:     "E ending a non-ASCII identifier does not start an escape string",
 			sql:      `SELECT éE'a\', public.fn();`,
 			expected: `SELECT éE'a\', fn();`,
+		},
+		{
+			name:     "escape string at the start of the text",
+			sql:      `E'it\'s public.x' || public.f()`,
+			expected: `E'it\'s public.x' || f()`,
+		},
+		{
+			name:     "escape string right after a dollar-quoted block",
+			sql:      `$$a$$E'it\'s public.x' || public.f()`,
+			expected: `$$a$$E'it\'s public.x' || f()`,
+		},
+		{
+			name:     "escape string cut off after a backslash",
+			sql:      `SELECT public.a, E'\`,
+			expected: `SELECT a, E'\`,
+		},
+		{
+			name:     "escape string continued on the next line",
+			sql:      "INSERT INTO t VALUES (E'a'\n'it\\'s public.x'); SELECT public.f();",
+			expected: "INSERT INTO t VALUES (E'a'\n'it\\'s public.x'); SELECT f();",
 		},
 		{
 			name:     "code is stripped and the string after it is preserved",
