@@ -707,8 +707,13 @@ func topologicallySortModifiedTables(tableDiffs []*tableDiff, tables map[string]
 	for keyA, tdA := range tableDiffMap {
 		// A child-local object may need a column an ancestor is adding.
 		ancestors := nearestModifiedAncestors(tdA.Table, tableDiffMap, tables)
-		if len(tdA.PartitionAddedColumns) > 0 {
-			if parentKey := partitionParentKey(tdA.Table); tableDiffMap[parentKey] != nil {
+		if len(tdA.PartitionAddedColumns) > 0 || tdA.AfterPartitionParent {
+			// A parent with nothing left to do itself has no diff; go past it
+			parentKey := partitionParentKey(tdA.Table)
+			for tableDiffMap[parentKey] == nil && tables[parentKey] != nil {
+				parentKey = partitionParentKey(tables[parentKey])
+			}
+			if tableDiffMap[parentKey] != nil {
 				ancestors = append(ancestors, parentKey)
 			}
 		}
