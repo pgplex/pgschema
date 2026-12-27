@@ -1,13 +1,25 @@
 {
   "version": "1.0.0",
-  "pgschema_version": "2.0.2",
+  "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
-    "hash": "ca023a9b3035810c567ac9399fe047ac2a2ac322d00351fe13e143d26bad1b9b"
+    "hash": "ac9a81ecc64a56d2d9a24d42e7f0c99d211f67918b06e2384f2eeec9bf3e7e48"
   },
   "groups": [
     {
       "steps": [
+        {
+          "sql": "CREATE POLICY user_write ON users FOR INSERT TO \"App_Admin\" WITH CHECK (true);",
+          "type": "table.policy",
+          "operation": "create",
+          "path": "public.users.user_write"
+        },
+        {
+          "sql": "ALTER POLICY user_read ON users TO \"App_Admin\", \"app-reader\";",
+          "type": "table.policy",
+          "operation": "alter",
+          "path": "public.users.user_read"
+        },
         {
           "sql": "ALTER POLICY user_tenant_isolation ON users TO testuser;",
           "type": "table.policy",

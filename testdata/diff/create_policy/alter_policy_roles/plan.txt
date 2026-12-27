@@ -5,9 +5,15 @@ Summary by type:
 
 Tables:
   ~ users
+    ~ user_read (policy)
     ~ user_tenant_isolation (policy)
+    + user_write (policy)
 
 SQL to be executed:
 --------------------------------------------------
+
+CREATE POLICY user_write ON users FOR INSERT TO "App_Admin" WITH CHECK (true);
+
+ALTER POLICY user_read ON users TO "App_Admin", "app-reader";
 
 ALTER POLICY user_tenant_isolation ON users TO testuser;

@@ -360,7 +360,7 @@ func normalizePolicy(policy *RLSPolicy) {
 		return
 	}
 
-	// Normalize roles - ensure consistent ordering and case
+	// Normalize roles - ensure consistent ordering
 	policy.Roles = normalizePolicyRoles(policy.Roles)
 
 	// Normalize expressions by removing extra whitespace
@@ -378,11 +378,11 @@ func normalizePolicyRoles(roles []string) []string {
 	// Normalize role names with special handling for PUBLIC
 	normalized := make([]string, len(roles))
 	for i, role := range roles {
-		// Keep PUBLIC in uppercase, normalize others to lowercase
+		// Role names come from the catalog and are case-sensitive, so keep them as they are
 		if strings.ToUpper(role) == "PUBLIC" {
 			normalized[i] = "PUBLIC"
 		} else {
-			normalized[i] = strings.ToLower(role)
+			normalized[i] = role
 		}
 	}
 
