@@ -2,13 +2,17 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 3 to modify
 
 Tables:
   ~ t_type
     ~ c (column)
-    ~ 1 (data)
-    ~ 2 (data)
-    ~ 3 (data)
+    ~ 1 (row)
+        c: 1.1 → 1.1
+    ~ 2 (row)
+        c: NULL → NULL
+    ~ 3 (row)
+        c: 0.5 → 0.5
 
 SQL to be executed:
 --------------------------------------------------

@@ -2,11 +2,12 @@ Plan: 1 to add.
 
 Summary by type:
   tables: 1 to add
+  rows: 2 to add
 
 Tables:
   + country
-    + IL (data)
-    + US (data)
+    + IL (row)
+    + US (row)
 
 SQL to be executed:
 --------------------------------------------------

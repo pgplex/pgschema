@@ -22,13 +22,30 @@
           "sql": "INSERT INTO feature (code, status) VALUES ('legacy_api', 'deprecated');",
           "type": "table.data",
           "operation": "create",
-          "path": "public.feature.legacy_api"
+          "path": "public.feature.legacy_api",
+          "row": {
+            "schema": "public",
+            "table": "feature",
+            "key": "legacy_api"
+          }
         },
         {
           "sql": "UPDATE feature SET status = 'deprecated' WHERE code = 'export';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.feature.export"
+          "path": "public.feature.export",
+          "row": {
+            "schema": "public",
+            "table": "feature",
+            "key": "export",
+            "changes": [
+              {
+                "column": "status",
+                "old": "'inactive'",
+                "new": "'deprecated'"
+              }
+            ]
+          }
         }
       ]
     }

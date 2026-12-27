@@ -12,31 +12,63 @@
           "sql": "INSERT INTO plan_tier (id, name, seat_limit) VALUES ('enterprise', 'Enterprise', NULL);",
           "type": "table.data",
           "operation": "create",
-          "path": "public.plan_tier.enterprise"
+          "path": "public.plan_tier.enterprise",
+          "row": {
+            "schema": "public",
+            "table": "plan_tier",
+            "key": "enterprise"
+          }
         },
         {
           "sql": "INSERT INTO feature_flag (key, tier, description) VALUES ('sso', 'enterprise', 'Single sign-on');",
           "type": "table.data",
           "operation": "create",
-          "path": "public.feature_flag.sso,enterprise"
+          "path": "public.feature_flag.sso,enterprise",
+          "row": {
+            "schema": "public",
+            "table": "feature_flag",
+            "key": "sso,enterprise"
+          }
         },
         {
           "sql": "UPDATE plan_tier SET seat_limit = 50 WHERE id = 'team';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.plan_tier.team"
+          "path": "public.plan_tier.team",
+          "row": {
+            "schema": "public",
+            "table": "plan_tier",
+            "key": "team",
+            "changes": [
+              {
+                "column": "seat_limit",
+                "old": "25",
+                "new": "50"
+              }
+            ]
+          }
         },
         {
           "sql": "DELETE FROM feature_flag WHERE key = 'old_flag' AND tier = 'legacy';",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.feature_flag.old_flag,legacy"
+          "path": "public.feature_flag.old_flag,legacy",
+          "row": {
+            "schema": "public",
+            "table": "feature_flag",
+            "key": "old_flag,legacy"
+          }
         },
         {
           "sql": "DELETE FROM plan_tier WHERE id = 'legacy';",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.plan_tier.legacy"
+          "path": "public.plan_tier.legacy",
+          "row": {
+            "schema": "public",
+            "table": "plan_tier",
+            "key": "legacy"
+          }
         }
       ]
     }

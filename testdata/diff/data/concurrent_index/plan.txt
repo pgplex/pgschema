@@ -2,12 +2,14 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 1 to add, 1 to modify, 1 to drop
 
 Tables:
   ~ country
-    + FR (data)
-    ~ IL (data)
-    - XX (data)
+    + FR (row)
+    ~ IL (row)
+        name: 'Israel' → 'State of Israel'
+    - XX (row)
     + country_name_idx (index)
 
 SQL to be executed:

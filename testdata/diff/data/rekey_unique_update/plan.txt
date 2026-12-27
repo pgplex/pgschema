@@ -2,11 +2,14 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 1 to modify, 1 to drop
 
 Tables:
   ~ country
-    ~ 1 (data)
-    - 2 (data)
+    ~ 1 (row)
+        code: 'IL' → 'US'
+        name: 'Israel' → 'United States'
+    - 2 (row)
 
 SQL to be executed:
 --------------------------------------------------

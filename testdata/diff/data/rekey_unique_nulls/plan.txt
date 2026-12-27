@@ -2,11 +2,12 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 1 to add, 1 to drop
 
 Tables:
   ~ country
-    - 2 (data)
-    + 20 (data)
+    - 2 (row)
+    + 20 (row)
 
 SQL to be executed:
 --------------------------------------------------

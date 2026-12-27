@@ -2,15 +2,17 @@ Plan: 2 to modify.
 
 Summary by type:
   tables: 2 to modify
+  rows: 2 to add, 1 to modify, 2 to drop
 
 Tables:
   ~ feature_flag
-    - old_flag,legacy (data)
-    + sso,enterprise (data)
+    - old_flag,legacy (row)
+    + sso,enterprise (row)
   ~ plan_tier
-    + enterprise (data)
-    - legacy (data)
-    ~ team (data)
+    + enterprise (row)
+    - legacy (row)
+    ~ team (row)
+        seat_limit: 25 → 50
 
 SQL to be executed:
 --------------------------------------------------

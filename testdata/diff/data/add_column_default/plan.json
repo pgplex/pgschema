@@ -18,25 +18,57 @@
           "sql": "INSERT INTO country (code, name, active) VALUES ('FR', 'France', false);",
           "type": "table.data",
           "operation": "create",
-          "path": "public.country.FR"
+          "path": "public.country.FR",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "FR"
+          }
         },
         {
           "sql": "UPDATE country SET active = NULL WHERE code = 'AU';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.country.AU"
+          "path": "public.country.AU",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "AU",
+            "changes": [
+              {
+                "column": "active",
+                "new": "NULL"
+              }
+            ]
+          }
         },
         {
           "sql": "UPDATE country SET active = true WHERE code = 'NZ';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.country.NZ"
+          "path": "public.country.NZ",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "NZ",
+            "changes": [
+              {
+                "column": "active",
+                "new": "true"
+              }
+            ]
+          }
         },
         {
           "sql": "DELETE FROM country WHERE code = 'XX';",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.country.XX"
+          "path": "public.country.XX",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "XX"
+          }
         }
       ]
     }

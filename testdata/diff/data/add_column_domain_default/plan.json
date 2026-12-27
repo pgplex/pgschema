@@ -24,13 +24,35 @@
           "sql": "UPDATE country SET region = NULL WHERE code = 'AU';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.country.AU"
+          "path": "public.country.AU",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "AU",
+            "changes": [
+              {
+                "column": "region",
+                "new": "NULL"
+              }
+            ]
+          }
         },
         {
           "sql": "UPDATE country SET region = 'Unknown' WHERE code = 'NZ';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.country.NZ"
+          "path": "public.country.NZ",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "NZ",
+            "changes": [
+              {
+                "column": "region",
+                "new": "'Unknown'"
+              }
+            ]
+          }
         }
       ]
     }

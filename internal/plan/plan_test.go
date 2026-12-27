@@ -423,3 +423,395 @@ func TestPlanSummaryRevokedDefaultPrivilegeSignature(t *testing.T) {
 		t.Errorf("summary lists a truncated signature:\n%s", summary)
 	}
 }
+
+// rowTestTable builds a table listed under [data] with text columns, the
+// first of which is the primary key. A nil value is NULL.
+func rowTestTable(name string, columns []string, rows ...[]*string) *ir.Table {
+	table := &ir.Table{
+		Schema:      "public",
+		Name:        name,
+		Constraints: map[string]*ir.Constraint{},
+		Indexes:     map[string]*ir.Index{},
+		DataManaged: true,
+		Rows:        []*ir.Row{},
+	}
+	for i, column := range columns {
+		table.Columns = append(table.Columns, &ir.Column{Name: column, DataType: "text", IsNullable: i > 0, Position: i + 1})
+	}
+	table.Constraints[name+"_pkey"] = &ir.Constraint{
+		Schema: "public", Table: name, Name: name + "_pkey", Type: ir.ConstraintTypePrimaryKey,
+		Columns: []*ir.ConstraintColumn{{Name: columns[0], Position: 1}},
+	}
+	for _, values := range rows {
+		table.Rows = append(table.Rows, &ir.Row{Values: values})
+	}
+	return table
+}
+
+// rowTestPlan plans the row changes that take the current tables to the
+// desired ones.
+func rowTestPlan(t *testing.T, current, desired []*ir.Table) *Plan {
+	t.Helper()
+	state := func(tables []*ir.Table) *ir.IR {
+		schemaIR := ir.NewIR()
+		for _, table := range tables {
+			schemaIR.GetOrCreateSchema(table.Schema).SetTable(table.Name, table)
+		}
+		return schemaIR
+	}
+	diffs, err := diff.GenerateMigrationForTarget(state(current), state(desired), "public", 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewPlan(diffs, 18, nil)
+}
+
+func rowValues(values ...string) []*string {
+	row := make([]*string, len(values))
+	for i := range values {
+		row[i] = &values[i]
+	}
+	return row
+}
+
+// planListing returns the human plan up to the SQL section.
+func planListing(t *testing.T, p *Plan) string {
+	t.Helper()
+	listing, _, found := strings.Cut(p.HumanColored(false), "SQL to be executed:")
+	if !found {
+		t.Fatalf("the plan has no SQL section:\n%s", p.HumanColored(false))
+	}
+	return listing
+}
+
+// reloaded writes the plan as JSON, as plan --output-json does, and reads it
+// back, as apply --plan does.
+func reloaded(t *testing.T, p *Plan) *Plan {
+	t.Helper()
+	encoded, err := p.ToJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := FromJSON([]byte(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.SourceDiffs) != 0 {
+		t.Fatal("a plan read from JSON has no source diffs")
+	}
+	return loaded
+}
+
+// Rows are listed under their table by key, a modified row with the old and
+// the new value of every column its UPDATE sets, and counted on a line of
+// their own: the table they belong to is one modified table, however many of
+// its rows change.
+func TestRowChanges_ListedWithOldAndNewValues(t *testing.T) {
+	columns := []string{"code", "name"}
+	p := rowTestPlan(t,
+		[]*ir.Table{rowTestTable("country", columns, rowValues("CI", "Ivory Coast"), rowValues("NZ", "New Zealand"))},
+		[]*ir.Table{rowTestTable("country", columns, rowValues("NZ", "Aotearoa New Zealand"), rowValues("FR", "France"))},
+	)
+
+	want := `Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+  rows: 1 to add, 1 to modify, 1 to drop
+
+Tables:
+  ~ country
+    - CI (row)
+    + FR (row)
+    ~ NZ (row)
+        name: 'New Zealand' → 'Aotearoa New Zealand'
+
+SQL to be executed:
+--------------------------------------------------
+
+INSERT INTO country (code, name) VALUES ('FR', 'France');
+
+UPDATE country SET name = 'Aotearoa New Zealand' WHERE code = 'NZ';
+
+DELETE FROM country WHERE code = 'CI';
+`
+	if got := p.HumanColored(false); got != want {
+		t.Errorf("human plan:\n%s\nwant:\n%s", got, want)
+	}
+	if got := reloaded(t, p).HumanColored(false); got != want {
+		t.Errorf("human plan read back from JSON:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The summary line leaves out what the plan has none of, as the other lines do.
+func TestRowChanges_SummaryOmitsZeroCounts(t *testing.T) {
+	columns := []string{"code", "name"}
+	p := rowTestPlan(t,
+		[]*ir.Table{rowTestTable("country", columns, rowValues("NZ", "New Zealand"))},
+		[]*ir.Table{rowTestTable("country", columns, rowValues("NZ", "New Zealand"), rowValues("FR", "France"), rowValues("IL", "Israel"))},
+	)
+	for _, listing := range []string{planListing(t, p), planListing(t, reloaded(t, p))} {
+		if !strings.Contains(listing, "\n  tables: 1 to modify\n  rows: 2 to add\n\n") {
+			t.Errorf("summary:\n%s", listing)
+		}
+	}
+}
+
+// Values print as the literals of the statements, so NULL, the empty string
+// and the string 'NULL' are three different things, in a plan read back from
+// JSON too.
+func TestRowChanges_NullAndEmptyString(t *testing.T) {
+	columns := []string{"code", "region"}
+	null := []*string{nil}
+	row := func(code string, region []*string) []*string { return append(rowValues(code), region...) }
+	p := rowTestPlan(t,
+		[]*ir.Table{rowTestTable("country", columns, row("A", null), row("B", rowValues("")), row("C", rowValues("NULL")), row("D", null))},
+		[]*ir.Table{rowTestTable("country", columns, row("A", rowValues("")), row("B", null), row("C", null), row("D", rowValues("NULL")))},
+	)
+	want := `Tables:
+  ~ country
+    ~ A (row)
+        region: NULL → ''
+    ~ B (row)
+        region: '' → NULL
+    ~ C (row)
+        region: 'NULL' → NULL
+    ~ D (row)
+        region: NULL → 'NULL'
+
+`
+	for name, plan := range map[string]*Plan{"fresh": p, "read back from JSON": reloaded(t, p)} {
+		if listing := planListing(t, plan); !strings.HasSuffix(listing, want) {
+			t.Errorf("%s:\n%s\nwant it to end with:\n%s", name, listing, want)
+		}
+	}
+}
+
+// A long value is cut in the listing, never inside a character, and is whole
+// in the statement below it.
+func TestRowChanges_LongValueIsCut(t *testing.T) {
+	columns := []string{"code", "note"}
+	// 100 two-byte characters: the literal is 102 characters long.
+	long := strings.Repeat("é", 100)
+	// The literal of this one is exactly 80 characters long, and is not cut.
+	fits := strings.Repeat("x", 78)
+	p := rowTestPlan(t,
+		[]*ir.Table{rowTestTable("country", columns, rowValues("A", "short"), rowValues("B", long), rowValues("C", "short"))},
+		[]*ir.Table{rowTestTable("country", columns, rowValues("A", long), rowValues("B", "short"), rowValues("C", fits))},
+	)
+	cut := "'" + strings.Repeat("é", 78) + "…"
+	want := `Tables:
+  ~ country
+    ~ A (row)
+        note: 'short' → ` + cut + `
+    ~ B (row)
+        note: ` + cut + ` → 'short'
+    ~ C (row)
+        note: 'short' → '` + fits + `'
+
+`
+	for name, plan := range map[string]*Plan{"fresh": p, "read back from JSON": reloaded(t, p)} {
+		if listing := planListing(t, plan); !strings.HasSuffix(listing, want) {
+			t.Errorf("%s:\n%s\nwant it to end with:\n%s", name, listing, want)
+		}
+		if human := plan.HumanColored(false); !strings.Contains(human, "UPDATE country SET note = '"+long+"' WHERE code = 'A';") {
+			t.Errorf("%s: the statement must hold the whole value:\n%s", name, human)
+		}
+	}
+	if got := len([]rune(cut)); got != 80 {
+		t.Fatalf("the cut value is %d characters long, want 80", got)
+	}
+}
+
+// A column that the plan adds has no value in the database yet, so its line
+// has only the value that is written.
+func TestRowChanges_AddedColumnHasNoOldValue(t *testing.T) {
+	p := rowTestPlan(t,
+		[]*ir.Table{rowTestTable("country", []string{"code", "name"}, rowValues("AU", "Australia"), rowValues("NZ", "New Zealand"))},
+		[]*ir.Table{rowTestTable("country", []string{"code", "name", "region"}, rowValues("AU", "Australia", "Oceania"), rowValues("NZ", "Aotearoa", "Oceania"))},
+	)
+	want := `Tables:
+  ~ country
+    + region (column)
+    ~ AU (row)
+        region: 'Oceania'
+    ~ NZ (row)
+        name: 'New Zealand' → 'Aotearoa'
+        region: 'Oceania'
+
+`
+	if listing := planListing(t, p); !strings.HasSuffix(listing, want) {
+		t.Errorf("listing:\n%s\nwant it to end with:\n%s", listing, want)
+	}
+	// A plan read from JSON does not list schema changes (it never did), but
+	// its rows are the same.
+	wantLoaded := strings.Replace(want, "    + region (column)\n", "", 1)
+	if listing := planListing(t, reloaded(t, p)); !strings.HasSuffix(listing, wantLoaded) {
+		t.Errorf("listing read back from JSON:\n%s\nwant it to end with:\n%s", listing, wantLoaded)
+	}
+}
+
+// The name of a table and the key of a row can hold dots, and so can not be
+// read back from a path that joins them with dots.
+func TestRowChanges_DotsInTableNameAndKey(t *testing.T) {
+	columns := []string{"code", "name"}
+	p := rowTestPlan(t,
+		[]*ir.Table{
+			rowTestTable("a", columns, rowValues("b.1", "one")),
+			rowTestTable("a.b", columns, rowValues("1", "one"), rowValues("1.5", "one and a half")),
+		},
+		[]*ir.Table{
+			rowTestTable("a", columns, rowValues("b.1", "ONE")),
+			rowTestTable("a.b", columns, rowValues("1", "ONE"), rowValues("2.5", "two and a half"), rowValues("x.y.z", "dots")),
+		},
+	)
+	want := `Plan: 2 to modify.
+
+Summary by type:
+  tables: 2 to modify
+  rows: 2 to add, 2 to modify, 1 to drop
+
+Tables:
+  ~ a
+    ~ b.1 (row)
+        name: 'one' → 'ONE'
+  ~ a.b
+    ~ 1 (row)
+        name: 'one' → 'ONE'
+    - 1.5 (row)
+    + 2.5 (row)
+    + x.y.z (row)
+
+`
+	for name, plan := range map[string]*Plan{"fresh": p, "read back from JSON": reloaded(t, p)} {
+		if listing := planListing(t, plan); listing != want {
+			t.Errorf("%s:\n%s\nwant:\n%s", name, listing, want)
+		}
+	}
+}
+
+// A table that the plan creates is listed as added, with its rows, in a plan
+// read back from JSON as well.
+func TestRowChanges_RowsOfNewTable(t *testing.T) {
+	p := rowTestPlan(t, nil,
+		[]*ir.Table{rowTestTable("country", []string{"code", "name"}, rowValues("FR", "France"))},
+	)
+	want := `Plan: 1 to add.
+
+Summary by type:
+  tables: 1 to add
+  rows: 1 to add
+
+Tables:
+  + country
+    + FR (row)
+
+`
+	for name, plan := range map[string]*Plan{"fresh": p, "read back from JSON": reloaded(t, p)} {
+		if listing := planListing(t, plan); listing != want {
+			t.Errorf("%s:\n%s\nwant:\n%s", name, listing, want)
+		}
+	}
+}
+
+// The plan file holds what the listing shows for a row, and a step that is
+// not a row change is written as before.
+func TestRowChanges_JSON(t *testing.T) {
+	p := rowTestPlan(t,
+		[]*ir.Table{rowTestTable("country", []string{"code", "name"}, rowValues("NZ", "New Zealand"), rowValues("AU", "NULL"))},
+		[]*ir.Table{rowTestTable("country", []string{"code", "name", "region"}, rowValues("NZ", "Aotearoa", "Oceania"), rowValues("AU", "", ""))},
+	)
+	encoded, err := p.ToJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Groups []struct {
+			Steps []map[string]any `json:"steps"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal([]byte(encoded), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{
+			"sql": "ALTER TABLE country ADD COLUMN region text;", "type": "table.column", "operation": "create", "path": "public.country.region",
+		},
+		{
+			"sql": "UPDATE country SET name = 'Aotearoa', region = 'Oceania' WHERE code = 'NZ';", "type": "table.data", "operation": "alter", "path": "public.country.NZ",
+			"row": map[string]any{"schema": "public", "table": "country", "key": "NZ", "changes": []any{
+				map[string]any{"column": "name", "old": "'New Zealand'", "new": "'Aotearoa'"},
+				map[string]any{"column": "region", "new": "'Oceania'"},
+			}},
+		},
+		{
+			"sql": "UPDATE country SET name = '', region = '' WHERE code = 'AU';", "type": "table.data", "operation": "alter", "path": "public.country.AU",
+			"row": map[string]any{"schema": "public", "table": "country", "key": "AU", "changes": []any{
+				map[string]any{"column": "name", "old": "'NULL'", "new": "''"},
+				map[string]any{"column": "region", "new": "''"},
+			}},
+		},
+	}
+	if len(decoded.Groups) != 1 {
+		t.Fatalf("plan has %d groups, want 1:\n%s", len(decoded.Groups), encoded)
+	}
+	if diff := cmp.Diff(want, decoded.Groups[0].Steps); diff != "" {
+		t.Errorf("steps (-want +got):\n%s", diff)
+	}
+}
+
+// A row change without its details cannot be listed, and a plan that would
+// change rows it does not show is not one to approve.
+func TestRowChanges_PlanFileWithoutRowDetails(t *testing.T) {
+	_, err := FromJSON([]byte(`{"version":"1.0.0","groups":[{"steps":[
+		{"sql":"DELETE FROM country WHERE code = 'CI';","type":"table.data","operation":"drop","path":"public.country.CI"}
+	]}]}`))
+	if err == nil || !strings.Contains(err.Error(), "public.country.CI") {
+		t.Fatalf("FromJSON error = %v, want one that names the row", err)
+	}
+}
+
+// The plan files of the data test cases print, read back, what the plan
+// printed when it was made. That holds for a plan of row changes, with or
+// without the tables they are in: a plan read from JSON lists no other schema
+// change, so the cases that have one are left out.
+func TestRowChanges_FixturesReadBackFromJSON(t *testing.T) {
+	planFiles, err := filepath.Glob("../../testdata/diff/data/*/plan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compared := 0
+	for _, planFile := range planFiles {
+		data, err := os.ReadFile(planFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := FromJSON(data)
+		if err != nil {
+			t.Fatalf("%s: %v", planFile, err)
+		}
+		rowsOnly := loaded.HasAnyChanges()
+		for _, group := range loaded.Groups {
+			for _, step := range group.Steps {
+				if step.Type != diff.DiffTypeTableData.String() && step.Type != diff.DiffTypeTable.String() {
+					rowsOnly = false
+				}
+			}
+		}
+		if !rowsOnly {
+			continue
+		}
+		want, err := os.ReadFile(strings.TrimSuffix(planFile, ".json") + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		compared++
+		if got := loaded.HumanColored(false); got != string(want) {
+			t.Errorf("%s read back prints:\n%s\nwant:\n%s", planFile, got, want)
+		}
+	}
+	if compared < 10 {
+		t.Errorf("compared %d plans, want most of the data test cases", compared)
+	}
+	t.Logf("compared %d of %d plans", compared, len(planFiles))
+}

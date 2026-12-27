@@ -2,14 +2,17 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 1 to add, 2 to modify, 1 to drop
 
 Tables:
   ~ country
     + active (column)
-    ~ AU (data)
-    + FR (data)
-    ~ NZ (data)
-    - XX (data)
+    ~ AU (row)
+        active: NULL
+    + FR (row)
+    ~ NZ (row)
+        active: true
+    - XX (row)
 
 SQL to be executed:
 --------------------------------------------------

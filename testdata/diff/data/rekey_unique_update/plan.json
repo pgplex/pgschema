@@ -12,13 +12,35 @@
           "sql": "DELETE FROM country WHERE id = 2;",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.country.2"
+          "path": "public.country.2",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "2"
+          }
         },
         {
           "sql": "UPDATE country SET code = 'US', name = 'United States' WHERE id = 1;",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.country.1"
+          "path": "public.country.1",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "1",
+            "changes": [
+              {
+                "column": "code",
+                "old": "'IL'",
+                "new": "'US'"
+              },
+              {
+                "column": "name",
+                "old": "'Israel'",
+                "new": "'United States'"
+              }
+            ]
+          }
         }
       ]
     }

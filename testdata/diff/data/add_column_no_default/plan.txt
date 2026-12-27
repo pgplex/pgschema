@@ -2,13 +2,15 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 1 to add, 1 to modify, 1 to drop
 
 Tables:
   ~ country
     + region (column)
-    + FR (data)
-    ~ NZ (data)
-    - XX (data)
+    + FR (row)
+    ~ NZ (row)
+        region: 'Oceania'
+    - XX (row)
 
 SQL to be executed:
 --------------------------------------------------

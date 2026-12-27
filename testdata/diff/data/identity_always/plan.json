@@ -12,19 +12,41 @@
           "sql": "INSERT INTO color (id, name) OVERRIDING SYSTEM VALUE VALUES (4, 'yellow');",
           "type": "table.data",
           "operation": "create",
-          "path": "public.color.4"
+          "path": "public.color.4",
+          "row": {
+            "schema": "public",
+            "table": "color",
+            "key": "4"
+          }
         },
         {
           "sql": "UPDATE color SET name = 'lime' WHERE id = 2;",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.color.2"
+          "path": "public.color.2",
+          "row": {
+            "schema": "public",
+            "table": "color",
+            "key": "2",
+            "changes": [
+              {
+                "column": "name",
+                "old": "'green'",
+                "new": "'lime'"
+              }
+            ]
+          }
         },
         {
           "sql": "DELETE FROM color WHERE id = 3;",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.color.3"
+          "path": "public.color.3",
+          "row": {
+            "schema": "public",
+            "table": "color",
+            "key": "3"
+          }
         }
       ]
     }

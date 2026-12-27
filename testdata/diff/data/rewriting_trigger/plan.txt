@@ -2,12 +2,15 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 1 to add, 1 to modify, 1 to drop
 
 Tables:
   ~ tag
-    ~ 2 (data)
-    + 3 (data)
-    - 4 (data)
+    ~ 2 (row)
+        name: 'Beta' → 'Beta Two'
+        slug: 'beta' → 'beta two'
+    + 3 (row)
+    - 4 (row)
 
 SQL to be executed:
 --------------------------------------------------

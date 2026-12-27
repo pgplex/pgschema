@@ -12,19 +12,46 @@
           "sql": "INSERT INTO note (id, body, meta) VALUES (4, 'SELECT * FROM public.note; -- public.note', '{\"sql\": \"INSERT INTO public.note VALUES (''public.x'')\"}');",
           "type": "table.data",
           "operation": "create",
-          "path": "public.note.4"
+          "path": "public.note.4",
+          "row": {
+            "schema": "public",
+            "table": "note",
+            "key": "4"
+          }
         },
         {
           "sql": "UPDATE note SET body = 'it''s public.x, not \"public\".\"x\"', meta = '{\"path\": \"public.note.body\", \"table\": \"public.country\"}' WHERE id = 2;",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.note.2"
+          "path": "public.note.2",
+          "row": {
+            "schema": "public",
+            "table": "note",
+            "key": "2",
+            "changes": [
+              {
+                "column": "body",
+                "old": "'old text'",
+                "new": "'it''s public.x, not \"public\".\"x\"'"
+              },
+              {
+                "column": "meta",
+                "old": "NULL",
+                "new": "'{\"path\": \"public.note.body\", \"table\": \"public.country\"}'"
+              }
+            ]
+          }
         },
         {
           "sql": "DELETE FROM note WHERE id = 5;",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.note.5"
+          "path": "public.note.5",
+          "row": {
+            "schema": "public",
+            "table": "note",
+            "key": "5"
+          }
         }
       ]
     }

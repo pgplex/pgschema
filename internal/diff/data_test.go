@@ -1506,6 +1506,56 @@ func TestDataChanges(t *testing.T) {
 	require.Empty(t, DataChanges(diffs))
 }
 
+// A row change says which row of which table it is, and an UPDATE what it does
+// to each column it sets: the literal the database has and the one written.
+// The old literal is that of the column as the database has it, and there is
+// none where no value was read.
+func TestRowChangeOf(t *testing.T) {
+	currentColumns := textColumns("code", "name", "rank", "slug")
+	currentColumns[2].DataType = "integer"
+	currentColumns[3].IsGenerated = true
+	current := dataTestTable("country", currentColumns, []string{"code"},
+		[]string{"FR", "France", "7"},
+		[]string{"US", "\x00", "\x00"},
+		[]string{"XX", "Nowhere", "0"},
+	)
+	// rank is retyped, slug is no longer generated, and region is new.
+	desired := dataTestTable("country", textColumns("code", "name", "rank", "slug", "region"), []string{"code"},
+		[]string{"FR", "France", "7", "fr", "Europe"},
+		[]string{"US", "USA", "\x00", "us", "\x00"},
+		[]string{"a.b", "Dotted", "1", "ab", "\x00"},
+	)
+
+	diffs, err := GenerateMigrationForTarget(dataTestIR(current), dataTestIR(desired), "public", 0)
+	require.NoError(t, err)
+	literal := func(text string) *string { return &text }
+	rows := map[string]*RowChange{}
+	for _, d := range diffs {
+		row := RowChangeOf(d)
+		require.Equal(t, d.Type == DiffTypeTableData, row != nil, d.Path)
+		if row != nil {
+			rows[d.Statements[0].SQL] = row
+		}
+	}
+	require.Equal(t, map[string]*RowChange{
+		"INSERT INTO country (code, name, rank, slug, region) VALUES ('a.b', 'Dotted', '1', 'ab', NULL);": {Schema: "public", Table: "country", Key: "a.b"},
+		"UPDATE country SET rank = '7', slug = 'fr', region = 'Europe' WHERE code = 'FR';": {Schema: "public", Table: "country", Key: "FR", Changes: []ColumnChange{
+			{Column: "rank", Old: literal("7"), New: "'7'"},
+			{Column: "slug", New: "'fr'"},
+			{Column: "region", New: "'Europe'"},
+		}},
+		"UPDATE country SET name = 'USA', rank = NULL, slug = 'us' WHERE code = 'US';": {Schema: "public", Table: "country", Key: "US", Changes: []ColumnChange{
+			{Column: "name", Old: literal("NULL"), New: "'USA'"},
+			{Column: "rank", Old: literal("NULL"), New: "NULL"},
+			{Column: "slug", New: "'us'"},
+		}},
+		"DELETE FROM country WHERE code = 'XX';": {Schema: "public", Table: "country", Key: "XX"},
+	}, rows)
+
+	// A diff read from a plan file has no source to tell from.
+	require.Nil(t, RowChangeOf(Diff{Type: DiffTypeTableData, Path: "public.country.FR"}))
+}
+
 // withSlugNamed is a table of the given name with a generated column, slug.
 func withSlugNamed(name string, rows ...[]string) *ir.Table {
 	expression := "lower(name)"

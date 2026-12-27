@@ -12,19 +12,46 @@
           "sql": "INSERT INTO tag (id, name, slug) VALUES (3, 'Gamma', 'gamma');",
           "type": "table.data",
           "operation": "create",
-          "path": "public.tag.3"
+          "path": "public.tag.3",
+          "row": {
+            "schema": "public",
+            "table": "tag",
+            "key": "3"
+          }
         },
         {
           "sql": "UPDATE tag SET name = 'Beta Two', slug = 'beta two' WHERE id = 2;",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.tag.2"
+          "path": "public.tag.2",
+          "row": {
+            "schema": "public",
+            "table": "tag",
+            "key": "2",
+            "changes": [
+              {
+                "column": "name",
+                "old": "'Beta'",
+                "new": "'Beta Two'"
+              },
+              {
+                "column": "slug",
+                "old": "'beta'",
+                "new": "'beta two'"
+              }
+            ]
+          }
         },
         {
           "sql": "DELETE FROM tag WHERE id = 4;",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.tag.4"
+          "path": "public.tag.4",
+          "row": {
+            "schema": "public",
+            "table": "tag",
+            "key": "4"
+          }
         }
       ]
     }

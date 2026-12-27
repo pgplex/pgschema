@@ -18,13 +18,37 @@
           "sql": "UPDATE product SET price = 20.00 WHERE sku = 'A1';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.product.A1"
+          "path": "public.product.A1",
+          "row": {
+            "schema": "public",
+            "table": "product",
+            "key": "A1",
+            "changes": [
+              {
+                "column": "price",
+                "old": "20",
+                "new": "20.00"
+              }
+            ]
+          }
         },
         {
           "sql": "UPDATE product SET price = 5.00 WHERE sku = 'B2';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.product.B2"
+          "path": "public.product.B2",
+          "row": {
+            "schema": "public",
+            "table": "product",
+            "key": "B2",
+            "changes": [
+              {
+                "column": "price",
+                "old": "5",
+                "new": "5.00"
+              }
+            ]
+          }
         }
       ]
     }

@@ -3,14 +3,19 @@ Plan: 2 to modify.
 Summary by type:
   types: 1 to modify
   tables: 1 to modify
+  rows: 2 to modify
 
 Types:
   ~ dims
 
 Tables:
   ~ box
-    ~ 1 (data)
-    ~ 2 (data)
+    ~ 1 (row)
+        size: '(1,2)' → '(1,2,)'
+        sizes: '{"(3,4)"}' → '{"(3,4,)"}'
+    ~ 2 (row)
+        size: NULL → NULL
+        sizes: NULL → NULL
 
 SQL to be executed:
 --------------------------------------------------

@@ -30,10 +30,12 @@ func dataLoadSettings(cfg *ir.DataConfig) string {
 }
 
 // warnUnmanagedRows warns about every table of the desired state that holds
-// rows and that [data] does not manage: the schema files give it rows, by an
-// INSERT or by any other statement, and those rows are not part of the plan.
-// The table is not listed, or a "!" entry excludes it. schema is the schema
-// of the plan database that the files were loaded into.
+// rows and that [data] does not manage: loading the schema files left rows in
+// it, and those rows are not part of the plan. Any statement can have put them
+// there, an INSERT into the table as much as a trigger that fired for a row of
+// another one, so the warning names no cause. The table is not listed, or a
+// "!" entry excludes it. schema is the schema of the plan database that the
+// files were loaded into.
 //
 // It looks only when [data] lists a table. A project that does not manage rows
 // is planned as before: no extra queries, and no warning about rows that were
@@ -84,7 +86,7 @@ func warnUnmanagedRows(ctx context.Context, w io.Writer, planDB *util.Connection
 			return fmt.Errorf("failed to look for rows of table %q in the plan database: %w", table.Name, err)
 		}
 		if hasRows {
-			fmt.Fprintf(w, "Warning: rows for table %q are not managed: the schema files give the table rows, and they are not part of the plan\n  pgschema plans rows only for the tables that [data] tables in pgschema.toml selects; change that list to manage these rows\n", table.Name)
+			fmt.Fprintf(w, "Warning: rows for table %q are not managed: loading the schema files leaves rows in the table, and they are not part of the plan\n  pgschema plans rows only for the tables that [data] tables in pgschema.toml selects; change that list to manage these rows\n", table.Name)
 		}
 	}
 	return nil

@@ -12,19 +12,41 @@
           "sql": "INSERT INTO country (code, name, active) VALUES ('FR', 'France', true);",
           "type": "table.data",
           "operation": "create",
-          "path": "public.country.FR"
+          "path": "public.country.FR",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "FR"
+          }
         },
         {
           "sql": "UPDATE country SET name = 'State of Israel' WHERE code = 'IL';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.country.IL"
+          "path": "public.country.IL",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "IL",
+            "changes": [
+              {
+                "column": "name",
+                "old": "'Israel'",
+                "new": "'State of Israel'"
+              }
+            ]
+          }
         },
         {
           "sql": "DELETE FROM country WHERE code = 'XX';",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.country.XX"
+          "path": "public.country.XX",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "XX"
+          }
         }
       ]
     }

@@ -18,13 +18,47 @@
           "sql": "UPDATE box SET size = '(1,2,)', sizes = '{\"(3,4,)\"}' WHERE id = 1;",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.box.1"
+          "path": "public.box.1",
+          "row": {
+            "schema": "public",
+            "table": "box",
+            "key": "1",
+            "changes": [
+              {
+                "column": "size",
+                "old": "'(1,2)'",
+                "new": "'(1,2,)'"
+              },
+              {
+                "column": "sizes",
+                "old": "'{\"(3,4)\"}'",
+                "new": "'{\"(3,4,)\"}'"
+              }
+            ]
+          }
         },
         {
           "sql": "UPDATE box SET size = NULL, sizes = NULL WHERE id = 2;",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.box.2"
+          "path": "public.box.2",
+          "row": {
+            "schema": "public",
+            "table": "box",
+            "key": "2",
+            "changes": [
+              {
+                "column": "size",
+                "old": "NULL",
+                "new": "NULL"
+              },
+              {
+                "column": "sizes",
+                "old": "NULL",
+                "new": "NULL"
+              }
+            ]
+          }
         }
       ]
     }

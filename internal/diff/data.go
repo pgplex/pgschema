@@ -29,6 +29,10 @@ type rowUpdate struct {
 	Key     string
 	Row     *ir.Row // desired values
 	Changed []int   // indexes into Columns of the values to write
+	// Old holds, for each entry of Changed, the literal of the value that the
+	// database has there, or nil when none was read: the plan adds the column,
+	// or its values were generated.
+	Old []*string
 }
 
 type rowDelete struct {
@@ -47,9 +51,52 @@ type dataRow struct {
 	// the row sets: what DataChanges reports.
 	table string
 	sets  []string
+	// schema and changes are the rest of what a plan shows for the row (see
+	// RowChange).
+	schema  string
+	changes []ColumnChange
 }
 
 func (r *dataRow) GetObjectName() string { return r.key }
+
+// RowChange is what a plan shows for one row change besides its statement:
+// which row of which table, and for an UPDATE what it does to each column.
+// The three names are kept apart because the path of the diff cannot be taken
+// apart again: it joins them with dots, and each of them can hold dots.
+//
+// It is part of a plan file, so that a plan read back from one lists its rows
+// as it did when it was made.
+type RowChange struct {
+	Schema string `json:"schema"`
+	Table  string `json:"table"`
+	// Key is the primary key of the row as the plan prints it (see displayKey).
+	Key string `json:"key"`
+	// Changes has one entry for each column an UPDATE sets, in the order of
+	// its SET clause. An INSERT and a DELETE have none.
+	Changes []ColumnChange `json:"changes,omitempty"`
+}
+
+// ColumnChange is one column that the UPDATE of a row sets. Old and New are
+// SQL literals as formatDataLiteral writes them, New the one of the statement:
+// NULL is NULL, and the string that reads NULL is 'NULL'.
+type ColumnChange struct {
+	Column string `json:"column"`
+	// Old is nil when no value was read from the database: the plan adds the
+	// column, or its values were generated.
+	Old *string `json:"old,omitempty"`
+	New string  `json:"new"`
+}
+
+// RowChangeOf returns the row change that a diff of GenerateMigration stands
+// for, or nil for any other diff, and for one read from JSON, which has no
+// source.
+func RowChangeOf(d Diff) *RowChange {
+	row, ok := d.Source.(*dataRow)
+	if !ok {
+		return nil
+	}
+	return &RowChange{Schema: row.schema, Table: row.table, Key: row.key, Changes: row.changes}
+}
 
 // keySeparator joins primary key values internally; keyDisplaySeparator joins
 // them for paths and plan output.
@@ -388,7 +435,9 @@ func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string
 	// the column is written for a row that both states have.
 	oldIdx := make([]int, len(d.Columns))
 	write := make([]columnWrite, len(d.Columns))
+	var oldData []*ir.Column // the columns of a current row
 	if oldTable != nil {
+		oldData = oldTable.DataColumns()
 		oldColumns := make(map[string]*ir.Column, len(oldTable.Columns))
 		for _, column := range oldTable.Columns {
 			oldColumns[column.Name] = column
@@ -423,6 +472,7 @@ func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string
 			continue
 		}
 		var changed []int
+		var old []*string
 		for i, column := range d.Columns {
 			// A column of the current table whose values were not read never
 			// reads the same: it was generated, the plan drops its
@@ -453,9 +503,15 @@ func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string
 					newTable.Name, column.Name, displayKey(k), formatDataLiteral(column, newRow.Values[i]))
 			}
 			changed = append(changed, i)
+			var was *string
+			if oldIdx[i] >= 0 {
+				literal := formatDataLiteral(oldData[oldIdx[i]], oldRow.Values[oldIdx[i]])
+				was = &literal
+			}
+			old = append(old, was)
 		}
 		if len(changed) > 0 {
-			d.Updates = append(d.Updates, &rowUpdate{Key: k, Row: newRow, Changed: changed})
+			d.Updates = append(d.Updates, &rowUpdate{Key: k, Row: newRow, Changed: changed, Old: old})
 		}
 	}
 
@@ -709,11 +765,12 @@ func generateDataSQL(diffs []*tableDataDiff, targetSchema string, collector *dif
 	for _, d := range ordered {
 		for _, upd := range d.Updates {
 			sets := make([]string, len(upd.Changed))
-			columns := make([]string, len(upd.Changed))
+			changes := make([]ColumnChange, len(upd.Changed))
 			for i, ci := range upd.Changed {
 				col := d.Columns[ci]
-				sets[i] = fmt.Sprintf("%s = %s", ir.QuoteIdentifier(col.Name), formatDataLiteral(col, upd.Row.Values[ci]))
-				columns[i] = col.Name
+				literal := formatDataLiteral(col, upd.Row.Values[ci])
+				sets[i] = fmt.Sprintf("%s = %s", ir.QuoteIdentifier(col.Name), literal)
+				changes[i] = ColumnChange{Column: col.Name, Old: upd.Old[i], New: literal}
 			}
 			where := make([]string, len(d.pkIdx))
 			for i, pi := range d.pkIdx {
@@ -721,7 +778,7 @@ func generateDataSQL(diffs []*tableDataDiff, targetSchema string, collector *dif
 				where[i] = fmt.Sprintf("%s = %s", ir.QuoteIdentifier(col.Name), formatDataLiteral(col, upd.Row.Values[pi]))
 			}
 			sql := fmt.Sprintf("UPDATE %s SET %s WHERE %s;", name(d), strings.Join(sets, ", "), strings.Join(where, " AND "))
-			collector.collect(d.context(DiffOperationAlter, upd.Key, columns...), sql)
+			collector.collect(d.context(DiffOperationAlter, upd.Key, changes...), sql)
 		}
 	}
 
@@ -746,9 +803,13 @@ func (d *tableDataDiff) emitDeletes(collector *diffCollector, name string, early
 	}
 }
 
-// context describes the statement for one row. sets names the columns that
+// context describes the statement for one row. changes has the columns that
 // an UPDATE sets.
-func (d *tableDataDiff) context(op DiffOperation, key string, sets ...string) *diffContext {
+func (d *tableDataDiff) context(op DiffOperation, key string, changes ...ColumnChange) *diffContext {
+	var sets []string
+	for _, change := range changes {
+		sets = append(sets, change.Column)
+	}
 	if op == DiffOperationAlter {
 		// PostgreSQL computes a generated column again with every UPDATE of
 		// its row. Which columns it is computed from is not worked out.
@@ -758,7 +819,7 @@ func (d *tableDataDiff) context(op DiffOperation, key string, sets ...string) *d
 		Type:                DiffTypeTableData,
 		Operation:           op,
 		Path:                fmt.Sprintf("%s.%s.%s", d.Table.Schema, d.Table.Name, displayKey(key)),
-		Source:              &dataRow{key: displayKey(key), table: d.Table.Name, sets: sets},
+		Source:              &dataRow{key: displayKey(key), table: d.Table.Name, sets: sets, schema: d.Table.Schema, changes: changes},
 		CanRunInTransaction: true,
 	}
 }

@@ -12,19 +12,41 @@
           "sql": "INSERT INTO tax_rate (country_code, kind, percent) VALUES ('FR', 'reduced', 5.50);",
           "type": "table.data",
           "operation": "create",
-          "path": "public.tax_rate.FR,reduced"
+          "path": "public.tax_rate.FR,reduced",
+          "row": {
+            "schema": "public",
+            "table": "tax_rate",
+            "key": "FR,reduced"
+          }
         },
         {
           "sql": "UPDATE tax_rate SET percent = 15.00 WHERE country_code = 'NZ' AND kind = 'standard';",
           "type": "table.data",
           "operation": "alter",
-          "path": "public.tax_rate.NZ,standard"
+          "path": "public.tax_rate.NZ,standard",
+          "row": {
+            "schema": "public",
+            "table": "tax_rate",
+            "key": "NZ,standard",
+            "changes": [
+              {
+                "column": "percent",
+                "old": "12.50",
+                "new": "15.00"
+              }
+            ]
+          }
         },
         {
           "sql": "DELETE FROM tax_rate WHERE country_code = 'NZ' AND kind = 'reduced';",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.tax_rate.NZ,reduced"
+          "path": "public.tax_rate.NZ,reduced",
+          "row": {
+            "schema": "public",
+            "table": "tax_rate",
+            "key": "NZ,reduced"
+          }
         }
       ]
     }

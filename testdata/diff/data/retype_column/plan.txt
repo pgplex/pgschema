@@ -2,12 +2,15 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 2 to modify
 
 Tables:
   ~ product
     ~ price (column)
-    ~ A1 (data)
-    ~ B2 (data)
+    ~ A1 (row)
+        price: 20 → 20.00
+    ~ B2 (row)
+        price: 5 → 5.00
 
 SQL to be executed:
 --------------------------------------------------

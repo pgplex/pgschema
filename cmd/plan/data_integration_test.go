@@ -1029,23 +1029,34 @@ INSERT INTO derived VALUES (1);
 }
 
 // The warning holds for a table that a "!" entry excludes, which is not to be
-// added to the list but to be let into it, and for a table that got its rows
-// from another statement than INSERT.
+// added to the list but to be let into it, for a table that got its rows from
+// another statement than INSERT, and for one that no statement of the schema
+// files names: a trigger wrote its rows while the files were loaded.
 func TestPlan_RowWarningIsTrueOfExcludedAndCopiedTables(t *testing.T) {
 	warnings := captureWarnings(t)
 	_, err := planWithDataConfig(t, ``, `
 CREATE TABLE ref_a (id integer PRIMARY KEY);
 INSERT INTO ref_a VALUES (1);
+CREATE TABLE audit (id integer);
 CREATE TABLE ref_b (id integer PRIMARY KEY);
+CREATE FUNCTION log_ref_b() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO audit VALUES (NEW.id);
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER ref_b_audit AFTER INSERT ON ref_b FOR EACH ROW EXECUTE FUNCTION log_ref_b();
 INSERT INTO ref_b VALUES (1);
 CREATE TABLE copy AS SELECT id FROM ref_b;
 `, "[data]\ntables = ['ref_*', '!ref_a']\n")
 	require.NoError(t, err)
 
 	out := warnings.String()
-	require.Contains(t, out, `Warning: rows for table "ref_a" are not managed: the schema files give the table rows, and they are not part of the plan`)
-	require.Contains(t, out, `Warning: rows for table "copy" are not managed`)
-	require.Equal(t, 2, strings.Count(out, "Warning: "), out)
+	const notManaged = `are not managed: loading the schema files leaves rows in the table, and they are not part of the plan`
+	require.Contains(t, out, `Warning: rows for table "ref_a" `+notManaged)
+	require.Contains(t, out, `Warning: rows for table "copy" `+notManaged)
+	require.Contains(t, out, `Warning: rows for table "audit" `+notManaged)
+	require.Equal(t, 3, strings.Count(out, "Warning: "), out)
 	require.NotContains(t, out, "add ")
 	require.NotContains(t, out, "insert")
 	require.NotContains(t, out, "INSERT")

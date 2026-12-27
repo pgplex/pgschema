@@ -12,25 +12,45 @@
           "sql": "DELETE FROM city WHERE id = 5;",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.city.5"
+          "path": "public.city.5",
+          "row": {
+            "schema": "public",
+            "table": "city",
+            "key": "5"
+          }
         },
         {
           "sql": "DELETE FROM country WHERE id = 2;",
           "type": "table.data",
           "operation": "drop",
-          "path": "public.country.2"
+          "path": "public.country.2",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "2"
+          }
         },
         {
           "sql": "INSERT INTO country (id, code) VALUES (20, 'US');",
           "type": "table.data",
           "operation": "create",
-          "path": "public.country.20"
+          "path": "public.country.20",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "20"
+          }
         },
         {
           "sql": "INSERT INTO city (id, country_id, name) VALUES (50, 20, 'Austin');",
           "type": "table.data",
           "operation": "create",
-          "path": "public.city.50"
+          "path": "public.city.50",
+          "row": {
+            "schema": "public",
+            "table": "city",
+            "key": "50"
+          }
         }
       ]
     }

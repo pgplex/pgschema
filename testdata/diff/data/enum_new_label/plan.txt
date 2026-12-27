@@ -3,14 +3,16 @@ Plan: 2 to modify.
 Summary by type:
   types: 1 to modify
   tables: 1 to modify
+  rows: 1 to add, 1 to modify
 
 Types:
   ~ feature_status
 
 Tables:
   ~ feature
-    ~ export (data)
-    + legacy_api (data)
+    ~ export (row)
+        status: 'inactive' → 'deprecated'
+    + legacy_api (row)
 
 SQL to be executed:
 --------------------------------------------------

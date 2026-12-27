@@ -2,12 +2,15 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 1 to add, 1 to modify, 1 to drop
 
 Tables:
   ~ note
-    ~ 2 (data)
-    + 4 (data)
-    - 5 (data)
+    ~ 2 (row)
+        body: 'old text' → 'it''s public.x, not "public"."x"'
+        meta: NULL → '{"path": "public.note.body", "table": "public.country"}'
+    + 4 (row)
+    - 5 (row)
 
 SQL to be executed:
 --------------------------------------------------

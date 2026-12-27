@@ -2,14 +2,17 @@ Plan: 2 to modify.
 
 Summary by type:
   tables: 2 to modify
+  rows: 1 to add, 2 to modify, 1 to drop
 
 Tables:
   ~ country
-    + FR (data)
-    ~ IL (data)
-    - XX (data)
+    + FR (row)
+    ~ IL (row)
+        name: 'Israel' → 'State of Israel'
+    - XX (row)
   ~ plan_tier
-    ~ free (data)
+    ~ free (row)
+        internal_note: 'old note' → 'new note'
 
 SQL to be executed:
 --------------------------------------------------

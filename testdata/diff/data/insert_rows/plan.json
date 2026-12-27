@@ -18,13 +18,23 @@
           "sql": "INSERT INTO country (code, name, active) VALUES ('IL', 'Israel', true);",
           "type": "table.data",
           "operation": "create",
-          "path": "public.country.IL"
+          "path": "public.country.IL",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "IL"
+          }
         },
         {
           "sql": "INSERT INTO country (code, name, active) VALUES ('US', 'United States', true);",
           "type": "table.data",
           "operation": "create",
-          "path": "public.country.US"
+          "path": "public.country.US",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "US"
+          }
         }
       ]
     }

@@ -2,11 +2,26 @@ Plan: 1 to modify.
 
 Summary by type:
   tables: 1 to modify
+  rows: 1 to add, 1 to modify
 
 Tables:
   ~ setting
-    ~ 2 (data)
-    + 3 (data)
+    ~ 2 (row)
+        name: 'beta' → 'Bêta'
+        kind: 'limit' → 'flag'
+        ratio: NULL → 2.50
+        share: NULL → '12.50'
+        weight: NULL → -0.25
+        seats: NULL → 9007199254740993
+        enabled: NULL → false
+        tags: NULL → '{"x y",NULL,it''s}'
+        payload: NULL → E'{"path": "C:\\\\temp", "quote": "it''s"}'
+        valid_from: NULL → '2024-02-29'
+        updated_at: NULL → '2024-06-01 10:30:00+00'
+        every: NULL → '01:30:00'
+        blob: NULL → E'\\xdead'
+        note: '' → E'Côte d''Ivoire \\ 日本'
+    + 3 (row)
 
 SQL to be executed:
 --------------------------------------------------

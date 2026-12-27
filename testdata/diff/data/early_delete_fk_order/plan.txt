@@ -2,14 +2,15 @@ Plan: 2 to modify.
 
 Summary by type:
   tables: 2 to modify
+  rows: 2 to add, 2 to drop
 
 Tables:
   ~ city
-    - 5 (data)
-    + 50 (data)
+    - 5 (row)
+    + 50 (row)
   ~ country
-    - 2 (data)
-    + 20 (data)
+    - 2 (row)
+    + 20 (row)
 
 SQL to be executed:
 --------------------------------------------------
