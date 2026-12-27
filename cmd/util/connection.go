@@ -57,7 +57,7 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 		}
 		return nil, fmt.Errorf("invalid database connection: %w", err)
 	}
-	conn := stdlib.OpenDB(*parsed)
+	conn := stdlib.OpenDB(*parsed, stdlib.OptionAfterConnect(pinSessionSettings))
 
 	// Test the connection with a timeout to fail fast if the database is unreachable
 	pingCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -70,6 +70,31 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 
 	log.Debug("Database connection established successfully")
 	return conn, nil
+}
+
+// sessionSettings are set on every connection pgschema opens. A database or a
+// role can have another default for either, and pgschema must read the same
+// catalog text from every database it compares:
+//
+//   - standard_conforming_strings decides what a backslash in a string literal
+//     means, in pgschema's own queries (the patterns that find a type modifier
+//     or the OID in a routine's specific name) and in the SQL it runs, and
+//     whether PostgreSQL doubles the backslashes of the literals it prints.
+//     PostgreSQL 19 no longer turns it off; setting it on is accepted by every
+//     version.
+//   - quote_all_identifiers makes PostgreSQL quote every name it prints, in a
+//     default, a constraint, an index or a view definition.
+//
+// They are sent as statements, not as startup parameters, which a connection
+// pooler may refuse.
+const sessionSettings = "SET standard_conforming_strings = on; SET quote_all_identifiers = off"
+
+// pinSessionSettings runs sessionSettings on a new connection.
+func pinSessionSettings(ctx context.Context, conn *pgx.Conn) error {
+	if _, err := conn.PgConn().Exec(ctx, sessionSettings).ReadAll(); err != nil {
+		return fmt.Errorf("failed to set session settings: %w", err)
+	}
+	return nil
 }
 
 // buildDSN constructs a PostgreSQL connection string from connection parameters
