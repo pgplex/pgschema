@@ -1,0 +1,39 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ country
+    + FR (data)
+    ~ IL (data)
+    - XX (data)
+    + country_name_idx (index)
+
+SQL to be executed:
+--------------------------------------------------
+
+-- Transaction Group #1
+CREATE INDEX CONCURRENTLY IF NOT EXISTS country_name_idx ON country (name);
+
+-- Transaction Group #2
+-- pgschema:wait
+SELECT 
+    COALESCE(i.indisvalid, false) as done,
+    CASE 
+        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total
+        ELSE 0
+    END as progress
+FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
+LEFT JOIN pg_index i ON c.oid = i.indexrelid
+LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
+WHERE c.relname = 'country_name_idx'
+  AND n.nspname = 'public';
+
+-- Transaction Group #3
+INSERT INTO country (code, name) VALUES ('FR', 'France');
+
+UPDATE country SET name = 'State of Israel' WHERE code = 'IL';
+
+DELETE FROM country WHERE code = 'XX';

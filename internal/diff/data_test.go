@@ -3,6 +3,7 @@ package diff
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -273,6 +274,11 @@ func TestDiffTableData_IdentityAlways(t *testing.T) {
 		"INSERT INTO color (id, name) OVERRIDING SYSTEM VALUE VALUES (1, 'red');",
 	}, dataSQL(t, nil, desired))
 
+	// An INSERT may give a BY DEFAULT identity column its value as it is.
+	columns[0].Identity.Generation = "BY DEFAULT"
+	require.Equal(t, []string{"INSERT INTO color (id, name) VALUES (1, 'red');"}, dataSQL(t, nil, desired))
+	columns[0].Identity.Generation = "ALWAYS"
+
 	// Left alone when the column is not written.
 	desired.Rows = []*ir.Row{{Values: desired.Rows[0].Values[1:]}}
 	desired.Constraints = map[string]*ir.Constraint{
@@ -283,6 +289,245 @@ func TestDiffTableData_IdentityAlways(t *testing.T) {
 }
 
 // What plan rejects before the diff is an error here too, never a guess.
+// A delete runs before the inserts and updates only when one of them takes a
+// secondary unique value of the deleted row. Every case deletes the row with
+// id 2 and inserts the one with id 20.
+func TestDiffTableData_EarlyDeletes(t *testing.T) {
+	const null = "\x00"
+	unique := func(nullsNotDistinct bool, columns ...string) *ir.Constraint {
+		constraint := &ir.Constraint{Type: ir.ConstraintTypeUnique, NullsNotDistinct: nullsNotDistinct}
+		for i, column := range columns {
+			constraint.Columns = append(constraint.Columns, &ir.ConstraintColumn{Name: column, Position: i + 1})
+		}
+		return constraint
+	}
+	early := []string{"DELETE", "INSERT"}
+	late := []string{"INSERT", "DELETE"}
+
+	for _, tc := range []struct {
+		name           string
+		currentColumns []string // desiredColumns when nil
+		desiredColumns []string
+		generated      string // a desired column that is generated
+		unique         []*ir.Constraint
+		expression     []string // columns of a unique expression index
+		current        []string
+		desired        []string
+		want           []string
+	}{
+		{
+			name:           "the unique value is taken",
+			desiredColumns: []string{"id", "code"},
+			unique:         []*ir.Constraint{unique(false, "code")},
+			current:        []string{"2", "US"},
+			desired:        []string{"20", "US"},
+			want:           early,
+		},
+		{
+			name:           "another unique value",
+			desiredColumns: []string{"id", "code"},
+			unique:         []*ir.Constraint{unique(false, "code")},
+			current:        []string{"2", "US"},
+			desired:        []string{"20", "UK"},
+			want:           late,
+		},
+		{
+			// Two rows with a NULL in a unique key do not collide.
+			name:           "NULL in the key",
+			desiredColumns: []string{"id", "code", "region"},
+			unique:         []*ir.Constraint{unique(false, "code", "region")},
+			current:        []string{"2", "US", null},
+			desired:        []string{"20", "US", null},
+			want:           late,
+		},
+		{
+			name:           "NULL in the key, NULLS NOT DISTINCT",
+			desiredColumns: []string{"id", "code", "region"},
+			unique:         []*ir.Constraint{unique(true, "code", "region")},
+			current:        []string{"2", "US", null},
+			desired:        []string{"20", "US", null},
+			want:           early,
+		},
+		{
+			name:           "NULL in another part of the key, NULLS NOT DISTINCT",
+			desiredColumns: []string{"id", "code", "region"},
+			unique:         []*ir.Constraint{unique(true, "code", "region")},
+			current:        []string{"2", null, "a"},
+			desired:        []string{"20", "a", null},
+			want:           late,
+		},
+		{
+			name:           "NULL and the empty string, NULLS NOT DISTINCT",
+			desiredColumns: []string{"id", "code", "region"},
+			unique:         []*ir.Constraint{unique(true, "code", "region")},
+			current:        []string{"2", "US", null},
+			desired:        []string{"20", "US", ""},
+			want:           late,
+		},
+		{
+			// However NULL is told from a value, no value may read as NULL.
+			name:           "NULL and the text n, NULLS NOT DISTINCT",
+			desiredColumns: []string{"id", "code", "region"},
+			unique:         []*ir.Constraint{unique(true, "code", "region")},
+			current:        []string{"2", "US", null},
+			desired:        []string{"20", "US", "n"},
+			want:           late,
+		},
+		{
+			name:           "NULL and the text v, NULLS NOT DISTINCT",
+			desiredColumns: []string{"id", "code", "region"},
+			unique:         []*ir.Constraint{unique(true, "code", "region")},
+			current:        []string{"2", "US", "v"},
+			desired:        []string{"20", "US", null},
+			want:           late,
+		},
+		{
+			// What the index holds is the value of an expression, which is
+			// not known here: the column it is over says nothing.
+			name:           "unique expression index",
+			desiredColumns: []string{"id", "code"},
+			expression:     []string{"code"},
+			current:        []string{"2", "US"},
+			desired:        []string{"20", "US"},
+			want:           late,
+		},
+		{
+			// The deleted row has no value in a column the plan adds. Its
+			// first value is the one of the new row in that column.
+			name:           "unique column that the current table does not have",
+			currentColumns: []string{"id"},
+			desiredColumns: []string{"id", "code"},
+			unique:         []*ir.Constraint{unique(false, "code")},
+			current:        []string{"2"},
+			desired:        []string{"20", "2"},
+			want:           late,
+		},
+		{
+			// The values of a generated column are not read. The first value
+			// of the new row is the one of the deleted row in that column.
+			name:           "unique column that is generated in the desired table",
+			currentColumns: []string{"id", "code"},
+			desiredColumns: []string{"id", "code"},
+			generated:      "code",
+			unique:         []*ir.Constraint{unique(false, "code")},
+			current:        []string{"2", "20"},
+			desired:        []string{"20"},
+			want:           late,
+		},
+		{
+			// The keys are looked at in the order of their columns: "added"
+			// cannot be compared, and "code" still is.
+			name:           "a unique key that cannot be compared, and one that can",
+			currentColumns: []string{"id", "code"},
+			desiredColumns: []string{"id", "added", "code"},
+			unique:         []*ir.Constraint{unique(false, "added"), unique(false, "code")},
+			current:        []string{"2", "US"},
+			desired:        []string{"20", "x", "US"},
+			want:           early,
+		},
+		{
+			name:           "the second of two unique keys",
+			desiredColumns: []string{"id", "alpha", "code"},
+			unique:         []*ir.Constraint{unique(false, "alpha"), unique(false, "code")},
+			current:        []string{"2", "a", "US"},
+			desired:        []string{"20", "b", "US"},
+			want:           early,
+		},
+		{
+			// The unique column is the third of the current table and the
+			// second of the desired one.
+			name:           "unique column at another position",
+			currentColumns: []string{"id", "dropped", "code"},
+			desiredColumns: []string{"id", "code"},
+			unique:         []*ir.Constraint{unique(false, "code")},
+			current:        []string{"2", "zz", "US"},
+			desired:        []string{"20", "US"},
+			want:           early,
+		},
+		{
+			name:           "unique column at another position, another value",
+			currentColumns: []string{"id", "dropped", "code"},
+			desiredColumns: []string{"id", "code"},
+			unique:         []*ir.Constraint{unique(false, "code")},
+			current:        []string{"2", "US", "UK"},
+			desired:        []string{"20", "US"},
+			want:           late,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			currentColumns := tc.currentColumns
+			if currentColumns == nil {
+				currentColumns = tc.desiredColumns
+			}
+			current := dataTestTable("country", textColumns(currentColumns...), []string{"id"}, tc.current)
+			desired := dataTestTable("country", textColumns(tc.desiredColumns...), []string{"id"}, tc.desired)
+			for _, column := range desired.Columns {
+				column.IsGenerated = column.Name == tc.generated
+			}
+			for i, constraint := range tc.unique {
+				desired.Constraints[fmt.Sprintf("country_key%d", i)] = constraint
+			}
+			if tc.expression != nil {
+				index := &ir.Index{Type: ir.IndexTypeUnique, IsExpression: true}
+				for i, column := range tc.expression {
+					index.Columns = append(index.Columns, &ir.IndexColumn{Name: column, Position: i + 1})
+				}
+				desired.Indexes["country_expression_idx"] = index
+			}
+
+			var got []string
+			for _, statement := range dataSQL(t, current, desired) {
+				verb, _, _ := strings.Cut(statement, " ")
+				got = append(got, verb)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// The literal of a key in WHERE is the one of the key column's type, wherever
+// the column is in the table.
+func TestDiffTableData_WhereUsesTheTypeOfTheKeyColumn(t *testing.T) {
+	integerKey := func(rows ...[]string) *ir.Table {
+		columns := textColumns("label", "id")
+		columns[1].DataType = "integer"
+		return dataTestTable("item", columns, []string{"id"}, rows...)
+	}
+	require.Equal(t, []string{
+		"UPDATE item SET label = 'two' WHERE id = 2;",
+		"DELETE FROM item WHERE id = 3;",
+	}, dataSQL(t,
+		integerKey([]string{"b", "2"}, []string{"c", "3"}),
+		integerKey([]string{"two", "2"}),
+	))
+
+	// A text key that reads as a number, after an integer column.
+	textKey := func(rows ...[]string) *ir.Table {
+		columns := textColumns("position", "code")
+		columns[0].DataType = "integer"
+		return dataTestTable("item", columns, []string{"code"}, rows...)
+	}
+	require.Equal(t, []string{
+		"UPDATE item SET position = 2 WHERE code = '007';",
+		"DELETE FROM item WHERE code = '010';",
+	}, dataSQL(t,
+		textKey([]string{"1", "007"}, []string{"3", "010"}),
+		textKey([]string{"2", "007"}),
+	))
+}
+
+// A table that is managed elsewhere is not created by the plan, and its rows
+// are not planned either, whatever [data] selects.
+func TestDiffTableData_ExternalTable(t *testing.T) {
+	desired := dataTestTable("country", textColumns("code", "name"), []string{"code"}, []string{"FR", "France"})
+	desired.IsExternal = true
+	require.Empty(t, dataSQL(t, nil, desired))
+
+	current := dataTestTable("country", textColumns("code", "name"), []string{"code"}, []string{"US", "United States"})
+	current.IsExternal = true
+	require.Empty(t, dataSQL(t, current, desired))
+}
+
 // PostgreSQL lets an INSERT give an always-identity column a value, with
 // OVERRIDING SYSTEM VALUE, and lets no UPDATE do it. A row change that needs
 // such an UPDATE is an error when the plan is made, not when it is applied.
@@ -386,6 +631,23 @@ func TestDiffTableData_RejectsWhatItCannotCompare(t *testing.T) {
 			name:    "primary key type differs",
 			current: func(table *ir.Table) { table.Columns[0].DataType = "integer" },
 			want:    `table "country": primary key column "code" has type integer in the database and text in the schema files`,
+		},
+		{
+			name:    "desired table is a partition",
+			desired: func(table *ir.Table) { table.PartitionOf = "region" },
+			want:    `table "country" is a partition in the schema files`,
+		},
+		{
+			name:    "desired table is partitioned",
+			desired: func(table *ir.Table) { table.IsPartitioned = true },
+			want:    `table "country" is partitioned in the schema files`,
+		},
+		{
+			name: "desired table has INHERITS children",
+			desired: func(table *ir.Table) {
+				table.AllInheritanceChildren = []ir.TableDependency{{Schema: "public", Name: "old_country"}}
+			},
+			want: `table "country" has INHERITS children in the schema files`,
 		},
 		{
 			name:    "desired rows were not read",

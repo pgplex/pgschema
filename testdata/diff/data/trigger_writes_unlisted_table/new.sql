@@ -25,6 +25,9 @@ $$;
 CREATE TRIGGER country_audit AFTER INSERT OR UPDATE OR DELETE ON country
     FOR EACH ROW EXECUTE FUNCTION log_country();
 
+-- The trigger writes a row into audit for each of these, here and when the plan
+-- is applied. audit is not under [data] tables, so no row of it is planned or
+-- compared: this case does not show that the trigger fired.
 INSERT INTO country (code, name) VALUES
     ('FR', 'France'),
     ('IL', 'State of Israel'),
