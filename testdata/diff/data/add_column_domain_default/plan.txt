@@ -1,4 +1,4 @@
-Plan: 1 to modify.
+Plan: 1 to add, 1 to modify.
 
 Summary by type:
   tables: 1 to modify
@@ -11,6 +11,9 @@ Tables:
 
 SQL to be executed:
 --------------------------------------------------
+
+CREATE DOMAIN region_name AS text
+  DEFAULT 'Unknown';
 
 ALTER TABLE country ADD COLUMN region region_name;
 

@@ -578,6 +578,119 @@ INSERT INTO status_label VALUES ('active', 'Active');
 	}
 }
 
+// The types of a schema whose name needs quoting are spelled in two ways, and
+// are the same types: rows that read the same need no statement.
+func TestPlan_NoRowChangeForTypesInSchemaThatNeedsQuoting(t *testing.T) {
+	const lookups = `
+CREATE TYPE mood AS ENUM ('happy', 'sad');
+CREATE DOMAIN any_mood AS mood;
+CREATE TYPE span AS RANGE (subtype = integer);
+CREATE TYPE pair AS (a integer, b text);
+CREATE TABLE t (id integer PRIMARY KEY, w mood, x any_mood, y span, z pair, zz pair[]);
+INSERT INTO t VALUES (1, 'sad', 'sad', '[1,5)', '(1,x)', '{"(1,x)"}');
+`
+	for _, schema := range []string{"My Schema", "public"} {
+		t.Run(schema, func(t *testing.T) {
+			migration, err := planSchemaWithDataConfig(t, schema, lookups, lookups, "[data]\ntables = ['t']\n")
+			require.NoError(t, err)
+			require.Empty(t, migration.ToSQL(plan.SQLFormatRaw))
+		})
+	}
+}
+
+// A composite value is written by position, and a plan cannot give the
+// attributes of a type the order the schema files have them in: it adds at
+// the end and never moves one. Where the two orders would differ, the rows of
+// the files would mean something else in the database, so there is no plan.
+func TestPlan_RejectsCompositeAttributeOrderOfDataTable(t *testing.T) {
+	const listed = "[data]\ntables = ['t']\n"
+	const table = `CREATE TABLE t (id integer PRIMARY KEY, v c);`
+	for name, tc := range map[string]struct {
+		target, desired, want string
+	}{
+		"attribute added in the middle": {
+			target:  `CREATE TYPE c AS (a integer, b integer);` + table + `INSERT INTO t VALUES (1, '(1,2)');`,
+			desired: `CREATE TYPE c AS (a integer, x integer, b integer);` + table + `INSERT INTO t VALUES (1, ROW(1,9,2));`,
+			want:    "(a, x, b) in the schema files and (a, b, x) in the database",
+		},
+		// The row reads (1,2) in both states, and means a=1 in one and b=1
+		// in the other.
+		"other order and no row change": {
+			target:  `CREATE TYPE c AS (a integer, b integer);` + table + `INSERT INTO t VALUES (1, ROW(1,2));`,
+			desired: `CREATE TYPE c AS (b integer, a integer);` + table + `INSERT INTO t VALUES (1, '(1,2)');`,
+			want:    "(b, a) in the schema files and (a, b) in the database",
+		},
+		"other order and only inserts": {
+			target:  `CREATE TYPE c AS (a integer, b integer);` + table + `INSERT INTO t VALUES (1, ROW(1,2));`,
+			desired: `CREATE TYPE c AS (b integer, a integer);` + table + `INSERT INTO t VALUES (1, ROW(2,1)), (2, ROW(20,10));`,
+			want:    "(b, a) in the schema files and (a, b) in the database",
+		},
+		"other order and a new table": {
+			target:  `CREATE TYPE c AS (a integer, b integer);`,
+			desired: `CREATE TYPE c AS (b integer, a integer);` + table + `INSERT INTO t VALUES (1, ROW(2,1));`,
+			want:    "(b, a) in the schema files and (a, b) in the database",
+		},
+		"first attribute renamed": {
+			target:  `CREATE TYPE c AS (a integer, b integer);` + table + `INSERT INTO t VALUES (1, ROW(1,2));`,
+			desired: `CREATE TYPE c AS (z integer, b integer);` + table + `INSERT INTO t VALUES (1, ROW(1,2));`,
+			want:    "(z, b) in the schema files and (b, z) in the database",
+		},
+		"in an array": {
+			target:  `CREATE TYPE c AS (a integer, b integer); CREATE TABLE t (id integer PRIMARY KEY, v c[]); INSERT INTO t VALUES (1, ARRAY[ROW(1,2)::c]);`,
+			desired: `CREATE TYPE c AS (a integer, x integer, b integer); CREATE TABLE t (id integer PRIMARY KEY, v c[]); INSERT INTO t VALUES (1, ARRAY[ROW(1,9,2)::c]);`,
+			want:    "(a, x, b) in the schema files and (a, b, x) in the database",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := planWithDataConfig(t, tc.target, tc.desired, listed)
+			require.ErrorContains(t, err, `table "t": column "v" holds values of composite type "c", whose attributes are `+tc.want+` once this plan has run`)
+			require.ErrorContains(t, err, "new ones last")
+		})
+	}
+
+	// An attribute added at the end, and a type that is new, are planned.
+	migration, err := planWithDataConfig(t,
+		`CREATE TYPE c AS (a integer, b integer);`+table+`INSERT INTO t VALUES (1, ROW(1,2));`,
+		`CREATE TYPE c AS (a integer, b integer, x integer);`+table+`INSERT INTO t VALUES (1, ROW(1,2,9));`, listed)
+	require.NoError(t, err)
+	require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "UPDATE t SET v = '(1,2,9)' WHERE id = 1;")
+	_, err = planWithDataConfig(t, ``, `CREATE TYPE c AS (b integer, a integer);`+table+`INSERT INTO t VALUES (1, ROW(2,1));`, listed)
+	require.NoError(t, err)
+}
+
+// A column that the plan adds is written for every row unless the rows are
+// known to get NULL there. They are not where the default comes from a type
+// of another schema, which the plan does not look at, or from the parent of
+// an INHERITS child.
+func TestPlan_WritesAddedColumnWhoseDefaultCannotBeTold(t *testing.T) {
+	const listed = "[data]\ntables = ['t']\n"
+	const setNull = "UPDATE t SET v = NULL WHERE id = 1;"
+
+	t.Run("domain of another schema", func(t *testing.T) {
+		const other = `CREATE SCHEMA other; CREATE DOMAIN other.d5 AS integer DEFAULT 5;`
+		config := dataPlanConfig(t, "public",
+			other+`CREATE TABLE t (id integer PRIMARY KEY, a integer); INSERT INTO t VALUES (1, 1), (2, 2);`,
+			`CREATE TABLE t (id integer PRIMARY KEY, a integer, v other.d5); INSERT INTO t VALUES (1, 1, NULL), (2, 2, 7);`,
+			listed)
+		_, err := usePlanDatabase(t, config).Exec(other)
+		require.NoError(t, err)
+		migration, err := generateDataPlan(t, config)
+		require.NoError(t, err)
+		require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), setNull)
+	})
+
+	t.Run("INHERITS child", func(t *testing.T) {
+		migration, err := planWithDataConfig(t,
+			`CREATE TABLE p (a integer); CREATE TABLE t (id integer PRIMARY KEY) INHERITS (p); INSERT INTO t (id, a) VALUES (1, 1), (2, 2);`,
+			`CREATE TABLE p (a integer, v integer DEFAULT 5); CREATE TABLE t (id integer PRIMARY KEY) INHERITS (p);
+ALTER TABLE t ALTER COLUMN v DROP DEFAULT;
+INSERT INTO t (id, a, v) VALUES (1, 1, NULL), (2, 2, 7);`,
+			listed)
+		require.NoError(t, err)
+		require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), setNull)
+	})
+}
+
 const noteTable = `CREATE TABLE note (id integer PRIMARY KEY, body text);`
 const noteListed = "[data]\ntables = ['note']\n"
 
