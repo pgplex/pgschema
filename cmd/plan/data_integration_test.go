@@ -1150,3 +1150,222 @@ INSERT INTO color VALUES ('red', 'Red'), ('blue', 'Blue');
 		})
 	}
 }
+
+// A foreign key with CASCADE, SET NULL or SET DEFAULT changes rows of the
+// referencing table without a statement in the plan. So a plan that deletes a
+// row of a table with such an ON DELETE action on it, or updates a column
+// with such an ON UPDATE action on it, is not made: whether or not the
+// referencing table is listed, wherever it is, and whether or not it has a
+// row that the action would reach.
+func TestPlan_RejectsRowChangesThatSetOffForeignKeyActions(t *testing.T) {
+	const (
+		country      = `CREATE TABLE country (id integer PRIMARY KEY, code text UNIQUE, name text);`
+		twoCountries = `INSERT INTO country VALUES (1, 'AU', 'Australia'), (2, 'NZ', 'New Zealand');`
+		oneCountry   = `INSERT INTO country VALUES (1, 'AU', 'Australia');`
+		listed       = "[data]\ntables = ['country']\n"
+	)
+	taxRate := func(references string) string {
+		return `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_id integer DEFAULT 0 REFERENCES country (id) ` + references + `, rate numeric);`
+	}
+
+	for _, action := range []string{"CASCADE", "SET NULL", "SET DEFAULT"} {
+		onDelete, onUpdate := "ON DELETE "+action, "ON UPDATE "+action
+		byCode := `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU' REFERENCES country (code) ` + onUpdate + `);`
+		const (
+			slugCountry = `CREATE TABLE country (id integer PRIMARY KEY, name text, slug text GENERATED ALWAYS AS (lower(name)) STORED UNIQUE);`
+			deletes     = `table "country": the plan deletes rows, and foreign key "tax_rate_country_id_fkey" of table "tax_rate" references the table with `
+		)
+		bySlug := `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_slug text DEFAULT 'x' REFERENCES country (slug) ` + onUpdate + `);`
+
+		for name, tc := range map[string]struct {
+			target, desired, config, want string
+		}{
+			"delete, referencing table not listed": {
+				target:  country + taxRate(onDelete) + twoCountries,
+				desired: country + taxRate(onDelete) + oneCountry,
+				config:  listed,
+				want:    deletes + onDelete,
+			},
+			"delete, referencing table listed": {
+				target:  country + taxRate(onDelete) + twoCountries,
+				desired: country + taxRate(onDelete) + oneCountry,
+				config:  "[data]\ntables = ['country', 'tax_rate']\n",
+				want:    deletes + onDelete,
+			},
+			"delete, referencing column of a listed table ignored": {
+				target:  country + taxRate(onDelete) + twoCountries,
+				desired: country + taxRate(onDelete) + oneCountry,
+				config:  "[data]\ntables = ['country', 'tax_rate']\nignore_columns = ['tax_rate.country_id']\n",
+				want:    deletes + onDelete,
+			},
+			"delete, referencing table ignored": {
+				target:  country + taxRate(onDelete) + twoCountries,
+				desired: country + oneCountry,
+				config:  listed + "\n[ignore]\ntables = ['tax_rate']\n",
+				want:    deletes + onDelete,
+			},
+			"delete, referencing table in another schema": {
+				target: country + twoCountries + `CREATE SCHEMA app;
+CREATE TABLE app.users (id integer PRIMARY KEY, country_id integer DEFAULT 0 REFERENCES country (id) ` + onDelete + `);`,
+				desired: country + oneCountry,
+				config:  listed,
+				want:    `table "country": the plan deletes rows, and foreign key "users_country_id_fkey" of table "app"."users" references the table with ` + onDelete,
+			},
+			// The row with id 1 goes before the row with id 2 takes its code.
+			"delete that runs early": {
+				target:  country + taxRate(onDelete) + oneCountry,
+				desired: country + taxRate(onDelete) + `INSERT INTO country VALUES (2, 'AU', 'Australia');`,
+				config:  listed,
+				want:    deletes + onDelete,
+			},
+			"delete, foreign key that the plan drops": {
+				target:  country + taxRate(onDelete) + twoCountries,
+				desired: country + taxRate("") + oneCountry,
+				config:  listed,
+				want:    deletes + onDelete,
+			},
+			"delete, foreign key that the plan adds": {
+				target:  country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_id integer DEFAULT 0, rate numeric);` + twoCountries,
+				desired: country + taxRate(onDelete) + oneCountry,
+				config:  listed,
+				want:    deletes + onDelete,
+			},
+			"update of a referenced unique column": {
+				target:  country + byCode + oneCountry,
+				desired: country + byCode + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
+				config:  listed,
+				want:    `table "country": the plan updates column "code", and foreign key "tax_rate_country_code_fkey" of table "tax_rate" references the column with ` + onUpdate,
+			},
+			"update, foreign key that the plan adds": {
+				target:  country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU');` + oneCountry,
+				desired: country + byCode + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
+				config:  listed,
+				want:    `table "country": the plan updates column "code", and foreign key "tax_rate_country_code_fkey" of table "tax_rate" references the column with ` + onUpdate,
+			},
+			// pgschema does not work out what a generated column is computed
+			// from: it counts as updated with its row.
+			"update of a row with a referenced generated column": {
+				target:  slugCountry + bySlug + `INSERT INTO country (id, name) VALUES (1, 'Australia');`,
+				desired: slugCountry + bySlug + `INSERT INTO country (id, name) VALUES (1, 'Commonwealth of Australia');`,
+				config:  listed,
+				want:    `table "country": the plan updates column "slug", and foreign key "tax_rate_country_slug_fkey" of table "tax_rate" references the column with ` + onUpdate,
+			},
+		} {
+			t.Run(action+"/"+name, func(t *testing.T) {
+				_, err := planWithDataConfig(t, tc.target, tc.desired, tc.config)
+				require.ErrorContains(t, err, tc.want)
+				require.ErrorContains(t, err, "NO ACTION or RESTRICT")
+				require.ErrorContains(t, err, "by hand")
+			})
+		}
+
+		// One step short of each error.
+		for name, tc := range map[string]struct {
+			target, desired, statement string
+		}{
+			"only inserts": {
+				target:    country + taxRate(onDelete+" "+onUpdate) + oneCountry,
+				desired:   country + taxRate(onDelete+" "+onUpdate) + twoCountries,
+				statement: "INSERT INTO country (id, code, name) VALUES (2, 'NZ', 'New Zealand');",
+			},
+			"update of a column the foreign key does not reference": {
+				target:    country + byCode + oneCountry,
+				desired:   country + byCode + `INSERT INTO country VALUES (1, 'AU', 'Commonwealth of Australia');`,
+				statement: "UPDATE country SET name = 'Commonwealth of Australia' WHERE id = 1;",
+			},
+			// The values of a primary key never change.
+			"update, and the action is on the primary key": {
+				target:    country + taxRate(onUpdate) + oneCountry,
+				desired:   country + taxRate(onUpdate) + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
+				statement: "UPDATE country SET code = 'AUS' WHERE id = 1;",
+			},
+			"delete, and the action is for updates": {
+				target:    country + taxRate(onUpdate) + twoCountries,
+				desired:   country + taxRate(onUpdate) + oneCountry,
+				statement: "DELETE FROM country WHERE id = 2;",
+			},
+			"update of the referenced column, and the action is for deletes": {
+				target:    country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU' REFERENCES country (code) ` + onDelete + `);` + oneCountry,
+				desired:   country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU' REFERENCES country (code) ` + onDelete + `);` + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
+				statement: "UPDATE country SET code = 'AUS' WHERE id = 1;",
+			},
+		} {
+			t.Run(action+"/accepts "+name, func(t *testing.T) {
+				// A foreign key to another table is not one to this table,
+				// in the database or in the schema files.
+				others := `CREATE TABLE region (id integer PRIMARY KEY, code text UNIQUE);
+CREATE TABLE city (id integer PRIMARY KEY, code text DEFAULT 'x' REFERENCES region (code) ` + onDelete + " " + onUpdate + `);`
+				migration, err := planWithDataConfig(t, tc.target+others, tc.desired+others, listed)
+				require.NoError(t, err)
+				require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), tc.statement)
+			})
+		}
+	}
+
+	// With NO ACTION, which is the default, and with RESTRICT, PostgreSQL
+	// itself refuses the statement when a row depends on it.
+	for _, action := range []string{"NO ACTION", "RESTRICT"} {
+		t.Run(action, func(t *testing.T) {
+			references := "ON DELETE " + action + " ON UPDATE " + action
+			migration, err := planWithDataConfig(t, country+taxRate(references)+twoCountries, country+taxRate(references)+oneCountry, listed)
+			require.NoError(t, err)
+			require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "DELETE FROM country WHERE id = 2;")
+
+			byCode := `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text REFERENCES country (code) ` + references + `);`
+			migration, err = planWithDataConfig(t, country+byCode+oneCountry, country+byCode+`INSERT INTO country VALUES (1, 'AUS', 'Australia');`, listed)
+			require.NoError(t, err)
+			require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "UPDATE country SET code = 'AUS' WHERE id = 1;")
+		})
+	}
+
+	// The second column of the key is updated, and the referencing table is
+	// partitioned: one foreign key, with a catalog row for each partition.
+	t.Run("key of two columns from a partitioned table", func(t *testing.T) {
+		const tables = `CREATE TABLE country (id integer PRIMARY KEY, code text, region text, name text, UNIQUE (region, code));
+CREATE TABLE visit (id integer, region text, code text, CONSTRAINT visit_country FOREIGN KEY (region, code) REFERENCES country (region, code) ON UPDATE CASCADE) PARTITION BY RANGE (id);
+CREATE TABLE visit_1 PARTITION OF visit FOR VALUES FROM (0) TO (10);
+CREATE TABLE visit_2 PARTITION OF visit FOR VALUES FROM (10) TO (20);`
+		_, err := planWithDataConfig(t,
+			tables+`INSERT INTO country VALUES (1, 'AU', 'Oceania', 'Australia');`,
+			tables+`INSERT INTO country VALUES (1, 'AUS', 'Oceania', 'Australia');`, listed)
+		require.ErrorContains(t, err, `table "country": the plan updates column "code", and foreign key "visit_country" of table "visit" references the column with ON UPDATE CASCADE`)
+
+		migration, err := planWithDataConfig(t,
+			tables+`INSERT INTO country VALUES (1, 'AU', 'Oceania', 'Australia');`,
+			tables+`INSERT INTO country VALUES (1, 'AU', 'Oceania', 'Commonwealth of Australia');`, listed)
+		require.NoError(t, err)
+		require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "UPDATE country SET name = 'Commonwealth of Australia' WHERE id = 1;")
+	})
+
+	// In a managed schema other than public, and one whose name needs
+	// quoting: a table of public is then the one named with its schema.
+	t.Run("another managed schema", func(t *testing.T) {
+		_, err := planSchemaWithDataConfig(t, "My Schema",
+			country+taxRate("ON DELETE CASCADE")+twoCountries,
+			country+taxRate("ON DELETE CASCADE")+oneCountry, listed)
+		require.ErrorContains(t, err, `table "country": the plan deletes rows, and foreign key "tax_rate_country_id_fkey" of table "tax_rate" references the table with ON DELETE CASCADE`)
+
+		_, err = planSchemaWithDataConfig(t, "My Schema",
+			country+twoCountries+`CREATE TABLE public.users (id integer PRIMARY KEY, country_id integer REFERENCES country (id) ON DELETE SET NULL);`,
+			country+oneCountry, listed)
+		require.ErrorContains(t, err, `table "country": the plan deletes rows, and foreign key "users_country_id_fkey" of table "public"."users" references the table with ON DELETE SET NULL. PostgreSQL would then change rows of "public"."users" that no statement of the plan names. Change the action of the foreign key to NO ACTION or RESTRICT, or make this row change in the database by hand: the next plan then has nothing left to do for it`)
+
+		// A table of the same name in another schema is another table.
+		migration, err := planSchemaWithDataConfig(t, "My Schema",
+			country+twoCountries+`CREATE TABLE public.country (id integer PRIMARY KEY);
+CREATE TABLE public.users (id integer PRIMARY KEY, country_id integer REFERENCES public.country (id) ON DELETE CASCADE);`,
+			country+oneCountry, listed)
+		require.NoError(t, err)
+		require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "DELETE FROM country WHERE id = 2;")
+
+		// So is the one that a foreign key of the schema files references.
+		const publicCountry = `CREATE TABLE public.country (id integer PRIMARY KEY);`
+		const visit = `CREATE TABLE visit (id integer PRIMARY KEY, country_id integer REFERENCES public.country (id) ON DELETE CASCADE);`
+		config := dataPlanConfig(t, "My Schema", publicCountry+country+visit+twoCountries, country+visit+oneCountry, listed)
+		_, err = usePlanDatabase(t, config).Exec(publicCountry)
+		require.NoError(t, err)
+		migration, err = generateDataPlan(t, config)
+		require.NoError(t, err)
+		require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "DELETE FROM country WHERE id = 2;")
+	})
+}

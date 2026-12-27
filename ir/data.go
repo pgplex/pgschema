@@ -417,6 +417,83 @@ func (i *Inspector) readDataRows(ctx context.Context, tables []*Table, freshSequ
 			}
 		}
 	}
+	if freshSequences {
+		// A plan database: the foreign keys of the schema files are in the IR.
+		return nil
+	}
+	return readIncomingForeignKeys(ctx, tx, tables)
+}
+
+// IncomingForeignKey is a foreign key that references a table listed under
+// [data] with an action that changes rows of the referencing table when a
+// referenced row is deleted or updated: CASCADE, SET NULL or SET DEFAULT.
+type IncomingForeignKey struct {
+	Name string // name of the constraint
+	// Schema and Table name the referencing table, which can be in any schema.
+	Schema string
+	Table  string
+	// ReferencedTable is the listed table and ReferencedColumns its columns
+	// that the key references, in key order.
+	ReferencedTable   string
+	ReferencedColumns []string
+	// DeleteRule and UpdateRule are spelled as in Constraint: CASCADE, SET
+	// NULL, SET DEFAULT, NO ACTION or RESTRICT.
+	DeleteRule string
+	UpdateRule string
+}
+
+// ChangesRows reports whether the rule of a foreign key changes rows of the
+// referencing table. With NO ACTION and RESTRICT PostgreSQL refuses the
+// statement instead.
+func ChangesRows(rule string) bool {
+	return rule == "CASCADE" || rule == "SET NULL" || rule == "SET DEFAULT"
+}
+
+var foreignKeyRules = map[string]string{"a": "NO ACTION", "r": "RESTRICT", "c": "CASCADE", "n": "SET NULL", "d": "SET DEFAULT"}
+
+// IncomingForeignKeys reads the foreign keys that reference one of the given
+// tables of a schema and have a rule that changes rows, on delete or on
+// update. It reads pg_constraint, so it sees a foreign key from any schema and
+// from a table that [ignore] leaves out of the IR, which is the point: the
+// rows that such a key changes are in no plan.
+func IncomingForeignKeys(ctx context.Context, db queries.DBTX, schema string, tables []string) ([]*IncomingForeignKey, error) {
+	rows, err := queries.New(db).GetIncomingForeignKeyActions(ctx, queries.GetIncomingForeignKeyActionsParams{
+		ToSchema: schema,
+		ToTables: tables,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the foreign keys that reference [data] tables: %w", err)
+	}
+	keys := make([]*IncomingForeignKey, len(rows))
+	for i, row := range rows {
+		keys[i] = &IncomingForeignKey{
+			Name:              row.ConstraintName,
+			Schema:            row.FromSchema,
+			Table:             row.FromTable,
+			ReferencedTable:   row.ToTable,
+			ReferencedColumns: row.ToColumns,
+			DeleteRule:        foreignKeyRules[row.DeleteAction],
+			UpdateRule:        foreignKeyRules[row.UpdateAction],
+		}
+	}
+	return keys, nil
+}
+
+// readIncomingForeignKeys sets Table.IncomingForeignKeys of the tables, which
+// are in one schema.
+func readIncomingForeignKeys(ctx context.Context, tx queries.DBTX, tables []*Table) error {
+	byName := make(map[string]*Table, len(tables))
+	for _, table := range tables {
+		byName[table.Name] = table
+	}
+	keys, err := IncomingForeignKeys(ctx, tx, tables[0].Schema, slices.Sorted(maps.Keys(byName)))
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		table := byName[key.ReferencedTable]
+		table.IncomingForeignKeys = append(table.IncomingForeignKeys, key)
+	}
 	return nil
 }
 

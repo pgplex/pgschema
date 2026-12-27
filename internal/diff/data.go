@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -17,9 +18,11 @@ type tableDataDiff struct {
 	colIdx  map[string]int // column name -> index in Columns
 	key     []string       // primary key column names, in key order
 	pkIdx   []int          // indexes of the primary key columns within Columns
-	Inserts []*ir.Row
-	Updates []*rowUpdate
-	Deletes []*rowDelete
+	// generated names the generated columns of the table, in either state.
+	generated []string
+	Inserts   []*ir.Row
+	Updates   []*rowUpdate
+	Deletes   []*rowDelete
 }
 
 type rowUpdate struct {
@@ -40,6 +43,10 @@ type rowDelete struct {
 // primary key, so the plan lists rows under their table by key.
 type dataRow struct {
 	key string
+	// table is the name of the table, and sets the columns that the UPDATE of
+	// the row sets: what DataChanges reports.
+	table string
+	sets  []string
 }
 
 func (r *dataRow) GetObjectName() string { return r.key }
@@ -341,6 +348,16 @@ func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string
 		colIdx:  newRows.colIdx,
 		key:     newTable.PrimaryKeyColumns(),
 		pkIdx:   newRows.pkIdx,
+	}
+	for _, table := range []*ir.Table{oldTable, newTable} {
+		if table == nil {
+			continue
+		}
+		for _, column := range table.Columns {
+			if column.IsGenerated && !slices.Contains(d.generated, column.Name) {
+				d.generated = append(d.generated, column.Name)
+			}
+		}
 	}
 
 	oldRows := &keyedRows{}
@@ -692,9 +709,11 @@ func generateDataSQL(diffs []*tableDataDiff, targetSchema string, collector *dif
 	for _, d := range ordered {
 		for _, upd := range d.Updates {
 			sets := make([]string, len(upd.Changed))
+			columns := make([]string, len(upd.Changed))
 			for i, ci := range upd.Changed {
 				col := d.Columns[ci]
 				sets[i] = fmt.Sprintf("%s = %s", ir.QuoteIdentifier(col.Name), formatDataLiteral(col, upd.Row.Values[ci]))
+				columns[i] = col.Name
 			}
 			where := make([]string, len(d.pkIdx))
 			for i, pi := range d.pkIdx {
@@ -702,7 +721,7 @@ func generateDataSQL(diffs []*tableDataDiff, targetSchema string, collector *dif
 				where[i] = fmt.Sprintf("%s = %s", ir.QuoteIdentifier(col.Name), formatDataLiteral(col, upd.Row.Values[pi]))
 			}
 			sql := fmt.Sprintf("UPDATE %s SET %s WHERE %s;", name(d), strings.Join(sets, ", "), strings.Join(where, " AND "))
-			collector.collect(d.context(DiffOperationAlter, upd.Key), sql)
+			collector.collect(d.context(DiffOperationAlter, upd.Key, columns...), sql)
 		}
 	}
 
@@ -727,14 +746,71 @@ func (d *tableDataDiff) emitDeletes(collector *diffCollector, name string, early
 	}
 }
 
-func (d *tableDataDiff) context(op DiffOperation, key string) *diffContext {
+// context describes the statement for one row. sets names the columns that
+// an UPDATE sets.
+func (d *tableDataDiff) context(op DiffOperation, key string, sets ...string) *diffContext {
+	if op == DiffOperationAlter {
+		// PostgreSQL computes a generated column again with every UPDATE of
+		// its row. Which columns it is computed from is not worked out.
+		sets = append(sets, d.generated...)
+	}
 	return &diffContext{
 		Type:                DiffTypeTableData,
 		Operation:           op,
 		Path:                fmt.Sprintf("%s.%s.%s", d.Table.Schema, d.Table.Name, displayKey(key)),
-		Source:              &dataRow{key: displayKey(key)},
+		Source:              &dataRow{key: displayKey(key), table: d.Table.Name, sets: sets},
 		CanRunInTransaction: true,
 	}
+}
+
+// DataChange says what the row changes of a plan do to the rows that one
+// table already has. Other tables can depend on exactly that: a foreign key
+// with an action such as ON DELETE CASCADE changes their rows when a row is
+// deleted, or a referenced column updated, with no statement of the plan
+// naming them.
+type DataChange struct {
+	// Table is the name of the table, without its schema.
+	Table string
+	// Deletes is true when a row is deleted.
+	Deletes bool
+	// UpdatedColumns names, in order, the columns whose values an UPDATE can
+	// change: the ones a statement sets, and once any row is updated the
+	// generated columns of the table too.
+	UpdatedColumns []string
+}
+
+// DataChanges returns one DataChange for each table that has a row change in
+// the diffs, ordered by table name. A table with inserts only has one too.
+//
+// It reads the Source of each diff, which is not part of a plan file: the
+// diffs must be the ones GenerateMigration returned, not ones read from JSON.
+func DataChanges(diffs []Diff) []DataChange {
+	byTable := map[string]*DataChange{}
+	for _, d := range diffs {
+		row, ok := d.Source.(*dataRow)
+		if !ok {
+			continue
+		}
+		change := byTable[row.table]
+		if change == nil {
+			change = &DataChange{Table: row.table}
+			byTable[row.table] = change
+		}
+		if d.Operation == DiffOperationDrop {
+			change.Deletes = true
+		}
+		for _, column := range row.sets {
+			if !slices.Contains(change.UpdatedColumns, column) {
+				change.UpdatedColumns = append(change.UpdatedColumns, column)
+			}
+		}
+	}
+	changes := make([]DataChange, 0, len(byTable))
+	for _, name := range slices.Sorted(maps.Keys(byTable)) {
+		slices.Sort(byTable[name].UpdatedColumns)
+		changes = append(changes, *byTable[name])
+	}
+	return changes
 }
 
 var plainNumber = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$`)

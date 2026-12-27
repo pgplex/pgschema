@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/ir"
 )
 
@@ -274,6 +275,91 @@ func validateDataTableChange(current, desired *ir.Table, desiredSchema *ir.Schem
 			continue
 		}
 		return fmt.Errorf("table %q has rows (%s), and the schema files add column %q as NOT NULL with no default, which PostgreSQL rejects for a table that has rows: give the column a default, or add it without NOT NULL first and set NOT NULL in a later plan", name, rows, column.Name)
+	}
+	return nil
+}
+
+// rejectForeignKeyActions fails when a row change of the plan would set off a
+// foreign key action that changes rows of another table: CASCADE, SET NULL or
+// SET DEFAULT. Those rows change with no statement of the plan naming them,
+// whether or not their table is listed under [data], so the plan would not
+// say what apply does.
+//
+// It looks at the foreign keys the database has and at the ones the schema
+// files have. One that the plan drops blocks like one that it keeps, and so
+// does one that it adds. It does not look for a referencing row: the rule
+// must not depend on what the other table holds on the day of the plan.
+func rejectForeignKeyActions(changes []diff.DataChange, current, desired *ir.IR, schema string) error {
+	for _, change := range changes {
+		var keys []*ir.IncomingForeignKey
+		if currentSchema, ok := current.Schemas[schema]; ok {
+			if table, ok := currentSchema.Tables[change.Table]; ok {
+				keys = append(keys, table.IncomingForeignKeys...)
+			}
+		}
+		if desiredSchema, ok := desired.Schemas[schema]; ok {
+			keys = append(keys, foreignKeysTo(desiredSchema, change.Table)...)
+		}
+		for _, key := range keys {
+			if err := foreignKeyActionError(change, key, schema); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// foreignKeysTo returns the foreign keys of a schema that reference one of its
+// tables, ordered by referencing table and constraint name.
+func foreignKeysTo(dbSchema *ir.Schema, referenced string) []*ir.IncomingForeignKey {
+	var keys []*ir.IncomingForeignKey
+	for _, tableName := range slices.Sorted(maps.Keys(dbSchema.Tables)) {
+		table := dbSchema.Tables[tableName]
+		for _, name := range slices.Sorted(maps.Keys(table.Constraints)) {
+			constraint := table.Constraints[name]
+			// Only a foreign key has a referenced table.
+			if constraint.ReferencedSchema != dbSchema.Name || constraint.ReferencedTable != referenced {
+				continue
+			}
+			key := &ir.IncomingForeignKey{
+				Name:            constraint.Name,
+				Schema:          table.Schema,
+				Table:           table.Name,
+				ReferencedTable: referenced,
+				DeleteRule:      constraint.DeleteRule,
+				UpdateRule:      constraint.UpdateRule,
+			}
+			for _, column := range constraint.ReferencedColumns {
+				key.ReferencedColumns = append(key.ReferencedColumns, column.Name)
+			}
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// foreignKeyActionError returns the error for a foreign key whose action the
+// row changes of its referenced table set off, or nil. The referencing table
+// is named with its schema when that is not the managed one.
+func foreignKeyActionError(change diff.DataChange, key *ir.IncomingForeignKey, schema string) error {
+	referencing := fmt.Sprintf("%q", key.Table)
+	if key.Schema != schema {
+		referencing = fmt.Sprintf("%q.%q", key.Schema, key.Table)
+	}
+	const wayOut = "PostgreSQL would then change rows of %s that no statement of the plan names. Change the action of the foreign key to NO ACTION or RESTRICT, or make this row change in the database by hand: the next plan then has nothing left to do for it"
+
+	if change.Deletes && ir.ChangesRows(key.DeleteRule) {
+		return fmt.Errorf("table %q: the plan deletes rows, and foreign key %q of table %s references the table with ON DELETE %s. "+wayOut,
+			change.Table, key.Name, referencing, key.DeleteRule, referencing)
+	}
+	if !ir.ChangesRows(key.UpdateRule) {
+		return nil
+	}
+	for _, column := range change.UpdatedColumns {
+		if slices.Contains(key.ReferencedColumns, column) {
+			return fmt.Errorf("table %q: the plan updates column %q, and foreign key %q of table %s references the column with ON UPDATE %s. "+wayOut,
+				change.Table, column, key.Name, referencing, key.UpdateRule, referencing)
+		}
 	}
 	return nil
 }

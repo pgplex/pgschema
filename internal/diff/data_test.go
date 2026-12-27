@@ -1445,3 +1445,69 @@ func TestDataLiterals_RoundTrip(t *testing.T) {
 	exec(buildSQLFromSteps(inserts))
 	require.Equal(t, want, rowsOf(), "after the INSERT statements")
 }
+
+// DataChanges says, for each table with a row change, what a foreign key that
+// references the table can react to: that a row is deleted, and which columns
+// an UPDATE can change. A generated column is computed again with every
+// UPDATE of its row, so it counts once the table has any update, in whichever
+// state the column is generated.
+func TestDataChanges(t *testing.T) {
+	generated := func(name string) *ir.Column {
+		expression := "lower(name)"
+		return &ir.Column{Name: name, DataType: "text", IsNullable: true, IsGenerated: true, GeneratedExpr: &expression}
+	}
+	withSlug := func(slug string, rows ...[]string) *ir.Table {
+		return dataTestTable("country", append(textColumns("code", "name", "region"), generated(slug)), []string{"code"}, rows...)
+	}
+	table := func(name string, rows ...[]string) *ir.Table {
+		return dataTestTable(name, textColumns("code", "name", "region"), []string{"code"}, rows...)
+	}
+
+	current := dataTestIR(
+		withSlug("old_slug", []string{"AU", "Australia", "Oceania"}, []string{"NZ", "New Zealand", "Oceania"}, []string{"FJ", "Fiji", "Oceania"}),
+		table("city", []string{"SYD", "Sydney", "NSW"}),
+		table("color", []string{"r", "red", "warm"}, []string{"b", "blue", "cold"}),
+		table("unit", []string{"m", "metre", "SI"}, []string{"ft", "foot", "imperial"}),
+		table("same", []string{"a", "A", "x"}),
+		withSlugNamed("shape", []string{"sq", "square", "flat"}, []string{"cu", "cube", "solid"}),
+	)
+	desired := dataTestIR(
+		// AU and FJ are updated, NZ is deleted, FR is inserted.
+		withSlug("slug", []string{"AU", "Commonwealth of Australia", "Oceania"}, []string{"FJ", "Fiji", "Pacific"}, []string{"FR", "France", "Europe"}),
+		table("city", []string{"SYD", "Sydney", "NSW"}, []string{"MEL", "Melbourne", "VIC"}),
+		table("color", []string{"r", "red", "hot"}, []string{"b", "blue", "cold"}),
+		table("unit", []string{"m", "metre", "SI"}),
+		table("same", []string{"a", "A", "x"}),
+		withSlugNamed("shape", []string{"sq", "square", "flat"}),
+		// A table without rows to manage has no row change.
+		func() *ir.Table {
+			added := table("added")
+			added.DataManaged, added.Rows = false, nil
+			return added
+		}(),
+	)
+
+	diffs, err := GenerateMigrationForTarget(current, desired, "public", 0)
+	require.NoError(t, err)
+	require.Equal(t, []DataChange{
+		{Table: "city"},
+		{Table: "color", UpdatedColumns: []string{"region"}},
+		{Table: "country", Deletes: true, UpdatedColumns: []string{"name", "old_slug", "region", "slug"}},
+		// A delete is not an update: the generated column stays out.
+		{Table: "shape", Deletes: true},
+		{Table: "unit", Deletes: true},
+	}, DataChanges(diffs))
+
+	// Diffs read from a plan file have no source to tell from.
+	for i := range diffs {
+		diffs[i].Source = nil
+	}
+	require.Empty(t, DataChanges(diffs))
+}
+
+// withSlugNamed is a table of the given name with a generated column, slug.
+func withSlugNamed(name string, rows ...[]string) *ir.Table {
+	expression := "lower(name)"
+	columns := append(textColumns("code", "name", "region"), &ir.Column{Name: "slug", DataType: "text", IsNullable: true, IsGenerated: true, GeneratedExpr: &expression})
+	return dataTestTable(name, columns, []string{"code"}, rows...)
+}

@@ -630,3 +630,66 @@ GRANT SELECT ON color TO row_reader;
 	require.Equal(t, [][]any{{"1", "red"}}, rowText(color.Rows))
 	require.False(t, color.KeyFromSequence)
 }
+
+// The foreign keys that reference a listed table with an action that changes
+// rows are read from the catalog of a target database, so they are found
+// wherever the referencing table is: in another schema, or left out of the IR
+// by [ignore]. A foreign key of a partitioned table is one key, though the
+// catalog has a row for each partition too.
+func TestInspectData_IncomingForeignKeys(t *testing.T) {
+	conn := dataDatabase(t)
+	execSQL(t, conn, `
+CREATE SCHEMA "My Schema";
+CREATE SCHEMA other;
+SET search_path = "My Schema";
+CREATE TABLE country (id integer PRIMARY KEY, code text UNIQUE, UNIQUE (code, id));
+CREATE TABLE color (id integer PRIMARY KEY);
+CREATE TABLE unlisted (id integer PRIMARY KEY);
+CREATE TABLE visit (id integer, country_id integer CONSTRAINT visit_country REFERENCES country ON DELETE CASCADE) PARTITION BY RANGE (id);
+CREATE TABLE visit_1 PARTITION OF visit FOR VALUES FROM (0) TO (10);
+CREATE TABLE visit_2 PARTITION OF visit FOR VALUES FROM (10) TO (20);
+CREATE TABLE city (
+    id integer PRIMARY KEY,
+    country_code text,
+    country_id integer,
+    CONSTRAINT city_country FOREIGN KEY (country_code, country_id) REFERENCES country (code, id) ON UPDATE SET DEFAULT ON DELETE RESTRICT,
+    CONSTRAINT city_no_action FOREIGN KEY (country_id) REFERENCES country (id),
+    CONSTRAINT city_restrict FOREIGN KEY (country_id) REFERENCES country (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT city_unlisted FOREIGN KEY (id) REFERENCES unlisted ON DELETE CASCADE
+);
+CREATE TABLE ignored (country_code text CONSTRAINT ignored_country REFERENCES country (code) ON DELETE SET NULL ON UPDATE CASCADE);
+CREATE TABLE other.users (color_id integer CONSTRAINT users_color REFERENCES color ON DELETE SET DEFAULT);
+CREATE TABLE other.country (id integer PRIMARY KEY);
+CREATE TABLE other.visit (country_id integer REFERENCES other.country ON DELETE CASCADE);
+`)
+	inspect := func(managed string) *ir.IR {
+		inspector := ir.NewInspector(conn, &ir.IgnoreConfig{Tables: []string{"ignored"}})
+		inspector.DataConfig = listed("country", "color")
+		if managed != "" {
+			inspector.SetManagedSchema(managed)
+		}
+		defer stopOnPanic()
+		schemaIR, err := inspector.BuildIR(context.Background(), "My Schema")
+		require.NoError(t, err)
+		return schemaIR
+	}
+
+	schemaIR := inspect("")
+	require.NotContains(t, schemaIR.Schemas["My Schema"].Tables, "ignored")
+	require.Equal(t, []*ir.IncomingForeignKey{
+		{Name: "city_country", Schema: "My Schema", Table: "city", ReferencedTable: "country", ReferencedColumns: []string{"code", "id"}, DeleteRule: "RESTRICT", UpdateRule: "SET DEFAULT"},
+		{Name: "ignored_country", Schema: "My Schema", Table: "ignored", ReferencedTable: "country", ReferencedColumns: []string{"code"}, DeleteRule: "SET NULL", UpdateRule: "CASCADE"},
+		{Name: "visit_country", Schema: "My Schema", Table: "visit", ReferencedTable: "country", ReferencedColumns: []string{"id"}, DeleteRule: "CASCADE", UpdateRule: "NO ACTION"},
+	}, dataTable(t, schemaIR, "My Schema", "country").IncomingForeignKeys)
+	require.Equal(t, []*ir.IncomingForeignKey{
+		{Name: "users_color", Schema: "other", Table: "users", ReferencedTable: "color", ReferencedColumns: []string{"id"}, DeleteRule: "SET DEFAULT", UpdateRule: "NO ACTION"},
+	}, dataTable(t, schemaIR, "My Schema", "color").IncomingForeignKeys)
+	require.Empty(t, dataTable(t, schemaIR, "My Schema", "unlisted").IncomingForeignKeys)
+
+	// A plan database holds the schema files, and their foreign keys are in
+	// the IR: the catalog is not asked.
+	schemaIR = inspect("public")
+	for name, table := range schemaIR.Schemas["My Schema"].Tables {
+		require.Empty(t, table.IncomingForeignKeys, "table %q", name)
+	}
+}
