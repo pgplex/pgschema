@@ -60,13 +60,15 @@
           "sql": "ALTER TABLE ONLY events_leaf ADD CONSTRAINT events_leaf_pkey PRIMARY KEY (id);",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pkey"
+          "path": "public.events.events_pkey",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX events_pkey ATTACH PARTITION events_leaf_pkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pkey"
+          "path": "public.events.events_pkey",
+          "continuation": true
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION upsert_event(\n    p_id integer,\n    p_payload text\n)\nRETURNS void\nLANGUAGE sql\nVOLATILE\nBEGIN ATOMIC\n INSERT INTO public.events (id, payload)\n   VALUES (upsert_event.p_id, upsert_event.p_payload) ON CONFLICT ON CONSTRAINT events_pkey DO UPDATE SET payload = excluded.payload;\nEND;",

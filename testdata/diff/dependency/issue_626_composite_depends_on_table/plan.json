@@ -90,7 +90,7 @@
           "sql": "CREATE TABLE IF NOT EXISTS \"replay.archive\" (\n    result example_result\n);",
           "type": "table",
           "operation": "create",
-          "path": "public.replay.archive"
+          "path": "public.\"replay.archive\""
         },
         {
           "sql": "ALTER TYPE archive_result ALTER ATTRIBUTE row_data TYPE \"replay.archive\";",

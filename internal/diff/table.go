@@ -639,7 +639,7 @@ func generateCreateTablesSQL(
 		context := &diffContext{
 			Type:                DiffTypeTable,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s", table.Schema, table.Name),
+			Path:                Path(table.Schema, table.Name),
 			Source:              table,
 			CanRunInTransaction: true, // CREATE TABLE can run in a transaction
 		}
@@ -665,7 +665,7 @@ func generateCreateTablesSQL(
 			context := &diffContext{
 				Type:                DiffTypeTableComment,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s", table.Schema, table.Name),
+				Path:                Path(table.Schema, table.Name),
 				Source:              table,
 				CanRunInTransaction: true,
 			}
@@ -683,7 +683,7 @@ func generateCreateTablesSQL(
 				context := &diffContext{
 					Type:                DiffTypeTableColumnComment,
 					Operation:           DiffOperationCreate,
-					Path:                fmt.Sprintf("%s.%s.%s", table.Schema, table.Name, column.Name),
+					Path:                Path(table.Schema, table.Name, column.Name),
 					Source:              table,
 					CanRunInTransaction: true,
 				}
@@ -779,7 +779,7 @@ func generateDeferredConstraintsSQL(deferred []*deferredConstraint, targetSchema
 		context := &diffContext{
 			Type:                DiffTypeTableConstraint,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", item.table.Schema, item.table.Name, constraint.Name),
+			Path:                Path(item.table.Schema, item.table.Name, constraint.Name),
 			Source:              constraint,
 			CanRunInTransaction: true,
 		}
@@ -1095,7 +1095,7 @@ func generateDropRecreatedFKsSQL(fks []*ir.Constraint, targetSchema string, coll
 		context := &diffContext{
 			Type:                DiffTypeTableConstraint,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", fk.Schema, fk.Table, fk.Name),
+			Path:                Path(fk.Schema, fk.Table, fk.Name),
 			Source:              fk,
 			CanRunInTransaction: true,
 		}
@@ -1115,7 +1115,7 @@ func generateDropTablesSQL(tables []*ir.Table, targetSchema string, collector *d
 		context := &diffContext{
 			Type:                DiffTypeTable,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s", table.Schema, table.Name),
+			Path:                Path(table.Schema, table.Name),
 			Source:              table,
 			CanRunInTransaction: true,
 		}
@@ -1435,7 +1435,7 @@ func (td *tableDiff) generateChildConstraintDropsSQL(name string, targetSchema s
 		collector.collect(&diffContext{
 			Type:                DiffTypeTableConstraint,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", drop.table.Schema, drop.table.Name, name),
+			Path:                Path(drop.table.Schema, drop.table.Name, name),
 			Source:              drop.table,
 			CanRunInTransaction: true,
 		}, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", childName, ir.QuoteIdentifier(name)))
@@ -1449,7 +1449,7 @@ func (td *tableDiff) collectDropPolicy(policy *ir.RLSPolicy, targetSchema string
 	context := &diffContext{
 		Type:                DiffTypeTablePolicy,
 		Operation:           DiffOperationDrop,
-		Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, policy.Name),
+		Path:                Path(td.Table.Schema, td.Table.Name, policy.Name),
 		Source:              policy,
 		CanRunInTransaction: true,
 	}
@@ -1535,7 +1535,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		context := &diffContext{
 			Type:                DiffTypeTablePersistence,
 			Operation:           DiffOperationAlter,
-			Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name),
 			Source:              td.Table,
 			CanRunInTransaction: true,
 		}
@@ -1582,7 +1582,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		context := &diffContext{
 			Type:                DiffTypeTableConstraint,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, constraint.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name, constraint.Name),
 			Source:              constraint,
 			CanRunInTransaction: true,
 		}
@@ -1601,7 +1601,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		context := &diffContext{
 			Type:                DiffTypeTableColumn,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, column.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name, column.Name),
 			Source:              column,
 			CanRunInTransaction: true,
 		}
@@ -1709,7 +1709,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		context := &diffContext{
 			Type:                DiffTypeTableColumn,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, column.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name, column.Name),
 			Source:              column,
 			CanRunInTransaction: true,
 		}
@@ -1725,7 +1725,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableColumnComment,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, column.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, column.Name),
 				Source:              column,
 				CanRunInTransaction: true,
 			}
@@ -1742,7 +1742,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableColumn,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, ColumnDiff.New.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, ColumnDiff.New.Name),
 				Source:              ColumnDiff,
 				CanRunInTransaction: true,
 			}
@@ -1758,7 +1758,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			collector.collect(&diffContext{
 				Type:                DiffTypeTableColumn,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s.%s", override.table.Schema, override.table.Name, override.diff.New.Name),
+				Path:                Path(override.table.Schema, override.table.Name, override.diff.New.Name),
 				Source:              override.diff,
 				CanRunInTransaction: true,
 			}, stmt)
@@ -1798,7 +1798,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableConstraint,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, constraint.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, constraint.Name),
 				Source:              constraint,
 				CanRunInTransaction: true,
 			}
@@ -1818,7 +1818,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableConstraint,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, constraint.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, constraint.Name),
 				Source:              constraint,
 				CanRunInTransaction: true,
 			}
@@ -1844,7 +1844,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableConstraint,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, constraint.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, constraint.Name),
 				Source:              constraint,
 				CanRunInTransaction: true,
 			}
@@ -1867,7 +1867,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableConstraint,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, constraint.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, constraint.Name),
 				Source:              constraint,
 				CanRunInTransaction: true,
 			}
@@ -1881,7 +1881,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableConstraint,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, constraint.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, constraint.Name),
 				Source:              constraint,
 				CanRunInTransaction: true,
 			}
@@ -1914,7 +1914,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			dropContext := &diffContext{
 				Type:                DiffTypeTableConstraint,
 				Operation:           DiffOperationDrop,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, ConstraintDiff.Old.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, ConstraintDiff.Old.Name),
 				Source:              ConstraintDiff.Old,
 				CanRunInTransaction: true,
 			}
@@ -1988,7 +1988,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		addContext := &diffContext{
 			Type:                DiffTypeTableConstraint,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, constraint.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name, constraint.Name),
 			Source:              constraint,
 			CanRunInTransaction: true,
 		}
@@ -2028,7 +2028,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableRLS,
 				Operation:           operation,
-				Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name),
 				Source:              rlsChange,
 				CanRunInTransaction: true,
 			}
@@ -2050,7 +2050,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableRLS,
 				Operation:           operation,
-				Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name),
 				Source:              rlsChange,
 				CanRunInTransaction: true,
 			}
@@ -2077,7 +2077,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		context := &diffContext{
 			Type:                DiffTypeTableTrigger,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, trigger.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name, trigger.Name),
 			Source:              trigger,
 			CanRunInTransaction: true,
 		}
@@ -2099,7 +2099,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		context := &diffContext{
 			Type:                DiffTypeTablePolicy,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, policy.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name, policy.Name),
 			Source:              policy,
 			CanRunInTransaction: true,
 		}
@@ -2122,7 +2122,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 				dropContext := &diffContext{
 					Type:                DiffTypeTableTrigger,
 					Operation:           DiffOperationDrop,
-					Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, triggerDiff.Old.Name),
+					Path:                Path(td.Table.Schema, td.Table.Name, triggerDiff.Old.Name),
 					Source:              triggerDiff.Old,
 					CanRunInTransaction: true,
 				}
@@ -2133,7 +2133,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 				createContext := &diffContext{
 					Type:                DiffTypeTableTrigger,
 					Operation:           DiffOperationCreate,
-					Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, triggerDiff.New.Name),
+					Path:                Path(td.Table.Schema, td.Table.Name, triggerDiff.New.Name),
 					Source:              triggerDiff.New,
 					CanRunInTransaction: true,
 				}
@@ -2145,7 +2145,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 				context := &diffContext{
 					Type:                DiffTypeTableTrigger,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, triggerDiff.New.Name),
+					Path:                Path(td.Table.Schema, td.Table.Name, triggerDiff.New.Name),
 					Source:              triggerDiff,
 					CanRunInTransaction: true,
 				}
@@ -2177,7 +2177,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTablePolicy,
 				Operation:           DiffOperationDrop,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, policyDiff.Old.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, policyDiff.Old.Name),
 				Source:              policyDiff,
 				CanRunInTransaction: true,
 			}
@@ -2187,7 +2187,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context = &diffContext{
 				Type:                DiffTypeTablePolicy,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, policyDiff.New.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, policyDiff.New.Name),
 				Source:              policyDiff,
 				CanRunInTransaction: true,
 			}
@@ -2199,7 +2199,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 				context = &diffContext{
 					Type:                DiffTypeTablePolicy,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, policyDiff.New.Name),
+					Path:                Path(td.Table.Schema, td.Table.Name, policyDiff.New.Name),
 					Source:              policyDiff,
 					CanRunInTransaction: true,
 				}
@@ -2212,7 +2212,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTablePolicy,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, policyDiff.New.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, policyDiff.New.Name),
 				Source:              policyDiff,
 				CanRunInTransaction: true,
 			}
@@ -2225,7 +2225,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		collector.collect(&diffContext{
 			Type:                DiffTypeTable,
 			Operation:           DiffOperationAlter,
-			Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name),
 			Source:              td.Table,
 			CanRunInTransaction: true,
 		}, fmt.Sprintf("ALTER TABLE %s %s;", tableName, change))
@@ -2244,7 +2244,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		context := &diffContext{
 			Type:                DiffTypeTableComment,
 			Operation:           DiffOperationAlter,
-			Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+			Path:                Path(td.Table.Schema, td.Table.Name),
 			Source:              td,
 			CanRunInTransaction: true,
 		}
@@ -2265,7 +2265,7 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 			context := &diffContext{
 				Type:                DiffTypeTableColumnComment,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, colDiff.New.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, colDiff.New.Name),
 				Source:              colDiff,
 				CanRunInTransaction: true,
 			}

@@ -300,7 +300,7 @@ func (td *tableDiff) partitionContext(operation DiffOperation) *diffContext {
 	return &diffContext{
 		Type:                DiffTypeTablePartition,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+		Path:                Path(td.Table.Schema, td.Table.Name),
 		Source:              td.Table,
 		CanRunInTransaction: true,
 	}

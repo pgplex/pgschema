@@ -18,7 +18,8 @@
           "sql": "CREATE OR REPLACE FUNCTION somefunction(\n    param1 text\n)\nRETURNS integer\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT length(param1);\n$$;",
           "type": "function",
           "operation": "alter",
-          "path": "public.somefunction"
+          "path": "public.somefunction",
+          "continuation": true
         },
         {
           "sql": "COMMENT ON FUNCTION somefunction(text) IS 'Returns text based on param1';",

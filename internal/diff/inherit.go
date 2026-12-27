@@ -738,7 +738,7 @@ func generateInheritanceChildDropsSQL(effects inheritanceChildEffects, targetSch
 		collector.collect(&diffContext{
 			Type:                DiffTypeTableColumn,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", table.Schema, table.Name, k.column),
+			Path:                Path(table.Schema, table.Name, k.column),
 			Source:              table,
 			CanRunInTransaction: true,
 		}, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", tableName, ir.QuoteIdentifier(k.column)))
@@ -759,7 +759,7 @@ func generateInheritanceChildDropsSQL(effects inheritanceChildEffects, targetSch
 		collector.collect(&diffContext{
 			Type:                DiffTypeTableConstraint,
 			Operation:           DiffOperationDrop,
-			Path:                k,
+			Path:                Path(drop.table.Schema, drop.table.Name, drop.constraint),
 			Source:              drop.table,
 			CanRunInTransaction: true,
 		}, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", tableName, ir.QuoteIdentifier(drop.constraint)))
@@ -866,7 +866,7 @@ func generateInheritSQL(diffs []*tableDiff, targetSchema string, collector *diff
 			collector.collect(&diffContext{
 				Type:                DiffTypeTableConstraint,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, constraint.Name),
+				Path:                Path(td.Table.Schema, td.Table.Name, constraint.Name),
 				Source:              constraint,
 				CanRunInTransaction: true,
 			}, sql)
@@ -1017,7 +1017,7 @@ func (td *tableDiff) inheritContext(operation DiffOperation) *diffContext {
 	return &diffContext{
 		Type:                DiffTypeTableInherit,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+		Path:                Path(td.Table.Schema, td.Table.Name),
 		Source:              td.Table,
 		CanRunInTransaction: true,
 	}

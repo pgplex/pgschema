@@ -79,7 +79,7 @@ func generateCreateIndexSQL(index *ir.Index, targetSchema string, collector *dif
 	context := &diffContext{
 		Type:                indexType,
 		Operation:           DiffOperationCreate,
-		Path:                fmt.Sprintf("%s.%s.%s", index.Schema, index.Table, index.Name),
+		Path:                Path(index.Schema, index.Table, index.Name),
 		Source:              index,
 		CanRunInTransaction: true,
 	}
@@ -95,7 +95,7 @@ func generateCreateIndexSQL(index *ir.Index, targetSchema string, collector *dif
 		context := &diffContext{
 			Type:                commentType,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", index.Schema, index.Table, index.Name),
+			Path:                Path(index.Schema, index.Table, index.Name),
 			Source:              index,
 			CanRunInTransaction: true, // Comments can always run in a transaction
 		}
@@ -320,7 +320,7 @@ func generateIndexModifications(
 		context := &diffContext{
 			Type:                indexDiffType,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", index.Schema, index.Table, index.Name),
+			Path:                Path(index.Schema, index.Table, index.Name),
 			Source:              index,
 			CanRunInTransaction: true,
 		}
@@ -362,7 +362,7 @@ func generateIndexModifications(
 			alterContext := &diffContext{
 				Type:                indexDiffType,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s.%s", indexDiff.New.Schema, indexDiff.New.Table, indexDiff.New.Name),
+				Path:                Path(indexDiff.New.Schema, indexDiff.New.Table, indexDiff.New.Name),
 				Source:              indexDiff,
 				CanRunInTransaction: true,
 			}
@@ -411,7 +411,7 @@ func generateIndexModifications(
 			alterContext := &diffContext{
 				Type:                indexDiffType,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s.%s", newIndex.Schema, newIndex.Table, indexName),
+				Path:                Path(newIndex.Schema, newIndex.Table, indexName),
 				Source:              newIndex,
 				CanRunInTransaction: true,
 			}
@@ -431,7 +431,7 @@ func generateIndexModifications(
 		context := &diffContext{
 			Type:                indexDiffType,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", index.Schema, index.Table, index.Name),
+			Path:                Path(index.Schema, index.Table, index.Name),
 			Source:              index,
 			CanRunInTransaction: true,
 		}
@@ -501,7 +501,7 @@ func collectCandidateAdoption(
 	alterContext := &diffContext{
 		Type:                indexDiffType,
 		Operation:           DiffOperationAlter,
-		Path:                fmt.Sprintf("%s.%s.%s", newIndex.Schema, newIndex.Table, newIndex.Name),
+		Path:                Path(newIndex.Schema, newIndex.Table, newIndex.Name),
 		Source:              indexDiff,
 		CanRunInTransaction: true,
 	}
@@ -530,7 +530,7 @@ func generateIndexComment(
 	context := &diffContext{
 		Type:                diffType,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s.%s", index.Schema, index.Table, index.Name),
+		Path:                Path(index.Schema, index.Table, index.Name),
 		Source:              index,
 		CanRunInTransaction: true,
 	}

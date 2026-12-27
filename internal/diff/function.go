@@ -23,7 +23,7 @@ func generateCreateFunctionsSQL(functions []*ir.Function, targetSchema string, c
 		context := &diffContext{
 			Type:                DiffTypeFunction,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s", function.Schema, function.Name),
+			Path:                Path(function.Schema, function.Name),
 			Source:              function,
 			CanRunInTransaction: true,
 		}
@@ -67,7 +67,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 				context := &diffContext{
 					Type:                DiffTypeFunction,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Path:                Path(newFunc.Schema, newFunc.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -90,7 +90,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 				context := &diffContext{
 					Type:                DiffTypeFunction,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Path:                Path(newFunc.Schema, newFunc.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -111,7 +111,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 				context := &diffContext{
 					Type:                DiffTypeFunction,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Path:                Path(newFunc.Schema, newFunc.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -132,7 +132,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 				context := &diffContext{
 					Type:                DiffTypeFunction,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Path:                Path(newFunc.Schema, newFunc.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -153,7 +153,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 			alterContext := &diffContext{
 				Type:                DiffTypeFunction,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+				Path:                Path(newFunc.Schema, newFunc.Name),
 				Source:              diff,
 				CanRunInTransaction: true,
 			}
@@ -177,7 +177,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 			context := &diffContext{
 				Type:                DiffTypeFunction,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+				Path:                Path(newFunc.Schema, newFunc.Name),
 				Source:              diff,
 				CanRunInTransaction: true,
 			}
@@ -204,7 +204,7 @@ func generateDropFunctionsSQL(functions []*ir.Function, targetSchema string, col
 		context := &diffContext{
 			Type:                DiffTypeFunction,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s", function.Schema, function.Name),
+			Path:                Path(function.Schema, function.Name),
 			Source:              function,
 			CanRunInTransaction: true,
 		}
@@ -712,7 +712,7 @@ func generateFunctionComment(
 	context := &diffContext{
 		Type:                diffType,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", function.Schema, function.Name),
+		Path:                Path(function.Schema, function.Name),
 		Source:              function,
 		CanRunInTransaction: true,
 	}

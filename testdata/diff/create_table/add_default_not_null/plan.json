@@ -22,7 +22,8 @@
           "sql": "ALTER TABLE people VALIDATE CONSTRAINT people_created_at_not_null;",
           "type": "table.column",
           "operation": "alter",
-          "path": "public.people.created_at"
+          "path": "public.people.created_at",
+          "continuation": true
         }
       ]
     },

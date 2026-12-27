@@ -106,7 +106,8 @@
           "sql": "ALTER TABLE node VALIDATE CONSTRAINT node_parent_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.node.node_parent_id_fkey"
+          "path": "public.node.node_parent_id_fkey",
+          "continuation": true
         }
       ]
     },

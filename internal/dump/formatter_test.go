@@ -166,3 +166,24 @@ func TestFormatMultiFilePostponedConstraints(t *testing.T) {
 		}
 	}
 }
+
+// The path of a change keeps a name with a dot apart in quotes. The dump
+// reads such a path as it read the unquoted one: the file and the comment
+// header of a table named "a.b" are what they were.
+func TestPathsWithQuotedNames(t *testing.T) {
+	f := NewDumpFormatter("PostgreSQL 18", "public", false, false)
+
+	if got := f.getObjectName(diff.Path("public", "a.b")); got != "b" {
+		t.Errorf("object name of a table named a.b = %q, want %q", got, "b")
+	}
+	if got := f.getObjectName(diff.Path("public", "users")); got != "users" {
+		t.Errorf("object name of a table named users = %q, want %q", got, "users")
+	}
+	if got := f.getCommentSchemaName(diff.Path("public", "a.b")); got != "-" {
+		t.Errorf("comment schema of public.\"a.b\" = %q, want %q", got, "-")
+	}
+	column := diff.Diff{Type: diff.DiffTypeTableColumn, Path: diff.Path("public", "a.b", "c")}
+	if got := f.getGroupingName(column); got != "a" {
+		t.Errorf("grouping name of a column of a.b without a source = %q, want %q", got, "a")
+	}
+}

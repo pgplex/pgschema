@@ -25,10 +25,10 @@ Tables:
   ~ batches
     ~ priority (column)
   ~ boats
-    - boats (column)
+    - wheels (column)
   ~ books
-    - books (column)
-    - books (constraint)
+    - legacy_code (column)
+    - products_price_check (constraint)
   ~ calibrated_samples
     ~ scaled (column)
   ~ check_a
@@ -45,15 +45,15 @@ Tables:
     - wheels (column)
     ~ fleet_boats (no inherit)
   ~ g_leaf
-    - g_leaf (column)
+    - common (column)
   ~ incidents
     ~ priority (column)
   ~ join_child
     ~ join_child (inherit)
   ~ m_middle
-    - m_middle (column)
+    - common (column)
   ~ mid_docs
-    - mid_docs (column)
+    - legacy (column)
   ~ moving_child
     - label_a (column)
     + label_b (column)
@@ -97,11 +97,11 @@ Tables:
   ~ shared_b
     - shared (column)
   ~ shared_child
-    - shared_child (column)
+    - shared (column)
   ~ tickets
     ~ priority (column)
   + trucks
-    - trucks (column)
+    - wheels (column)
   ~ users
     ~ email (column)
   ~ vehicles
