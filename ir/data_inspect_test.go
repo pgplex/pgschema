@@ -693,3 +693,17 @@ CREATE TABLE other.visit (country_id integer REFERENCES other.country ON DELETE 
 		require.Empty(t, table.IncomingForeignKeys, "table %q", name)
 	}
 }
+
+// An action that this code does not know stops the inspection: read as one
+// that leaves rows alone, it would let a row change through that sets it off.
+// No PostgreSQL has such an action today, so the catalog row is written here.
+func TestInspectData_UnknownForeignKeyAction(t *testing.T) {
+	conn := dataDatabase(t)
+	execSQL(t, conn, `
+CREATE TABLE country (id integer PRIMARY KEY);
+CREATE TABLE visit (country_id integer CONSTRAINT visit_country REFERENCES country ON DELETE CASCADE);
+UPDATE pg_catalog.pg_constraint SET confupdtype = 'x' WHERE conname = 'visit_country';
+`)
+	_, err := inspectData(conn, "public", listed("country"))
+	require.ErrorContains(t, err, `foreign key "visit_country" of table "public"."visit", which references table "country": unknown foreign key action "x"`)
+}

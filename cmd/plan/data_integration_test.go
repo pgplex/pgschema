@@ -1168,79 +1168,172 @@ func TestPlan_RejectsRowChangesThatSetOffForeignKeyActions(t *testing.T) {
 		return `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_id integer DEFAULT 0 REFERENCES country (id) ` + references + `, rate numeric);`
 	}
 
+	// The way out depends on where the foreign key with the action is.
+	const (
+		// In both states.
+		changeAction = `that no statement of the plan names. Change the action of the foreign key to NO ACTION or RESTRICT in a plan of its own, before this row change, or make this row change in the database by hand: the next plan then has nothing left to do for it`
+		// In the database, and no plan of this schema changes it.
+		changeActionElsewhere = `that no statement of the plan names. Change the action of the foreign key to NO ACTION or RESTRICT, or make this row change in the database by hand: the next plan then has nothing left to do for it`
+		// In the database, and the schema files take it away.
+		keyChangeFirst = `The schema files drop that foreign key or change its action, but a row change is planned only once the database has no such action. Make the foreign key change in a plan of its own first, with table "country" left out of [data] tables, and list the table afterwards`
+		// In the schema files.
+		rowChangeFirst = `The plan adds that foreign key, or gives it that action, before it changes rows, and PostgreSQL would then change rows of "tax_rate" that no statement of the plan names. Leave the foreign key as the database has it for now (out of the schema files, if it is new), apply this row change, and add the foreign key or the action in the next plan`
+	)
+
 	for _, action := range []string{"CASCADE", "SET NULL", "SET DEFAULT"} {
 		onDelete, onUpdate := "ON DELETE "+action, "ON UPDATE "+action
 		byCode := `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU' REFERENCES country (code) ` + onUpdate + `);`
-		const (
-			slugCountry = `CREATE TABLE country (id integer PRIMARY KEY, name text, slug text GENERATED ALWAYS AS (lower(name)) STORED UNIQUE);`
-			deletes     = `table "country": the plan deletes rows, and foreign key "tax_rate_country_id_fkey" of table "tax_rate" references the table with `
-		)
+		const slugCountry = `CREATE TABLE country (id integer PRIMARY KEY, name text, slug text GENERATED ALWAYS AS (lower(name)) STORED UNIQUE);`
 		bySlug := `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_slug text DEFAULT 'x' REFERENCES country (slug) ` + onUpdate + `);`
+		// where is the place of the foreign key, when it is not in both.
+		deletes := func(where string) string {
+			return `table "country": the plan deletes rows, and ` + where + `foreign key "tax_rate_country_id_fkey" of table "tax_rate" references the table with ` + onDelete + `. `
+		}
+		updates := func(where, column string) string {
+			return `table "country": the plan updates column "` + column + `", and ` + where + `foreign key "tax_rate_country_` + column + `_fkey" of table "tax_rate" references the column with ` + onUpdate + `. `
+		}
 
 		for name, tc := range map[string]struct {
-			target, desired, config, want string
+			target, desired, config, want, wayOut string
 		}{
 			"delete, referencing table not listed": {
 				target:  country + taxRate(onDelete) + twoCountries,
 				desired: country + taxRate(onDelete) + oneCountry,
 				config:  listed,
-				want:    deletes + onDelete,
+				want:    deletes(""),
+				wayOut:  changeAction,
 			},
 			"delete, referencing table listed": {
 				target:  country + taxRate(onDelete) + twoCountries,
 				desired: country + taxRate(onDelete) + oneCountry,
 				config:  "[data]\ntables = ['country', 'tax_rate']\n",
-				want:    deletes + onDelete,
+				want:    deletes(""),
+				wayOut:  changeAction,
 			},
 			"delete, referencing column of a listed table ignored": {
 				target:  country + taxRate(onDelete) + twoCountries,
 				desired: country + taxRate(onDelete) + oneCountry,
 				config:  "[data]\ntables = ['country', 'tax_rate']\nignore_columns = ['tax_rate.country_id']\n",
-				want:    deletes + onDelete,
+				want:    deletes(""),
+				wayOut:  changeAction,
 			},
+			// The schema files never show the foreign key of an ignored table
+			// or of another schema: no plan of this schema changes it.
 			"delete, referencing table ignored": {
 				target:  country + taxRate(onDelete) + twoCountries,
 				desired: country + oneCountry,
 				config:  listed + "\n[ignore]\ntables = ['tax_rate']\n",
-				want:    deletes + onDelete,
+				want:    deletes("in the database "),
+				wayOut:  changeActionElsewhere,
 			},
+			// A table of the same name in the managed schema is another table.
 			"delete, referencing table in another schema": {
-				target: country + twoCountries + `CREATE SCHEMA app;
+				target: country + twoCountries + `CREATE TABLE users (id integer PRIMARY KEY); CREATE SCHEMA app;
 CREATE TABLE app.users (id integer PRIMARY KEY, country_id integer DEFAULT 0 REFERENCES country (id) ` + onDelete + `);`,
-				desired: country + oneCountry,
+				desired: country + oneCountry + `CREATE TABLE users (id integer PRIMARY KEY);`,
 				config:  listed,
-				want:    `table "country": the plan deletes rows, and foreign key "users_country_id_fkey" of table "app"."users" references the table with ` + onDelete,
+				want:    `table "country": the plan deletes rows, and in the database foreign key "users_country_id_fkey" of table "app"."users" references the table with ` + onDelete + `. `,
+				wayOut:  changeActionElsewhere,
 			},
 			// The row with id 1 goes before the row with id 2 takes its code.
 			"delete that runs early": {
 				target:  country + taxRate(onDelete) + oneCountry,
 				desired: country + taxRate(onDelete) + `INSERT INTO country VALUES (2, 'AU', 'Australia');`,
 				config:  listed,
-				want:    deletes + onDelete,
+				want:    deletes(""),
+				wayOut:  changeAction,
 			},
+			// Only the database has the action: the plan is what takes it
+			// away, and it is told to do that on its own first.
 			"delete, foreign key that the plan drops": {
+				target:  country + taxRate(onDelete) + twoCountries,
+				desired: country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_id integer DEFAULT 0, rate numeric);` + oneCountry,
+				config:  listed,
+				want:    deletes("in the database "),
+				wayOut:  keyChangeFirst,
+			},
+			"delete, foreign key whose action the plan takes away": {
 				target:  country + taxRate(onDelete) + twoCountries,
 				desired: country + taxRate("") + oneCountry,
 				config:  listed,
-				want:    deletes + onDelete,
+				want:    deletes("in the database "),
+				wayOut:  keyChangeFirst,
 			},
+			"delete, referencing table that the plan drops": {
+				target:  country + taxRate(onDelete) + twoCountries,
+				desired: country + oneCountry,
+				config:  listed,
+				want:    deletes("in the database "),
+				wayOut:  keyChangeFirst,
+			},
+			// Only the schema files have the action: the row change goes
+			// first, and the foreign key into the next plan.
 			"delete, foreign key that the plan adds": {
 				target:  country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_id integer DEFAULT 0, rate numeric);` + twoCountries,
 				desired: country + taxRate(onDelete) + oneCountry,
 				config:  listed,
-				want:    deletes + onDelete,
+				want:    deletes("in the schema files "),
+				wayOut:  rowChangeFirst,
+			},
+			"delete, foreign key that the plan gives the action": {
+				target:  country + taxRate("") + twoCountries,
+				desired: country + taxRate(onDelete) + oneCountry,
+				config:  listed,
+				want:    deletes("in the schema files "),
+				wayOut:  rowChangeFirst,
 			},
 			"update of a referenced unique column": {
 				target:  country + byCode + oneCountry,
 				desired: country + byCode + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
 				config:  listed,
-				want:    `table "country": the plan updates column "code", and foreign key "tax_rate_country_code_fkey" of table "tax_rate" references the column with ` + onUpdate,
+				want:    updates("", "code"),
+				wayOut:  changeAction,
+			},
+			"update, foreign key whose action the plan takes away": {
+				target:  country + byCode + oneCountry,
+				desired: country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU' REFERENCES country (code));` + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
+				config:  listed,
+				want:    updates("in the database ", "code"),
+				wayOut:  keyChangeFirst,
 			},
 			"update, foreign key that the plan adds": {
 				target:  country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU');` + oneCountry,
 				desired: country + byCode + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
 				config:  listed,
-				want:    `table "country": the plan updates column "code", and foreign key "tax_rate_country_code_fkey" of table "tax_rate" references the column with ` + onUpdate,
+				want:    updates("in the schema files ", "code"),
+				wayOut:  rowChangeFirst,
+			},
+			// The plan adds the column, fills it, and adds the foreign key to
+			// it: the key waits for the next plan.
+			"update, new column with a foreign key that the plan adds": {
+				target:  `CREATE TABLE country (id integer PRIMARY KEY, name text); CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU'); INSERT INTO country VALUES (1, 'Australia');`,
+				desired: `CREATE TABLE country (id integer PRIMARY KEY, name text, code text UNIQUE);` + byCode + `INSERT INTO country VALUES (1, 'Australia', 'AU');`,
+				config:  listed,
+				want:    updates("in the schema files ", "code"),
+				wayOut:  rowChangeFirst,
+			},
+			// The statement sets name first and code second.
+			"update of two columns, the referenced one second": {
+				target:  `CREATE TABLE country (id integer PRIMARY KEY, name text, code text UNIQUE);` + byCode + `INSERT INTO country VALUES (1, 'Australia', 'AU');`,
+				desired: `CREATE TABLE country (id integer PRIMARY KEY, name text, code text UNIQUE);` + byCode + `INSERT INTO country VALUES (1, 'Commonwealth of Australia', 'AUS');`,
+				config:  listed,
+				want:    updates("", "code"),
+				wayOut:  changeAction,
+			},
+			// The delete sets nothing off; the update of the other row does.
+			"delete and update, and the action is for updates": {
+				target:  country + byCode + twoCountries,
+				desired: country + byCode + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
+				config:  listed,
+				want:    updates("", "code"),
+				wayOut:  changeAction,
+			},
+			"delete and update, and the plan adds the action for updates": {
+				target:  country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_code text DEFAULT 'AU');` + twoCountries,
+				desired: country + byCode + `INSERT INTO country VALUES (1, 'AUS', 'Australia');`,
+				config:  listed,
+				want:    updates("in the schema files ", "code"),
+				wayOut:  rowChangeFirst,
 			},
 			// pgschema does not work out what a generated column is computed
 			// from: it counts as updated with its row.
@@ -1248,14 +1341,43 @@ CREATE TABLE app.users (id integer PRIMARY KEY, country_id integer DEFAULT 0 REF
 				target:  slugCountry + bySlug + `INSERT INTO country (id, name) VALUES (1, 'Australia');`,
 				desired: slugCountry + bySlug + `INSERT INTO country (id, name) VALUES (1, 'Commonwealth of Australia');`,
 				config:  listed,
-				want:    `table "country": the plan updates column "slug", and foreign key "tax_rate_country_slug_fkey" of table "tax_rate" references the column with ` + onUpdate,
+				want:    updates("", "slug"),
+				wayOut:  changeAction,
+			},
+			// Every foreign key is looked at, in both states, and every table
+			// with a row change: the ones before it in name order are fine.
+			"harmless foreign key before the one in the database": {
+				target: country + taxRate(onDelete) + twoCountries +
+					`CREATE TABLE audit (id integer PRIMARY KEY, country_code text REFERENCES country (code) ` + onUpdate + `);`,
+				desired: country + taxRate(onDelete) + oneCountry +
+					`CREATE TABLE audit (id integer PRIMARY KEY, country_code text REFERENCES country (code) ` + onUpdate + `);`,
+				config: listed,
+				want:   deletes(""),
+				wayOut: changeAction,
+			},
+			"harmless foreign key before the one in the schema files": {
+				target: country + `CREATE TABLE tax_rate (id integer PRIMARY KEY, country_id integer DEFAULT 0, rate numeric);` + twoCountries +
+					`CREATE TABLE audit (id integer PRIMARY KEY, country_id integer);`,
+				desired: country + taxRate(onDelete) + oneCountry +
+					`CREATE TABLE audit (id integer PRIMARY KEY, country_id integer REFERENCES country (id));`,
+				config: listed,
+				want:   deletes("in the schema files "),
+				wayOut: rowChangeFirst,
+			},
+			"table with a row change before the one that is blocked": {
+				target: country + taxRate(onDelete) + twoCountries +
+					`CREATE TABLE color (id integer PRIMARY KEY, name text); INSERT INTO color VALUES (1, 'red');`,
+				desired: country + taxRate(onDelete) + oneCountry +
+					`CREATE TABLE color (id integer PRIMARY KEY, name text); INSERT INTO color VALUES (1, 'crimson');`,
+				config: "[data]\ntables = ['color', 'country']\n",
+				want:   deletes(""),
+				wayOut: changeAction,
 			},
 		} {
 			t.Run(action+"/"+name, func(t *testing.T) {
 				_, err := planWithDataConfig(t, tc.target, tc.desired, tc.config)
 				require.ErrorContains(t, err, tc.want)
-				require.ErrorContains(t, err, "NO ACTION or RESTRICT")
-				require.ErrorContains(t, err, "by hand")
+				require.ErrorContains(t, err, tc.wayOut)
 			})
 		}
 
@@ -1318,6 +1440,49 @@ CREATE TABLE city (id integer PRIMARY KEY, code text DEFAULT 'x' REFERENCES regi
 		})
 	}
 
+	// A table that references itself in the database only: the plan drops
+	// the foreign key, and is told to do that first.
+	t.Run("self-reference that the plan drops", func(t *testing.T) {
+		_, err := planWithDataConfig(t,
+			`CREATE TABLE node (id integer PRIMARY KEY, parent_id integer REFERENCES node ON DELETE CASCADE); INSERT INTO node VALUES (1, NULL), (2, 1), (4, NULL);`,
+			`CREATE TABLE node (id integer PRIMARY KEY, parent_id integer); INSERT INTO node VALUES (2, 1), (4, NULL);`,
+			"[data]\ntables = ['node']\n")
+		require.ErrorContains(t, err, `table "node": the plan deletes rows, and in the database foreign key "node_parent_id_fkey" of table "node" references the table with ON DELETE CASCADE. The schema files drop that foreign key or change its action, but a row change is planned only once the database has no such action. Make the foreign key change in a plan of its own first, with table "node" left out of [data] tables, and list the table afterwards`)
+	})
+
+	// A foreign key is the same one in both states by its name and its table.
+	t.Run("same foreign key", func(t *testing.T) {
+		rate := func(table, constraint string) string {
+			return `CREATE TABLE ` + table + ` (id integer PRIMARY KEY, country_id integer, CONSTRAINT ` + constraint + ` FOREIGN KEY (country_id) REFERENCES country (id) ON DELETE CASCADE);`
+		}
+		const inDatabase = `table "country": the plan deletes rows, and in the database foreign key `
+
+		// Another name on the same table: the plan drops one and adds one.
+		_, err := planWithDataConfig(t, country+rate("tax_rate", "old_fk")+twoCountries, country+rate("tax_rate", "new_fk")+oneCountry, listed)
+		require.ErrorContains(t, err, inDatabase+`"old_fk" of table "tax_rate" references the table with ON DELETE CASCADE. `+keyChangeFirst)
+
+		// The same name on another table.
+		_, err = planWithDataConfig(t,
+			country+rate("a_rate", "shared_fk")+`CREATE TABLE b_rate (id integer PRIMARY KEY, country_id integer);`+twoCountries,
+			country+`CREATE TABLE a_rate (id integer PRIMARY KEY, country_id integer);`+rate("b_rate", "shared_fk")+oneCountry, listed)
+		require.ErrorContains(t, err, inDatabase+`"shared_fk" of table "a_rate" references the table with ON DELETE CASCADE. `+keyChangeFirst)
+
+		// The same name on a table of the same name in another schema.
+		_, err = planWithDataConfig(t,
+			country+rate("tax_rate", "shared_fk")+twoCountries+`CREATE SCHEMA app;`+rate("app.tax_rate", "shared_fk"),
+			country+rate("tax_rate", "shared_fk")+oneCountry, listed)
+		require.ErrorContains(t, err, inDatabase+`"shared_fk" of table "app"."tax_rate" references the table with ON DELETE CASCADE. PostgreSQL would then change rows of "app"."tax_rate" `+changeActionElsewhere)
+	})
+
+	// One row-changing action in the database and another in the schema
+	// files: the foreign key is in both, and both actions are named.
+	t.Run("another action in the schema files", func(t *testing.T) {
+		_, err := planWithDataConfig(t,
+			country+taxRate("ON DELETE CASCADE")+twoCountries,
+			country+taxRate("ON DELETE SET NULL")+oneCountry, listed)
+		require.ErrorContains(t, err, `table "country": the plan deletes rows, and foreign key "tax_rate_country_id_fkey" of table "tax_rate" references the table with ON DELETE CASCADE (ON DELETE SET NULL in the schema files). PostgreSQL would then change rows of "tax_rate" `+changeAction)
+	})
+
 	// The second column of the key is updated, and the referencing table is
 	// partitioned: one foreign key, with a catalog row for each partition.
 	t.Run("key of two columns from a partitioned table", func(t *testing.T) {
@@ -1348,7 +1513,7 @@ CREATE TABLE visit_2 PARTITION OF visit FOR VALUES FROM (10) TO (20);`
 		_, err = planSchemaWithDataConfig(t, "My Schema",
 			country+twoCountries+`CREATE TABLE public.users (id integer PRIMARY KEY, country_id integer REFERENCES country (id) ON DELETE SET NULL);`,
 			country+oneCountry, listed)
-		require.ErrorContains(t, err, `table "country": the plan deletes rows, and foreign key "users_country_id_fkey" of table "public"."users" references the table with ON DELETE SET NULL. PostgreSQL would then change rows of "public"."users" that no statement of the plan names. Change the action of the foreign key to NO ACTION or RESTRICT, or make this row change in the database by hand: the next plan then has nothing left to do for it`)
+		require.ErrorContains(t, err, `table "country": the plan deletes rows, and in the database foreign key "users_country_id_fkey" of table "public"."users" references the table with ON DELETE SET NULL. PostgreSQL would then change rows of "public"."users" `+changeActionElsewhere)
 
 		// A table of the same name in another schema is another table.
 		migration, err := planSchemaWithDataConfig(t, "My Schema",

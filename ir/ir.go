@@ -143,10 +143,11 @@ type Table struct {
 	// an INSERT left the key out. Only the inspection of a plan database sets
 	// it (see keyFromSequence); inspection state like the fields above.
 	KeyFromSequence bool `json:"-"`
-	// IncomingForeignKeys lists the foreign keys that reference a DataManaged
-	// table with an action that changes rows of the referencing table (see
-	// IncomingForeignKeys). Only the inspection of a target database sets it;
-	// inspection state like the fields above.
+	// IncomingForeignKeys lists the foreign keys of the database that
+	// reference a DataManaged table with a rule that changes rows of the
+	// referencing table, as the function IncomingForeignKeys reads them. Only
+	// the inspection of a target database sets it; inspection state like the
+	// fields above.
 	IncomingForeignKeys []*IncomingForeignKey `json:"-"`
 }
 

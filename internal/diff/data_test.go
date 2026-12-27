@@ -1475,7 +1475,8 @@ func TestDataChanges(t *testing.T) {
 		// AU and FJ are updated, NZ is deleted, FR is inserted.
 		withSlug("slug", []string{"AU", "Commonwealth of Australia", "Oceania"}, []string{"FJ", "Fiji", "Pacific"}, []string{"FR", "France", "Europe"}),
 		table("city", []string{"SYD", "Sydney", "NSW"}, []string{"MEL", "Melbourne", "VIC"}),
-		table("color", []string{"r", "red", "hot"}, []string{"b", "blue", "cold"}),
+		// One row is updated, in two columns.
+		table("color", []string{"r", "crimson", "hot"}, []string{"b", "blue", "cold"}),
 		table("unit", []string{"m", "metre", "SI"}),
 		table("same", []string{"a", "A", "x"}),
 		withSlugNamed("shape", []string{"sq", "square", "flat"}),
@@ -1491,7 +1492,7 @@ func TestDataChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []DataChange{
 		{Table: "city"},
-		{Table: "color", UpdatedColumns: []string{"region"}},
+		{Table: "color", UpdatedColumns: []string{"name", "region"}},
 		{Table: "country", Deletes: true, UpdatedColumns: []string{"name", "old_slug", "region", "slug"}},
 		// A delete is not an update: the generated column stays out.
 		{Table: "shape", Deletes: true},
