@@ -138,6 +138,11 @@ type Table struct {
 	// one value per column of DataColumns. Nil when the rows were not read:
 	// the table is not DataManaged, or it has no primary key to order by.
 	Rows []*Row `json:"-"`
+	// KeyFromSequence is true when a row of a DataManaged table took a primary
+	// key value from the sequence of a serial or identity column, which means
+	// an INSERT left the key out. Only the inspection of a plan database sets
+	// it (see keyFromSequence); inspection state like the fields above.
+	KeyFromSequence bool `json:"-"`
 }
 
 // TableRef identifies a table within a schema.

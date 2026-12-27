@@ -177,6 +177,36 @@ func (t *Table) PrimaryKeyColumns() []string {
 	return nil
 }
 
+// dataReadSettings are the settings that change how a value is printed as text,
+// each with the value it is pinned to. See DataSessionSettings.
+var dataReadSettings = []string{
+	"row_security = off",
+	"client_encoding = 'UTF8'",
+	"TimeZone = 'UTC'",
+	"DateStyle = 'ISO, MDY'",
+	"IntervalStyle = 'postgres'",
+	"bytea_output = 'hex'",
+	"extra_float_digits = 3",
+	"lc_monetary = 'C'",
+}
+
+// dataWriteOnlySettings are the settings that change what a literal means and
+// are not among dataReadSettings: whether an xml value is a document or
+// content, and whether NULL in an array literal is a NULL element or the
+// string. See DataWriteSettings.
+var dataWriteOnlySettings = []string{
+	"xmloption = content",
+	"array_nulls = on",
+}
+
+// standardConformingStrings turns standard_conforming_strings on where the
+// server has it; %t says whether for the transaction only. PostgreSQL 19
+// accepts no other value, and a later version may drop the setting, where a
+// plain SET would fail. Under off, a backslash in an ordinary string literal
+// is an escape, and '\\' is one backslash and not two.
+const standardConformingStrings = `SELECT pg_catalog.set_config('standard_conforming_strings', 'on', %t) ` +
+	`WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_settings WHERE name = 'standard_conforming_strings')`
+
 // DataSessionSettings pins the settings that change how a value is printed as
 // text, so that rows read from the plan database and from the target database
 // are comparable whatever either one is configured to. row_security is off, as
@@ -191,14 +221,38 @@ func (t *Table) PrimaryKeyColumns() []string {
 // read through that cast.
 //
 // Run it inside a transaction: SET LOCAL lasts until the transaction ends.
-const DataSessionSettings = `SET LOCAL row_security = off;
-SET LOCAL client_encoding = 'UTF8';
-SET LOCAL TimeZone = 'UTC';
-SET LOCAL DateStyle = 'ISO, MDY';
-SET LOCAL IntervalStyle = 'postgres';
-SET LOCAL bytea_output = 'hex';
-SET LOCAL extra_float_digits = 3;
-SET LOCAL lc_monetary = 'C'`
+var DataSessionSettings = setStatements("SET LOCAL", dataReadSettings)
+
+// DataWriteSettings returns the statements that pin the settings that change
+// what a literal means, so that a row written in the schema files is the same
+// row in the plan database and in the target database, whatever either one is
+// configured to: '12,50' is a different amount of money under another
+// lc_monetary, and '{a,NULL}' a different array under array_nulls = off. They
+// are the settings of DataSessionSettings, most of which decide how a literal
+// is read as much as how a value is printed, and dataWriteOnlySettings.
+//
+// With local they are set for the current transaction, which is the form for
+// the transaction that applies row changes. Without, they are set for the
+// session, as plan does before it loads the schema files into the plan
+// database; there they cover every statement of the files, not only the
+// INSERTs.
+func DataWriteSettings(local bool) string {
+	set := "SET"
+	if local {
+		set = "SET LOCAL"
+	}
+	settings := append(slices.Clone(dataReadSettings), dataWriteOnlySettings...)
+	return setStatements(set, settings) + ";\n" + fmt.Sprintf(standardConformingStrings, local)
+}
+
+// setStatements returns one statement for each setting, separated by ";".
+func setStatements(set string, settings []string) string {
+	statements := make([]string, len(settings))
+	for i, setting := range settings {
+		statements[i] = set + " " + setting
+	}
+	return strings.Join(statements, ";\n")
+}
 
 // RowQuery returns the SELECT that reads the data columns of a table as text,
 // ordered by primary key. The table must have a primary key.
@@ -274,15 +328,23 @@ func (i *Inspector) loadDataRows(ctx context.Context, schema *IR, targetSchema s
 	if len(tables) == 0 {
 		return nil
 	}
+	// A sequence shows that a key was drawn from it only where it is new: in a
+	// plan database, which is inspected in a temporary schema that stands in
+	// for the managed one. In a target database the sequences have been in use
+	// all along, and a role that may read the table need not have a privilege
+	// on them.
+	freshSequences := i.managedSchema != targetSchema
 	return traced(ctx, "data rows", func(ctx context.Context) error {
-		return i.readDataRows(ctx, tables)
+		return i.readDataRows(ctx, tables, freshSequences)
 	})
 }
 
 // readDataRows reads every table inside one transaction. REPEATABLE READ gives
 // all of them the same snapshot, and the transaction confines the SET LOCAL
 // settings to this read, so the pooled connection goes back unchanged.
-func (i *Inspector) readDataRows(ctx context.Context, tables []*Table) error {
+//
+// With freshSequences it also sets Table.KeyFromSequence (see keyFromSequence).
+func (i *Inspector) readDataRows(ctx context.Context, tables []*Table, freshSequences bool) error {
 	start := time.Now()
 	sqlTx, err := i.conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -302,8 +364,44 @@ func (i *Inspector) readDataRows(ctx context.Context, tables []*Table) error {
 			return err
 		}
 		table.Rows = rows
+		if freshSequences {
+			if table.KeyFromSequence, err = keyFromSequence(ctx, tx, table); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// keyFromSequenceQuery reports whether the sequence that a column owns has
+// handed out a value. $1 is the table, qualified and quoted, and $2 the name
+// of the column as it is. A serial or identity column owns its sequence. For
+// a column that owns none pg_get_serial_sequence returns NULL, and for a
+// sequence that was never used pg_sequence_last_value does; both give false.
+const keyFromSequenceQuery = `SELECT pg_catalog.pg_sequence_last_value(pg_catalog.pg_get_serial_sequence($1, $2)::pg_catalog.regclass) IS NOT NULL`
+
+// keyFromSequence reports whether a primary key column of the table took a
+// value from its sequence. The sequences must be new, as they are after the
+// schema files were loaded into a plan database: then one that has handed out
+// a value did so for a row that an INSERT wrote without its key, and the key
+// that row gets can differ from one load to the next.
+//
+// It is a heuristic, and looks at the sequence, not at the rows: a setval() in
+// the schema files reports a key that was not drawn, and an ALTER SEQUENCE ...
+// RESTART after the INSERTs hides one that was. A sequence the column does not
+// own, as in DEFAULT nextval('shared_seq'), is not looked at.
+func keyFromSequence(ctx context.Context, tx queries.DBTX, table *Table) (bool, error) {
+	qualified := QuoteIdentifier(table.Schema) + "." + QuoteIdentifier(table.Name)
+	for _, column := range table.PrimaryKeyColumns() {
+		var drawn bool
+		if err := tx.QueryRowContext(ctx, keyFromSequenceQuery, qualified, column).Scan(&drawn); err != nil {
+			return false, fmt.Errorf("failed to read the sequence of primary key column %q of table %q: %w", column, table.Name, err)
+		}
+		if drawn {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // readTableRows reads the rows of one table. It asks for one row more than

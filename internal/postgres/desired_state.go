@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pgplex/pgschema/cmd/util"
 )
 
 // DesiredStateProvider is an interface that abstracts the desired state database provider.
@@ -32,7 +33,12 @@ type DesiredStateProvider interface {
 	// ApplySchema applies the desired state SQL to a schema.
 	// For embedded postgres: resets the schema (drop/recreate)
 	// For external database: creates temporary schema with timestamp suffix
-	ApplySchema(ctx context.Context, schema string, sql string) error
+	//
+	// sessionSettings holds statements that run in the session of the desired
+	// state SQL just before it, such as ir.DataWriteSettings, which pins what
+	// the literals of INSERT statements mean. Empty leaves the session as the
+	// plan database configures it.
+	ApplySchema(ctx context.Context, schema string, sql string, sessionSettings string) error
 
 	// Stop performs cleanup.
 	// For embedded postgres: stops instance and removes temp directory
@@ -814,6 +820,18 @@ func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema strin
 		}
 	}
 	return result.String()
+}
+
+// applySessionSettings runs the caller's settings in the session that is about
+// to load the desired state SQL (see DesiredStateProvider.ApplySchema).
+func applySessionSettings(ctx context.Context, conn *sql.Conn, sessionSettings string) error {
+	if sessionSettings == "" {
+		return nil
+	}
+	if _, err := util.ExecContextWithLogging(ctx, conn, sessionSettings, "set session settings for desired state"); err != nil {
+		return fmt.Errorf("failed to set the session settings for the desired state: %w", err)
+	}
+	return nil
 }
 
 // enhanceApplyError extracts the surrounding SQL context from a PostgreSQL error's

@@ -190,6 +190,7 @@ func TestTable_DataFieldsAreNotSerialized(t *testing.T) {
 		DataManaged:        true,
 		IgnoredDataColumns: []string{"updated_at"},
 		Rows:               []*Row{{Values: []*string{&value}}},
+		KeyFromSequence:    true,
 	}
 	withData, err := json.Marshal(table)
 	if err != nil {
@@ -199,6 +200,7 @@ func TestTable_DataFieldsAreNotSerialized(t *testing.T) {
 	table.DataManaged = false
 	table.IgnoredDataColumns = nil
 	table.Rows = nil
+	table.KeyFromSequence = false
 	withoutData, err := json.Marshal(table)
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
@@ -208,7 +210,7 @@ func TestTable_DataFieldsAreNotSerialized(t *testing.T) {
 		t.Errorf("JSON changed with data fields set:\n  %s\nwithout:\n  %s", withData, withoutData)
 	}
 	lower := strings.ToLower(string(withData))
-	for _, word := range []string{`"fr"`, "rows", "datamanaged", "data_managed", "ignoreddatacolumns", "ignored_data_columns"} {
+	for _, word := range []string{`"fr"`, "rows", "datamanaged", "data_managed", "ignoreddatacolumns", "ignored_data_columns", "keyfromsequence", "key_from_sequence"} {
 		if strings.Contains(lower, word) {
 			t.Errorf("JSON contains %q: %s", word, withData)
 		}
@@ -453,4 +455,50 @@ func TestValidateDataTables_TypeContainingItself(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %v, want it to contain %q", err, want)
 	}
+}
+
+// The settings are written once and used in two places: for the session that
+// loads the schema files into the plan database, and for the transaction that
+// applies row changes.
+func TestDataWriteSettings(t *testing.T) {
+	session := DataWriteSettings(false)
+	local := DataWriteSettings(true)
+	contains := func(name, statements, want string) {
+		t.Helper()
+		if !strings.Contains(statements, want) {
+			t.Errorf("%s does not contain %q:\n%s", name, want, statements)
+		}
+	}
+
+	for _, setting := range []string{
+		"lc_monetary = 'C'",
+		"xmloption = content",
+		"array_nulls = on",
+		"row_security = off",
+		"client_encoding = 'UTF8'",
+		"TimeZone = 'UTC'",
+		"DateStyle = 'ISO, MDY'",
+		"IntervalStyle = 'postgres'",
+		"bytea_output = 'hex'",
+		"extra_float_digits = 3",
+	} {
+		contains("DataWriteSettings(false)", session, "SET "+setting)
+		contains("DataWriteSettings(true)", local, "SET LOCAL "+setting)
+		// Rows are written under everything they are read under.
+		if !strings.HasPrefix(setting, "xmloption") && !strings.HasPrefix(setting, "array_nulls") {
+			contains("DataSessionSettings", DataSessionSettings, "SET LOCAL "+setting)
+		}
+	}
+	if strings.Contains(session, "SET LOCAL") {
+		t.Errorf("DataWriteSettings(false) sets a setting for one transaction only:\n%s", session)
+	}
+	if strings.Contains(DataSessionSettings, "array_nulls") {
+		t.Errorf("DataSessionSettings pins a setting that only matters when writing:\n%s", DataSessionSettings)
+	}
+
+	// PostgreSQL 19 accepts no value but on, and a later version may drop the
+	// setting: it is set only where it exists.
+	contains("DataWriteSettings(false)", session, "set_config('standard_conforming_strings', 'on', false)")
+	contains("DataWriteSettings(true)", local, "set_config('standard_conforming_strings', 'on', true)")
+	contains("DataWriteSettings(false)", session, "pg_settings")
 }

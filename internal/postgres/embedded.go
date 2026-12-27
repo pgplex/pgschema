@@ -331,7 +331,7 @@ func (ep *EmbeddedPostgres) GetSchemaName() string {
 // ApplySchema resets a schema (drops and recreates it) and applies SQL to it.
 // This ensures a clean state before applying the desired schema definition.
 // Note: The schema parameter is ignored - we always use the temporary schema name.
-func (ep *EmbeddedPostgres) ApplySchema(ctx context.Context, schema string, sql string) error {
+func (ep *EmbeddedPostgres) ApplySchema(ctx context.Context, schema string, sql string, sessionSettings string) error {
 	// Acquire a single dedicated connection to ensure SET search_path affects
 	// all subsequent statements. Using *sql.DB (connection pool) does not
 	// guarantee the same connection across ExecContext calls, so session-scoped
@@ -407,6 +407,10 @@ func (ep *EmbeddedPostgres) ApplySchema(ctx context.Context, schema string, sql 
 	// SQL functions inlined by later statements resolve (issue #596). Everything of the target
 	// schema lives in the temporary schema here, so every qualifier is rewritten.
 	schemaAgnosticSQL = qualifyFunctionBodiesWithTempSchema(schemaAgnosticSQL, schema, ep.tempSchema, nil)
+
+	if err := applySessionSettings(ctx, conn, sessionSettings); err != nil {
+		return err
+	}
 
 	// Execute the SQL directly
 	// Note: Desired state SQL should never contain operations like CREATE INDEX CONCURRENTLY

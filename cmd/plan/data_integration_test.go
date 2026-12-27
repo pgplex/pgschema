@@ -1,11 +1,19 @@
 package plan
 
 import (
+	"bytes"
+	"context"
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/plan"
+	"github.com/pgplex/pgschema/internal/postgres"
 	"github.com/pgplex/pgschema/ir"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +29,23 @@ func planWithDataConfig(t *testing.T, targetSQL, desiredSQL, projectConfig strin
 // public. targetSQL runs with that schema, already created, as search_path.
 func planSchemaWithDataConfig(t *testing.T, schema, targetSQL, desiredSQL, projectConfig string) (*plan.Plan, error) {
 	t.Helper()
+	config := dataPlanConfig(t, schema, targetSQL, desiredSQL, projectConfig)
+	usePlanDatabase(t, config)
+	return generateDataPlan(t, config)
+}
+
+// planWithEmbeddedPlanDatabase is planWithDataConfig with the plan database
+// that plan starts itself, in place of the external one the other tests share.
+func planWithEmbeddedPlanDatabase(t *testing.T, targetSQL, desiredSQL, projectConfig string) (*plan.Plan, error) {
+	t.Helper()
+	return generateDataPlan(t, dataPlanConfig(t, "public", targetSQL, desiredSQL, projectConfig))
+}
+
+// dataPlanConfig builds the target database from targetSQL and writes the
+// schema file and pgschema.toml. The config names no plan database, so plan
+// starts an embedded one; see usePlanDatabase.
+func dataPlanConfig(t *testing.T, schema, targetSQL, desiredSQL, projectConfig string) *PlanConfig {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
@@ -28,7 +53,6 @@ func planSchemaWithDataConfig(t *testing.T, schema, targetSQL, desiredSQL, proje
 	quoted := ir.QuoteIdentifier(schema)
 	_, err := conn.Exec("CREATE SCHEMA IF NOT EXISTS " + quoted + "; SET search_path = " + quoted + "; " + targetSQL)
 	require.NoError(t, err)
-	_, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 
 	dir := t.TempDir()
 	schemaFile := filepath.Join(dir, "schema.sql")
@@ -36,17 +60,39 @@ func planSchemaWithDataConfig(t *testing.T, schema, targetSQL, desiredSQL, proje
 	configFile := filepath.Join(dir, "pgschema.toml")
 	require.NoError(t, os.WriteFile(configFile, []byte(projectConfig), 0644))
 
-	config := &PlanConfig{
+	return &PlanConfig{
 		Host: host, Port: port, DB: dbname, User: user, Password: password,
 		Schema: schema, File: schemaFile, ConfigFile: configFile, ApplicationName: "pgschema-test",
-		PlanDBHost: planHost, PlanDBPort: planPort, PlanDBDatabase: planDatabase,
-		PlanDBUser: planUser, PlanDBPassword: planPassword,
 	}
+}
+
+// usePlanDatabase points the config at a new database of the shared plan
+// server and returns a connection to it.
+func usePlanDatabase(t *testing.T, config *PlanConfig) *sql.DB {
+	t.Helper()
+	conn, host, port, database, user, password := sharedPlanDB.CreateDatabase(t)
+	config.PlanDBHost, config.PlanDBPort, config.PlanDBDatabase = host, port, database
+	config.PlanDBUser, config.PlanDBPassword = user, password
+	return conn
+}
+
+func generateDataPlan(t *testing.T, config *PlanConfig) (*plan.Plan, error) {
+	t.Helper()
 	provider, err := CreateDesiredStateProvider(config)
 	require.NoError(t, err)
 	defer provider.Stop()
 
 	return GeneratePlan(config, provider)
+}
+
+// captureWarnings collects what plan writes to its warning writer.
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var warnings bytes.Buffer
+	previous := warningWriter
+	warningWriter = &warnings
+	t.Cleanup(func() { warningWriter = previous })
+	return &warnings
 }
 
 const tokenWithRandomKey = `CREATE TABLE token (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), label text);`
@@ -115,14 +161,13 @@ CREATE TABLE status_label (status status PRIMARY KEY, label text);
 CREATE DOMAIN ref AS regclass;
 CREATE TABLE audit (id integer PRIMARY KEY, target ref);
 `
-	const projectConfig = "[data]\ntables = ['status_label', 'audit']\n"
 	for _, schema := range []string{"My Schema", "my-schema"} {
 		t.Run(schema, func(t *testing.T) {
-			migration, err := planSchemaWithDataConfig(t, schema, ``, lookups, projectConfig)
+			migration, err := planSchemaWithDataConfig(t, schema, ``, lookups, "[data]\ntables = ['status_label']\n")
 			require.NoError(t, err)
 			require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "CREATE TABLE IF NOT EXISTS status_label")
 
-			_, err = planSchemaWithDataConfig(t, schema, lookups, lookups+audit, projectConfig)
+			_, err = planSchemaWithDataConfig(t, schema, lookups, lookups+audit, "[data]\ntables = ['status_label', 'audit']\n")
 			require.ErrorContains(t, err, `table "audit": column "target" has type `)
 			require.ErrorContains(t, err, `.ref, which contains regclass;`)
 		})
@@ -134,4 +179,538 @@ func TestPlan_RejectsIgnoredForeignKeyOfDataTable(t *testing.T) {
 	const category = `CREATE TABLE category (id integer PRIMARY KEY, parent_id integer REFERENCES category (id));`
 	_, err := planWithDataConfig(t, ``, category, "[data]\ntables = ['category']\n\n[ignore]\nconstraints = ['category_parent_id_fkey']\n")
 	require.ErrorContains(t, err, `foreign key "category_parent_id_fkey" on table "category" cannot be ignored`)
+}
+
+const (
+	countryTable  = `CREATE TABLE country (code text PRIMARY KEY, name text);`
+	countryRows   = `INSERT INTO country VALUES ('AU', 'Australia'), ('NZ', 'New Zealand');`
+	countryListed = "[data]\ntables = ['country']\n"
+	colorListed   = "[data]\ntables = ['color']\n"
+)
+
+// What plan can only tell with the plan database or with both states at hand.
+// The target and the schema files list country unless the case says otherwise.
+func TestPlan_RejectsDesiredRows(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		target        string
+		desired       string
+		projectConfig string
+		want          []string
+	}{
+		{
+			name:    "listed table is not in the schema files",
+			target:  countryTable + countryRows,
+			desired: `CREATE TABLE city (id integer PRIMARY KEY);`,
+			want:    []string{`table "country" is not in the schema files`},
+		},
+		{
+			name:    "listed name is a view in the schema files",
+			desired: `CREATE TABLE nation (code text PRIMARY KEY, name text); CREATE VIEW country AS SELECT code, name FROM nation;`,
+			want:    []string{`table "country" is not in the schema files`},
+		},
+		{
+			name:    "no INSERT, and the database has rows",
+			target:  countryTable + countryRows,
+			desired: countryTable,
+			want:    []string{`table "country" has no rows in the schema files`, `2 in the database`, "pgschema dump"},
+		},
+		{
+			name:    "INSERT that selects nothing, and the database has rows",
+			target:  countryTable + countryRows,
+			desired: countryTable + `INSERT INTO country SELECT 'AU', 'Australia' WHERE false;`,
+			want:    []string{`table "country" has no rows in the schema files`, "pgschema dump"},
+		},
+		{
+			name:          "serial key left out by one INSERT",
+			desired:       `CREATE TABLE color (id serial PRIMARY KEY, name text); INSERT INTO color (name) VALUES ('red'); INSERT INTO color VALUES (2, 'green');`,
+			projectConfig: colorListed,
+			want:          []string{`table "color"`, `took its primary key from a sequence`},
+		},
+		{
+			name:          "identity key left out",
+			desired:       `CREATE TABLE color (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, name text); INSERT INTO color (name) VALUES ('red');`,
+			projectConfig: colorListed,
+			want:          []string{`table "color"`, `took its primary key from a sequence`},
+		},
+		{
+			name:          "always-identity key left out",
+			desired:       `CREATE TABLE color (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text); INSERT INTO color (name) VALUES ('red');`,
+			projectConfig: colorListed,
+			want:          []string{`table "color"`, `took its primary key from a sequence`},
+		},
+		{
+			name: "key of an owned sequence left out",
+			desired: `CREATE TABLE color (id integer PRIMARY KEY, name text);
+CREATE SEQUENCE color_id_seq OWNED BY color.id;
+ALTER TABLE color ALTER COLUMN id SET DEFAULT nextval('color_id_seq');
+INSERT INTO color (name) VALUES ('red');`,
+			projectConfig: colorListed,
+			want:          []string{`table "color"`, `took its primary key from a sequence`},
+		},
+		{
+			name:          "one column of a composite key left out",
+			desired:       `CREATE TABLE color (palette text, id serial, name text, PRIMARY KEY (palette, id)); INSERT INTO color (palette, name) VALUES ('warm', 'red');`,
+			projectConfig: colorListed,
+			want:          []string{`table "color"`, `took its primary key from a sequence`},
+		},
+		{
+			name:    "primary key columns differ",
+			target:  countryTable + countryRows,
+			desired: `CREATE TABLE country (code text, name text PRIMARY KEY);` + countryRows,
+			want:    []string{`table "country"`, `primary key is (code) in the database and (name) in the schema files`},
+		},
+		{
+			name:    "primary key gains a column",
+			target:  countryTable + countryRows,
+			desired: `CREATE TABLE country (code text, name text, PRIMARY KEY (code, name));` + countryRows,
+			want:    []string{`primary key is (code) in the database and (code, name) in the schema files`},
+		},
+		{
+			name:          "primary key column type differs",
+			target:        `CREATE TABLE color (id integer PRIMARY KEY, name text); INSERT INTO color VALUES (1, 'red');`,
+			desired:       `CREATE TABLE color (id text PRIMARY KEY, name text); INSERT INTO color VALUES ('1', 'red');`,
+			projectConfig: colorListed,
+			want:          []string{`table "color"`, `primary key column "id" has type integer in the database and text in the schema files`},
+		},
+		{
+			name:    "database table has no primary key",
+			target:  `CREATE TABLE country (code text, name text);` + countryRows,
+			desired: countryTable + countryRows,
+			want:    []string{`table "country" has no primary key in the database`},
+		},
+		{
+			name:    "database table is a partition",
+			target:  `CREATE TABLE region (code text, name text) PARTITION BY LIST (code); CREATE TABLE country PARTITION OF region DEFAULT;` + countryRows,
+			desired: countryTable + countryRows,
+			want:    []string{`table "country" is a partition of "region" in the database`},
+		},
+		{
+			name:    "database table is partitioned",
+			target:  `CREATE TABLE country (code text PRIMARY KEY, name text) PARTITION BY LIST (code); CREATE TABLE country_rest PARTITION OF country DEFAULT;` + countryRows,
+			desired: countryTable + countryRows,
+			want:    []string{`table "country" is partitioned in the database`},
+		},
+		{
+			name:    "INHERITS child in another schema",
+			target:  countryTable + countryRows + `CREATE SCHEMA archive; CREATE TABLE archive.old_country () INHERITS (country);`,
+			desired: countryTable + countryRows,
+			want:    []string{`table "country" has INHERITS children`, `"archive"."old_country"`},
+		},
+		{
+			name:    "INHERITS child the schema files do not have",
+			target:  countryTable + countryRows + `CREATE TABLE old_country () INHERITS (country);`,
+			desired: countryTable + countryRows,
+			want:    []string{`table "country" has INHERITS children`, `"old_country"`},
+		},
+		{
+			// The rows read from the database include those of the child. The
+			// table itself may be empty, and the message says where they are.
+			name:    "no INSERT, and an INHERITS child that the plan detaches has rows",
+			target:  countryTable + `CREATE TABLE old_country () INHERITS (country); INSERT INTO old_country VALUES ('SU', 'Soviet Union');`,
+			desired: countryTable + `CREATE TABLE old_country (code text NOT NULL, name text);`,
+			want:    []string{`table "country" has no rows in the schema files, but 1 in the database, counting the rows of its INHERITS children`},
+		},
+		{
+			name:    "new NOT NULL column without a default, and the database has rows",
+			target:  countryTable + countryRows,
+			desired: `CREATE TABLE country (code text PRIMARY KEY, name text, region text NOT NULL); INSERT INTO country VALUES ('AU', 'Australia', 'Oceania'), ('NZ', 'New Zealand', 'Oceania');`,
+			want:    []string{`table "country"`, `column "region"`, `NOT NULL`, `give the column a default`, `add it without NOT NULL first`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projectConfig := tc.projectConfig
+			if projectConfig == "" {
+				projectConfig = countryListed
+			}
+			_, err := planWithDataConfig(t, tc.target, tc.desired, projectConfig)
+			require.Error(t, err)
+			for _, want := range tc.want {
+				require.ErrorContains(t, err, want)
+			}
+		})
+	}
+}
+
+// The same situations, one step short of the error.
+func TestPlan_AcceptsDesiredRows(t *testing.T) {
+	const countryWithRegion = `CREATE TABLE country (code text PRIMARY KEY, name text, region text NOT NULL%s); INSERT INTO country VALUES ('AU', 'Australia', 'Oceania'), ('NZ', 'New Zealand', 'Oceania');`
+	for _, tc := range []struct {
+		name          string
+		target        string
+		desired       string
+		projectConfig string
+		wantSQL       string
+	}{
+		{
+			name:    "no rows on either side",
+			target:  countryTable,
+			desired: countryTable,
+		},
+		{
+			name:    "no rows in the schema files, and the table is new",
+			desired: countryTable,
+			wantSQL: "CREATE TABLE IF NOT EXISTS country",
+		},
+		{
+			name:    "rows in the schema files only",
+			target:  countryTable,
+			desired: countryTable + countryRows,
+		},
+		{
+			name:          "pattern that matches no table",
+			target:        countryTable + countryRows,
+			desired:       countryTable,
+			projectConfig: "[data]\ntables = ['ref_*']\n",
+		},
+		{
+			name:          "name that a later entry excludes",
+			desired:       `CREATE TABLE city (id integer PRIMARY KEY);`,
+			projectConfig: "[data]\ntables = ['country', '!country']\n",
+		},
+		{
+			name:          "serial key given by every INSERT",
+			target:        `CREATE TABLE color (id serial PRIMARY KEY, name text); INSERT INTO color (name) VALUES ('red'), ('green');`,
+			desired:       `CREATE TABLE color (id serial PRIMARY KEY, name text); INSERT INTO color VALUES (1, 'red'); INSERT INTO color (id, name) VALUES (2, 'green');`,
+			projectConfig: colorListed,
+		},
+		{
+			name:          "always-identity key given by every INSERT",
+			desired:       `CREATE TABLE color (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text); INSERT INTO color OVERRIDING SYSTEM VALUE VALUES (1, 'red');`,
+			projectConfig: colorListed,
+		},
+		{
+			name:          "sequence of a column that is not in the key",
+			desired:       `CREATE TABLE color (code text PRIMARY KEY, sort_order serial); INSERT INTO color (code) VALUES ('red');`,
+			projectConfig: colorListed,
+		},
+		{
+			name:          "primary key column made longer",
+			target:        `CREATE TABLE color (code varchar(3) PRIMARY KEY); INSERT INTO color VALUES ('red');`,
+			desired:       `CREATE TABLE color (code varchar(5) PRIMARY KEY); INSERT INTO color VALUES ('red'), ('green');`,
+			projectConfig: colorListed,
+			wantSQL:       "ALTER TABLE color ALTER COLUMN code TYPE varchar(5);",
+		},
+		{
+			name:    "new NOT NULL column with a default",
+			target:  countryTable + countryRows,
+			desired: fmt.Sprintf(countryWithRegion, ` DEFAULT ''`),
+			wantSQL: "ALTER TABLE country ADD COLUMN region text DEFAULT '' NOT NULL;",
+		},
+		{
+			name:    "new NOT NULL column without a default, and the database has no rows",
+			target:  countryTable,
+			desired: fmt.Sprintf(countryWithRegion, ``),
+			wantSQL: "ALTER TABLE country ADD COLUMN region text NOT NULL;",
+		},
+		{
+			name:    "new NOT NULL generated column",
+			target:  countryTable + countryRows,
+			desired: `CREATE TABLE country (code text PRIMARY KEY, name text, code_lower text NOT NULL GENERATED ALWAYS AS (lower(code)) STORED);` + countryRows,
+		},
+		{
+			name:    "INHERITS child that the plan detaches",
+			target:  countryTable + countryRows + `CREATE TABLE old_country () INHERITS (country);`,
+			desired: countryTable + countryRows + `CREATE TABLE old_country (code text NOT NULL, name text);`,
+			wantSQL: "ALTER TABLE old_country NO INHERIT country;",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projectConfig := tc.projectConfig
+			if projectConfig == "" {
+				projectConfig = countryListed
+			}
+			migration, err := planWithDataConfig(t, tc.target, tc.desired, projectConfig)
+			require.NoError(t, err)
+			if tc.wantSQL != "" {
+				require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), tc.wantSQL)
+			}
+		})
+	}
+}
+
+// The embedded plan database loads the schema files into a temporary schema
+// too, and its sequences are as new as those of an external one.
+func TestPlan_RejectsKeyFromSequenceWithEmbeddedPlanDatabase(t *testing.T) {
+	const color = `CREATE TABLE color (id serial PRIMARY KEY, name text);`
+	_, err := planWithEmbeddedPlanDatabase(t, ``, color+`INSERT INTO color (name) VALUES ('red');`, colorListed)
+	require.ErrorContains(t, err, `table "color"`)
+	require.ErrorContains(t, err, `took its primary key from a sequence`)
+
+	_, err = planWithEmbeddedPlanDatabase(t, ``, color+`INSERT INTO color VALUES (1, 'red');`, colorListed)
+	require.NoError(t, err)
+}
+
+// The key types of the two states are spelled differently when the schema
+// name needs quoting: "My Schema".status in the database and My Schema.status
+// in the desired state. They are the same type.
+func TestPlan_SameEnumKeyInSchemaThatNeedsQuoting(t *testing.T) {
+	const lookups = `
+CREATE TYPE status AS ENUM ('active', 'retired');
+CREATE TABLE status_label (status status PRIMARY KEY, label text);
+INSERT INTO status_label VALUES ('active', 'Active');
+`
+	for _, schema := range []string{"My Schema", "public"} {
+		t.Run(schema, func(t *testing.T) {
+			_, err := planSchemaWithDataConfig(t, schema, lookups, lookups, "[data]\ntables = ['status_label']\n")
+			require.NoError(t, err)
+		})
+	}
+}
+
+const noteTable = `CREATE TABLE note (id integer PRIMARY KEY, body text);`
+const noteListed = "[data]\ntables = ['note']\n"
+
+// A dollar-quoted block is rewritten for the plan database where it sets a
+// search_path or names the schema of default privileges, whatever the block
+// is. A row value written that way would reach the plan changed, so plan
+// stops. So it does for a value that is computed from the schema it is loaded
+// into.
+func TestPlan_RejectsRowValueChangedWhileLoading(t *testing.T) {
+	requireChanged := func(t *testing.T, err error) {
+		t.Helper()
+		require.ErrorContains(t, err, `table "note"`)
+		require.ErrorContains(t, err, `column "body"`)
+		require.ErrorContains(t, err, `primary key (2)`)
+		require.ErrorContains(t, err, `was changed while loading`)
+		require.ErrorContains(t, err, `write the value as an ordinary string`)
+	}
+	values := map[string]string{
+		"schema of privileges":      `$$Lists the tables in schema public.$$`,
+		"search_path":               `$body$SET search_path = public, pg_temp$body$`,
+		"search_path, upper case":   `$$SET SEARCH_PATH TO PUBLIC;$$`,
+		"value from current schema": `current_schema()`,
+	}
+	for name, value := range values {
+		t.Run(name, func(t *testing.T) {
+			_, err := planWithDataConfig(t, ``, noteTable+`INSERT INTO note VALUES (1, 'fine'), (2, `+value+`);`, noteListed)
+			requireChanged(t, err)
+		})
+	}
+	t.Run("embedded plan database", func(t *testing.T) {
+		_, err := planWithEmbeddedPlanDatabase(t, ``, noteTable+`INSERT INTO note VALUES (1, 'fine'), (2, `+values["schema of privileges"]+`);`, noteListed)
+		requireChanged(t, err)
+	})
+}
+
+// loadDataRows loads the schema files as plan does and returns the rows of a
+// table listed under [data], as text.
+func loadDataRows(t *testing.T, config *PlanConfig, provider postgres.DesiredStateProvider, desiredSQL, table string) [][]any {
+	t.Helper()
+	projectConfig := &util.Config{Data: &ir.DataConfig{Tables: []string{table}}}
+	desired, schema, err := loadDesiredState(context.Background(), config, provider, projectConfig, desiredSQL)
+	require.NoError(t, err)
+	loaded := desired.Schemas[schema].Tables[table]
+	require.NotNil(t, loaded, "table %q is not in the desired state", table)
+	require.NotNil(t, loaded.Rows, "rows of table %q were not read", table)
+
+	result := make([][]any, len(loaded.Rows))
+	for i, row := range loaded.Rows {
+		result[i] = make([]any, len(row.Values))
+		for j, value := range row.Values {
+			if value != nil {
+				result[i][j] = *value
+			}
+		}
+	}
+	return result
+}
+
+// Ordinary and escape strings reach the plan database as they are written,
+// schema names included. So does a qualified name in a dollar-quoted string:
+// those are rewritten in function bodies only, which follow AS.
+func TestLoadDesiredState_KeepsRowText(t *testing.T) {
+	const noteRows = `
+INSERT INTO public.note VALUES
+    (1, 'see public.country'),
+    (2, E'it\'s in schema public, see public.country'),
+    (3, 'SET search_path = public, pg_temp'),
+    (4, 'costs $$ in schema public $$'),
+    (5, $$see public.country$$),
+    (6, $note$SELECT * FROM "public"."country"$note$);
+`
+	want := [][]any{
+		{"1", "see public.country"},
+		{"2", "it's in schema public, see public.country"},
+		{"3", "SET search_path = public, pg_temp"},
+		{"4", "costs $$ in schema public $$"},
+		{"5", "see public.country"},
+		{"6", `SELECT * FROM "public"."country"`},
+	}
+	for name, external := range map[string]bool{"external plan database": true, "embedded plan database": false} {
+		t.Run(name, func(t *testing.T) {
+			config := dataPlanConfig(t, "public", ``, ``, ``)
+			if external {
+				usePlanDatabase(t, config)
+			}
+			provider, err := CreateDesiredStateProvider(config)
+			require.NoError(t, err)
+			defer provider.Stop()
+
+			// country is a table of the schema files: the external plan database
+			// rewrites the qualified names of those only.
+			require.Equal(t, want, loadDataRows(t, config, provider, countryTable+noteTable+noteRows, "note"))
+		})
+	}
+}
+
+// The session that loads the schema files pins the settings that decide what
+// a literal means, so a row is the same whatever the plan database defaults
+// to, and the same as on the target, where apply pins them too.
+func TestLoadDesiredState_PinsWhatLiteralsMean(t *testing.T) {
+	const sampleSQL = `
+CREATE TABLE sample (id integer PRIMARY KEY, tags text[], day date, amount money, at timestamptz, path text);
+INSERT INTO sample VALUES (1, '{a,NULL}', '01/02/2024', '12,50', '2024-03-10 12:00:00', 'C:\\temp');
+`
+	// Under array_nulls = off the second element is the string NULL, under
+	// DateStyle DMY the date is 1 February, where the decimal separator of
+	// money is a comma the amount is 12.50, in Tokyo noon is 03:00 UTC, and
+	// under standard_conforming_strings = off two backslashes are one.
+	want := [][]any{{"1", "{a,NULL}", "2024-01-02", "$1,250.00", "2024-03-10 12:00:00+00", `C:\\temp`}}
+	const probe = `DO $$ BEGIN
+    IF current_setting('array_nulls') <> 'off' OR current_setting('DateStyle') <> 'German, DMY' THEN
+        RAISE EXCEPTION 'the changed defaults are not in effect';
+    END IF;
+END $$;`
+
+	defaults := func(t *testing.T, conn *sql.DB) []string {
+		settings := []string{"array_nulls = off", "DateStyle = 'German, DMY'"}
+		// Which locales exist depends on the machine.
+		if locale := commaDecimalMonetaryLocale(t, conn); locale != "" {
+			t.Logf("lc_monetary = %s", locale)
+			settings = append(settings, "lc_monetary = '"+locale+"'")
+		} else {
+			t.Log("Skipping the lc_monetary part: no locale on this machine reads 12,50 as 12.50")
+		}
+		return settings
+	}
+	// requireDefaults waits until the session the provider loads schema files
+	// in has the changed defaults. Without that, the test would prove nothing.
+	requireDefaults := func(t *testing.T, provider postgres.DesiredStateProvider) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			return provider.ApplySchema(context.Background(), "public", probe, "") == nil
+		}, 10*time.Second, 50*time.Millisecond, "the plan database session does not have the changed defaults")
+	}
+
+	t.Run("external plan database", func(t *testing.T) {
+		config := dataPlanConfig(t, "public", ``, ``, ``)
+		planDB := usePlanDatabase(t, config)
+		settings := append(defaults(t, planDB), "TimeZone = 'Asia/Tokyo'")
+		// PostgreSQL 19 has the setting but accepts no value other than on.
+		var versionNum int
+		require.NoError(t, planDB.QueryRow("SELECT current_setting('server_version_num')::integer").Scan(&versionNum))
+		if versionNum < 190000 {
+			settings = append(settings, "standard_conforming_strings = off")
+		}
+		for _, setting := range settings {
+			_, err := planDB.Exec("ALTER DATABASE " + config.PlanDBDatabase + " SET " + setting)
+			require.NoError(t, err)
+		}
+		provider, err := CreateDesiredStateProvider(config)
+		require.NoError(t, err)
+		defer provider.Stop()
+		requireDefaults(t, provider)
+
+		require.Equal(t, want, loadDataRows(t, config, provider, sampleSQL, "sample"))
+	})
+
+	t.Run("embedded plan database", func(t *testing.T) {
+		config := dataPlanConfig(t, "public", ``, ``, ``)
+		provider, err := CreateDesiredStateProvider(config)
+		require.NoError(t, err)
+		defer provider.Stop()
+		require.IsType(t, &postgres.EmbeddedPostgres{}, provider)
+
+		// The provider is already connected, and ALTER DATABASE would reach new
+		// sessions only. A reloaded configuration reaches every session.
+		host, port, database, user, password := provider.GetConnectionDetails()
+		admin, err := sql.Open("pgx", fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", user, password, host, port, database))
+		require.NoError(t, err)
+		defer admin.Close()
+		for _, setting := range defaults(t, admin) {
+			_, err := admin.Exec("ALTER SYSTEM SET " + setting)
+			require.NoError(t, err)
+		}
+		_, err = admin.Exec("SELECT pg_reload_conf()")
+		require.NoError(t, err)
+		requireDefaults(t, provider)
+
+		require.Equal(t, want, loadDataRows(t, config, provider, sampleSQL, "sample"))
+	})
+}
+
+// commaDecimalMonetaryLocale returns a locale of the server's machine under
+// which the money literal 12,50 is 12.50, or "" when there is none. Under C
+// the comma separates thousands and the literal is 1250.
+func commaDecimalMonetaryLocale(t *testing.T, conn *sql.DB) string {
+	t.Helper()
+	for _, locale := range []string{"de_DE.UTF-8", "fr_FR.UTF-8", "de_DE.utf8", "fr_FR.utf8", "de_DE", "fr_FR"} {
+		tx, err := conn.Begin()
+		require.NoError(t, err)
+		var isDecimal bool
+		_, err = tx.Exec("SET LOCAL lc_monetary = '" + locale + "'")
+		if err == nil {
+			err = tx.QueryRow("SELECT '12,50'::money = 12.5::numeric::money").Scan(&isDecimal)
+		}
+		require.NoError(t, tx.Rollback())
+		if err == nil && isDecimal {
+			return locale
+		}
+	}
+	return ""
+}
+
+// The session is left alone when no table is listed: the settings exist for
+// the rows, and a project without [data] plans as it always did.
+func TestDataLoadSettings(t *testing.T) {
+	require.Empty(t, dataLoadSettings(nil))
+	require.Empty(t, dataLoadSettings(&ir.DataConfig{}))
+	require.Empty(t, dataLoadSettings(&ir.DataConfig{IgnoreColumns: []string{"updated_at"}}))
+	require.Equal(t, ir.DataWriteSettings(false), dataLoadSettings(&ir.DataConfig{Tables: []string{"country"}}))
+	require.NotEmpty(t, dataLoadSettings(&ir.DataConfig{Tables: []string{"country"}}))
+}
+
+// Rows the schema files insert into a table that is not listed are not part
+// of the plan. Plan says so instead of dropping them silently.
+func TestPlan_WarnsAboutRowsOfUnlistedTable(t *testing.T) {
+	warnings := captureWarnings(t)
+	migration, err := planWithDataConfig(t, ``, countryTable+countryRows+`
+CREATE TABLE users (id integer PRIMARY KEY, email text);
+INSERT INTO users VALUES (1, 'a@example.com');
+CREATE TABLE "Odd Name" (id integer PRIMARY KEY);
+INSERT INTO "Odd Name" VALUES (1);
+CREATE TABLE empty_one (id integer PRIMARY KEY);
+CREATE TABLE event (id integer, day date) PARTITION BY RANGE (day);
+CREATE TABLE event_2024 PARTITION OF event FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+INSERT INTO event VALUES (1, '2024-06-01');
+CREATE TABLE base (id integer);
+CREATE TABLE derived () INHERITS (base);
+INSERT INTO derived VALUES (1);
+`, countryListed)
+	require.NoError(t, err)
+	require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "CREATE TABLE IF NOT EXISTS users")
+
+	out := warnings.String()
+	for _, table := range []string{"users", "Odd Name", "event", "derived"} {
+		require.Contains(t, out, fmt.Sprintf("Warning: rows for table %q are not managed", table))
+	}
+	require.Equal(t, 4, strings.Count(out, "Warning: "), "one warning for each table that holds rows:\n%s", out)
+	require.Contains(t, out, "[data] tables")
+}
+
+// Without a listed table nothing is managed, and plan does not go looking
+// for rows.
+func TestPlan_NoRowWarningWithoutListedTable(t *testing.T) {
+	for name, projectConfig := range map[string]string{
+		"no [data] table":   ``,
+		"empty tables list": "[data]\ntables = []\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			warnings := captureWarnings(t)
+			_, err := planWithDataConfig(t, ``, countryTable+countryRows, projectConfig)
+			require.NoError(t, err)
+			require.Empty(t, warnings.String())
+		})
+	}
 }

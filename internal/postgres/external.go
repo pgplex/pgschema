@@ -134,7 +134,7 @@ func (ed *ExternalDatabase) GetSchemaName() string {
 
 // ApplySchema creates a temporary schema and applies SQL to it.
 // The temporary schema name includes a timestamp to avoid conflicts.
-func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql string) error {
+func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql string, sessionSettings string) error {
 	// Note: We use the temporary schema name (ed.tempSchema) instead of the user-provided schema name
 	// This ensures we don't interfere with existing schemas in the external database
 
@@ -299,6 +299,10 @@ func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql 
 		if !isMember {
 			return fmt.Errorf("role %q already exists in the plan database and the plan user %q is not a member of it; grant membership manually or use a plan user that is already a member of that role", role, ed.connection.User)
 		}
+	}
+
+	if err := applySessionSettings(ctx, conn, sessionSettings); err != nil {
+		return err
 	}
 
 	// Execute the SQL directly
