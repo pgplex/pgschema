@@ -459,20 +459,25 @@ func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.Connection
 // the tables listed under [data] have to do with it: the message calls it a
 // schema fingerprint, and the schema may be just what it was. It returns ""
 // when neither this run nor the plan has to do with rows.
+//
+// The note stands before the advice to make a new plan, so it must be true
+// whenever it is shown and must not speak against that advice.
 func fingerprintRowsNote(migrationPlan *plan.Plan, data *ir.DataConfig) string {
 	if data != nil && len(data.Tables) > 0 {
 		return "\n\nThe fingerprint covers the schema and the rows of the tables listed under [data] in pgschema.toml. " +
 			"It differs when the schema or one of those rows changed after the plan was made, or when [data] is not what it was for the plan."
 	}
-	// The fingerprint of the plan has rows in it and the one taken now has
-	// none, so they differ whatever the database holds. The advice to plan
-	// again needs a word here: this configuration gives a plan without rows.
+	// The plan was made with a [data] table and this run has none. Where the
+	// table was there for plan, the fingerprint of the plan has its rows in it
+	// and the one taken now has none, which alone makes them differ. Where the
+	// plan creates the table, neither has rows, and it is the schema that
+	// changed. What to do is the same: the new plan needs the pgschema.toml of
+	// the old one, or it has no row changes in it.
 	for _, group := range migrationPlan.Groups {
 		for _, step := range group.Steps {
 			if step.Row != nil {
-				return "\n\nThe plan changes rows, but the configuration that apply loaded lists no table under [data], " +
-					"so a new plan made with it would leave the rows alone. " +
-					"To apply this plan, run apply with the pgschema.toml that the plan was made with (see --config)."
+				return "\n\nThe plan changes rows, but the configuration that apply loaded lists no table under [data]. " +
+					"Run plan and apply with the pgschema.toml that the plan was made with (see --config); a plan made without it would leave the rows alone."
 			}
 		}
 	}

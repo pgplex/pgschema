@@ -338,6 +338,8 @@ func readIgnoring(table *ir.Table, ignored []string, full ...[]*string) *ir.Tabl
 
 // TestFingerprintCoversDataRows checks that the fingerprint tells apart two
 // states of the rows of a table listed under [data], whatever the difference.
+// The schema is the same in both states of every case, so that only the rows,
+// or what [data] says of them, can tell them apart.
 func TestFingerprintCoversDataRows(t *testing.T) {
 	france := func() *ir.Row { return row(str("FR"), str("France"), nil) }
 	zealand := func() *ir.Row { return row(str("NZ"), str("New Zealand"), str("n")) }
@@ -424,15 +426,6 @@ func TestFingerprintCoversDataRows(t *testing.T) {
 			right: []*ir.Table{managed(refTable("country"), france()), managed(refTable("region"), zealand())},
 		},
 		{
-			name: "the type of a column, with the same rows",
-			left: []*ir.Table{managed(refTable("country"), france())},
-			right: func() []*ir.Table {
-				table := managed(refTable("country"), france())
-				table.Columns[2].DataType = "varchar"
-				return []*ir.Table{table}
-			}(),
-		},
-		{
 			// The rows hold the same values: only the names of the columns say
 			// which column they are of.
 			name:  "another column ignored, with the same values",
@@ -484,32 +477,50 @@ func TestFingerprintOfEqualDataRows(t *testing.T) {
 	}
 }
 
+// TestFingerprintWithDataRowsCoversSchema checks that the schema still takes
+// part in the fingerprint once rows do: with a table listed under [data] the
+// fingerprint is a hash of the schema hash and the rows, not of the rows alone.
+func TestFingerprintWithDataRowsCoversSchema(t *testing.T) {
+	rows := func() []*ir.Row { return []*ir.Row{row(str("FR"), str("France"), nil)} }
+
+	text := managed(refTable("country"), rows()...)
+	varchar := managed(refTable("country"), rows()...)
+	varchar.Columns[2].DataType = "varchar"
+
+	if left, right := hashOf(t, text), hashOf(t, varchar); left == right {
+		t.Errorf("a column of another type, with the same rows, has the same fingerprint %s", left)
+	}
+}
+
 // TestFingerprintRowEncoding pins the bytes that are hashed for the rows. A
 // plan file carries the fingerprint, so a change to the encoding turns every
 // saved plan of a schema with [data] tables into a stale one.
 func TestFingerprintRowEncoding(t *testing.T) {
 	// The schema hashes to this with or without rows: they are not in its JSON.
-	schemaHash := hashOf(t, refTable("country"), refTable("region"), refTable("unlisted"))
+	schemaHash := hashOf(t, refTable("country"), refTable("région"), refTable("unlisted"))
 
-	// A length is eight bytes, big-endian: seven of these and the length.
+	// A length is eight bytes, big-endian: seven of these and the length. It
+	// counts bytes: é and ô are two each.
 	const z = "\x00\x00\x00\x00\x00\x00\x00"
 	encoded := schemaHash +
 		// country, read without its ignored column note
 		z + "\x07" + "country" +
 		z + "\x02" + z + "\x04" + "code" + z + "\x04" + "name" +
-		z + "\x02" +
+		z + "\x03" +
+		z + "\x02" + "\x01" + z + "\x02" + "CI" + "\x01" + z + "\x0e" + "Côte d'Ivoire" +
 		z + "\x02" + "\x01" + z + "\x02" + "FR" + "\x00" + // FR, NULL
 		z + "\x02" + "\x01" + z + "\x02" + "NZ" + "\x01" + z + "\x00" + // NZ, ''
-		// region, which has no row
-		z + "\x06" + "region" +
+		// région, which has no row
+		z + "\x07" + "région" +
 		z + "\x03" + z + "\x04" + "code" + z + "\x04" + "name" + z + "\x04" + "note" +
 		z + "\x00"
 	want := fmt.Sprintf("%x", sha256.Sum256([]byte(encoded)))
 
 	got := hashOf(t,
 		refTable("unlisted"),
-		managed(refTable("region")),
+		managed(refTable("région")),
 		readIgnoring(refTable("country"), []string{"note"},
+			[]*string{str("CI"), str("Côte d'Ivoire"), str("left alone")},
 			[]*string{str("FR"), nil, str("left alone")},
 			[]*string{str("NZ"), str(""), nil}))
 	if got != want {
