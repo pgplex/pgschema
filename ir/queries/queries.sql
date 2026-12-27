@@ -132,6 +132,7 @@ WITH column_base AS (
                 -- for non-array fixed-length types like name (typelem points to char).
                 -- Use format_type to preserve typmod for element types (e.g., varchar(128)[] for character varying(128)[])
                 CASE
+                    WHEN et.oid = '"char"'::regtype THEN '"char"'  -- unquoted, char means character(1)
                     WHEN en.nspname = 'pg_catalog' THEN et.typname::text
                     ELSE quote_ident(en.nspname) || '.' || quote_ident(et.typname)
                 END || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '') || '[]'
@@ -147,6 +148,7 @@ WITH column_base AS (
                         format_type(a.atttypid, a.atttypmod)
                     WHEN dn.nspname = 'pg_catalog' AND a.atttypmod >= 0 AND dt.typname IN ('timestamp', 'timestamptz', 'time', 'timetz', 'bit', 'varbit') THEN
                         c.udt_name::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                    WHEN dt.oid = '"char"'::regtype THEN '"char"'  -- unquoted, char means character(1)
                     WHEN dn.nspname = 'pg_catalog' THEN c.udt_name::text
                     WHEN dn.nspname = c.table_schema THEN
                         quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
@@ -292,6 +294,7 @@ WITH column_base AS (
                 -- for non-array fixed-length types like name (typelem points to char).
                 -- Use format_type to preserve typmod for element types (e.g., varchar(128)[] for character varying(128)[])
                 CASE
+                    WHEN et.oid = '"char"'::regtype THEN '"char"'  -- unquoted, char means character(1)
                     WHEN en.nspname = 'pg_catalog' THEN et.typname::text
                     ELSE quote_ident(en.nspname) || '.' || quote_ident(et.typname)
                 END || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '') || '[]'
@@ -307,6 +310,7 @@ WITH column_base AS (
                         format_type(a.atttypid, a.atttypmod)
                     WHEN dn.nspname = 'pg_catalog' AND a.atttypmod >= 0 AND dt.typname IN ('timestamp', 'timestamptz', 'time', 'timetz', 'bit', 'varbit') THEN
                         c.udt_name::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                    WHEN dt.oid = '"char"'::regtype THEN '"char"'  -- unquoted, char means character(1)
                     WHEN dn.nspname = 'pg_catalog' THEN c.udt_name::text
                     WHEN dn.nspname = c.table_schema THEN
                         quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')

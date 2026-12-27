@@ -1,0 +1,44 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "a8e06ff68a8647687ab2a953d5b13ecdfe276ea7296676c6925d4f7b98fd99a7"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE items ADD COLUMN kind \"char\" DEFAULT 'a'::\"char\" NOT NULL;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.items.kind"
+        },
+        {
+          "sql": "ALTER TABLE items ADD COLUMN flags \"char\"[];",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.items.flags"
+        },
+        {
+          "sql": "ALTER TABLE items ADD COLUMN code character(1);",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.items.code"
+        },
+        {
+          "sql": "ALTER TABLE items ADD COLUMN thousands numeric(5,-3);",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.items.thousands"
+        },
+        {
+          "sql": "ALTER TABLE items ADD COLUMN ratio numeric(3,5);",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.items.ratio"
+        }
+      ]
+    }
+  ]
+}
