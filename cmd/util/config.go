@@ -33,6 +33,9 @@ type Config struct {
 	// ManageTableStorageParameters includes table WITH options in dumps, plans and fingerprints.
 	ManageTableStorageParameters bool `toml:"manage_table_storage_parameters"`
 
+	// ManageStatistics includes extended statistics (CREATE STATISTICS) in dumps, plans and fingerprints.
+	ManageStatistics bool `toml:"manage_statistics"`
+
 	// Ignore lists the objects excluded from dump, plan, and apply. It is nil
 	// when the file has no [ignore] table.
 	Ignore *ir.IgnoreConfig `toml:"ignore,omitempty"`

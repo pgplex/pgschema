@@ -72,6 +72,7 @@
           "syntax/create_policy",
           "syntax/create_procedure",
           "syntax/create_sequence",
+          "syntax/create_statistics",
           "syntax/create_table",
           "syntax/create_trigger",
           "syntax/create_type",

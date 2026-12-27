@@ -12,8 +12,9 @@ import (
 
 // TestPlan_WarnsAboutNoEffectStatements verifies that statements pgschema never
 // plans are reported instead of silently yielding an empty plan: object
-// OWNER TO (issue #602) and ALTER DEFAULT PRIVILEGES without IN SCHEMA
-// (issue #603).
+// OWNER TO (issue #602), ALTER DEFAULT PRIVILEGES without IN SCHEMA
+// (issue #603), and extended statistics while manage_statistics is off
+// (issue #778).
 //
 // The statements name a role that exists nowhere. They are dropped before role
 // validation and before the plan database, so neither rejects them.
@@ -38,6 +39,9 @@ func TestPlan_WarnsAboutNoEffectStatements(t *testing.T) {
 		CREATE TABLE note (id integer);
 		ALTER TABLE note OWNER TO absent_role, ADD PRIMARY KEY (id);
 		ALTER DEFAULT PRIVILEGES FOR ROLE absent_role GRANT SELECT ON TABLES TO absent_role;
+		CREATE STATISTICS item_stats ON id, value FROM item;
+		COMMENT ON STATISTICS item_stats IS 'not managed';
+		ALTER TABLE item ALTER COLUMN value SET STATISTICS 500;
 	`), 0644))
 
 	var warnings bytes.Buffer
@@ -64,4 +68,9 @@ func TestPlan_WarnsAboutNoEffectStatements(t *testing.T) {
 	require.Contains(t, out, "Warning: OWNER TO action has no effect: ALTER TABLE note OWNER TO absent_role, ADD PRIMARY KEY (id)")
 	require.Contains(t, out, "Warning: statement has no effect: ALTER DEFAULT PRIVILEGES FOR ROLE absent_role GRANT SELECT ON TABLES TO absent_role")
 	require.Contains(t, out, "unsupported#global-default-privileges")
+	require.Contains(t, out, "Warning: statement has no effect: CREATE STATISTICS item_stats ON id, value FROM item")
+	require.Contains(t, out, "Warning: statement has no effect: COMMENT ON STATISTICS item_stats IS")
+	require.Contains(t, out, "manage_statistics = true")
+	// A column's statistics target is not an extended statistics object.
+	require.NotContains(t, out, "SET STATISTICS 500")
 }

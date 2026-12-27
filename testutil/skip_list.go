@@ -75,6 +75,11 @@ var essentialTests = []string{
 	// Aggregates
 	"create_aggregate/add_aggregate",
 
+	// Extended statistics: the default statistics target is -1 before PG 17, NULL after
+	"create_statistics/statistics",
+	"create_statistics/shadowed_function",
+	"dependency/statistics_expression_to_function",
+
 	// Comments
 	"comment/add_table_comment",
 	"comment/add_column_comments",

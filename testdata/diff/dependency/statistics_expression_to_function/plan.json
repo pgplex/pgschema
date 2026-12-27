@@ -1,0 +1,32 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "965b1131737c955e24c7f827c55bd78e4cb49a75adfd04229e0ba297376f5085"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE OR REPLACE FUNCTION normalize_zip(\n    text\n)\nRETURNS text\nLANGUAGE plpgsql\nIMMUTABLE\nAS $_$\nBEGIN\n    RETURN upper(btrim($1));\nEND;\n$_$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.normalize_zip"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS addresses (\n    id integer,\n    city text,\n    zip text\n);",
+          "type": "table",
+          "operation": "create",
+          "path": "public.addresses"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS addresses_city_zip ON city, normalize_zip(zip) FROM addresses;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.addresses.addresses_city_zip"
+        }
+      ]
+    }
+  ]
+}

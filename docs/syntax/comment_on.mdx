@@ -8,7 +8,7 @@ title: "COMMENT ON"
 comment_on ::= COMMENT ON object_type object_name IS 'comment_text'
              | COMMENT ON object_type object_name IS NULL
 
-object_type ::= AGGREGATE | COLUMN | FUNCTION | INDEX | MATERIALIZED VIEW | PROCEDURE | SEQUENCE | TABLE | TRIGGER | VIEW
+object_type ::= AGGREGATE | COLUMN | FUNCTION | INDEX | MATERIALIZED VIEW | PROCEDURE | SEQUENCE | STATISTICS | TABLE | TRIGGER | VIEW
 
 object_name ::= [schema.]name
               | [schema.]table_name.column_name                -- for columns
@@ -27,6 +27,7 @@ object_name ::= [schema.]name
 - Materialized View
 - Procedure
 - Sequence
+- Statistics (with `manage_statistics = true`)
 - Table
 - Trigger
 - View

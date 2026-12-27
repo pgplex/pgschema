@@ -15,6 +15,10 @@ const (
 	// NoEffectGlobalDefaultPrivileges is ALTER DEFAULT PRIVILEGES without
 	// IN SCHEMA: a database-wide default ACL, not schema-level state (issue #603).
 	NoEffectGlobalDefaultPrivileges NoEffectKind = "global_default_privileges"
+	// NoEffectStatisticsNotManaged is CREATE, ALTER, COMMENT ON or DROP
+	// STATISTICS while the project does not set manage_statistics: extended
+	// statistics are then neither inspected nor planned (issue #778).
+	NoEffectStatisticsNotManaged NoEffectKind = "statistics_not_managed"
 )
 
 // NoEffectStatement is one statement in the desired-state SQL that cannot
@@ -34,7 +38,7 @@ type NoEffectStatement struct {
 var ownerAlterKinds = map[string]string{
 	"table": "", "view": "", "index": "", "sequence": "",
 	"function": "", "procedure": "", "routine": "", "aggregate": "",
-	"type": "", "domain": "",
+	"type": "", "domain": "", "statistics": "",
 	"materialized": "view", "foreign": "table",
 }
 
@@ -52,15 +56,16 @@ var ownerNameIntroducers = map[string]bool{
 // The scan is textual and best-effort: string literals, comments and
 // dollar-quoted bodies are skipped, so statements inside a DO block or function
 // body are not seen. When OWNER TO shares an ALTER TABLE with other actions, only
-// that action is removed.
-func StripNoEffectStatements(sql string) (string, []NoEffectStatement) {
+// that action is removed. Statistics statements are reported unless
+// manageStatistics is set.
+func StripNoEffectStatements(sql string, manageStatistics bool) (string, []NoEffectStatement) {
 	masked := maskNonCode(sql)
 
 	var found []NoEffectStatement
 	out := []byte(sql)
 	for _, span := range splitStatementSpans(masked) {
 		tokens := tokenize(masked[span.start:span.end])
-		kind, cut, partial := classifyNoEffect(tokens)
+		kind, cut, partial := classifyNoEffect(tokens, manageStatistics)
 		if kind == "" {
 			continue
 		}
@@ -87,11 +92,18 @@ func StripNoEffectStatements(sql string) (string, []NoEffectStatement) {
 // classifyNoEffect reports whether the statement is one pgschema never plans,
 // and the range of it to drop from the plan database SQL: the whole statement,
 // or with partial set, just the OWNER TO action among others.
-func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial bool) {
-	if len(tokens) < 3 || !tokens[0].isKeyword("alter") {
+func classifyNoEffect(tokens []sqlToken, manageStatistics bool) (kind NoEffectKind, cut span, partial bool) {
+	if len(tokens) < 3 {
 		return "", span{}, false
 	}
 	whole := span{tokens[0].pos, tokens[len(tokens)-1].end}
+
+	if !manageStatistics && isStatisticsStatement(tokens) {
+		return NoEffectStatisticsNotManaged, whole, false
+	}
+	if !tokens[0].isKeyword("alter") {
+		return "", span{}, false
+	}
 
 	if tokens[1].isKeyword("default") && tokens[2].isKeyword("privileges") {
 		for i := 3; i+1 < len(tokens); i++ {
@@ -136,6 +148,19 @@ func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial b
 		cut.start = tokens[owner-1].pos
 	}
 	return NoEffectOwner, cut, true
+}
+
+// isStatisticsStatement reports whether the statement creates, alters,
+// comments on or drops an extended statistics object. ALTER TABLE ... ALTER
+// COLUMN ... SET STATISTICS sets a column's statistics target instead.
+func isStatisticsStatement(tokens []sqlToken) bool {
+	switch {
+	case tokens[0].isKeyword("create"), tokens[0].isKeyword("alter"), tokens[0].isKeyword("drop"):
+		return tokens[1].isKeyword("statistics")
+	case tokens[0].isKeyword("comment"):
+		return tokens[1].isKeyword("on") && tokens[2].isKeyword("statistics")
+	}
+	return false
 }
 
 // maskNonCode returns sql with string literals, comments and dollar-quoted

@@ -182,6 +182,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - **Tables**: Columns, identity columns, generated columns, partitioning, inheritance (INHERITS), LIKE clauses
 - **Constraints**: Primary keys, foreign keys, unique constraints, check constraints, NOT VALID
 - **Indexes**: Regular, unique, partial, functional/expression indexes, concurrent creation
+- **Extended Statistics**: CREATE STATISTICS on tables and materialized views: kinds, columns and expressions, statistics target (opt-in: `manage_statistics = true`)
 - **Views**: Regular views and materialized views with indexes
 - **Functions**: Parameters, return types, volatility, STRICT, SECURITY DEFINER
 - **Procedures**: Parameters, signatures, language
@@ -284,7 +285,7 @@ Tests are organized by object type (150+ test cases):
 
 - `comment/` (12), `create_aggregate/` (4), `create_domain/` (5), `create_function/` (8), `create_index/` (2)
 - `create_materialized_view/` (3), `create_policy/` (10), `create_procedure/` (3), `create_sequence/` (3)
-- `create_table/` (59), `create_trigger/` (7), `create_type/` (3), `create_view/` (4)
+- `create_statistics/` (2), `create_table/` (59), `create_trigger/` (7), `create_type/` (3), `create_view/` (4)
 - `default_privilege/` (9), `privilege/` (13)
 - `dependency/` (13), `online/` (15), `migrate/` (5)
 

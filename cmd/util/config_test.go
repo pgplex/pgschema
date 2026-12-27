@@ -65,6 +65,7 @@ sequences = ["seq_temp_*"]
 indexes = ["idx_temp_*"]
 constraints = ["fk_temp_*"]
 triggers = ["trg_temp_*"]
+statistics = ["stx_temp_*"]
 privileges = ["deploy_bot", "admin_*", "!admin_super"]
 default_privileges = ["deploy_bot"]
 `)
@@ -86,6 +87,7 @@ default_privileges = ["deploy_bot"]
 		Indexes:           []string{"idx_temp_*"},
 		Constraints:       []string{"fk_temp_*"},
 		Triggers:          []string{"trg_temp_*"},
+		Statistics:        []string{"stx_temp_*"},
 		Privileges:        []string{"deploy_bot", "admin_*", "!admin_super"},
 		DefaultPrivileges: []string{"deploy_bot"},
 	}

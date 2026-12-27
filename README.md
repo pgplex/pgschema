@@ -81,6 +81,7 @@ pgschema covers all the schema objects developers use in real-world Postgres app
 | **Functions** | IN/OUT/INOUT parameters with defaults, SETOF/TABLE return types, SECURITY DEFINER, IMMUTABLE/STABLE/VOLATILE, STRICT |
 | **Procedures** | IN/OUT/INOUT parameters with defaults, all procedural languages |
 | **Aggregates** | SFUNC/STYPE/FINALFUNC/INITCOND, COMBINEFUNC and SERIALFUNC/DESERIALFUNC, moving-aggregate support, SORTOP, PARALLEL, ordered-set/hypothetical-set |
+| **Extended Statistics** | CREATE STATISTICS on tables and materialized views with ndistinct/dependencies/mcv kinds, columns and expressions, statistics target (opt-in) |
 | **Triggers** | BEFORE/AFTER/INSTEAD OF, INSERT/UPDATE/DELETE/TRUNCATE, ROW/STATEMENT level, WHEN conditions, constraint triggers, REFERENCING OLD/NEW TABLE |
 | **Sequences** | START WITH, INCREMENT BY, MINVALUE/MAXVALUE, CYCLE, CACHE, OWNED BY |
 | **Types** | ENUM (add values in-place), composite types, range types |
@@ -88,7 +89,7 @@ pgschema covers all the schema objects developers use in real-world Postgres app
 | **Policies** | Row-level security (RLS), PERMISSIVE/RESTRICTIVE, ALL/SELECT/INSERT/UPDATE/DELETE commands, USING/WITH CHECK expressions, ENABLE/DISABLE/FORCE ROW LEVEL SECURITY |
 | **Privileges** | GRANT/REVOKE for tables (including column-level), sequences, functions, procedures, types/domains; WITH GRANT OPTION |
 | **Default Privileges** | ALTER DEFAULT PRIVILEGES for tables, sequences, functions, types |
-| **Comments** | COMMENT ON for tables, columns, constraints, views, materialized views, functions, procedures, aggregates, indexes |
+| **Comments** | COMMENT ON for tables, columns, constraints, views, materialized views, functions, procedures, aggregates, indexes, extended statistics |
 
 See [Unsupported](https://www.pgschema.com/syntax/unsupported) for objects that are explicitly out of scope.
 

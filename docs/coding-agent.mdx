@@ -154,6 +154,7 @@ pgschema apply --host prod --db myapp --user postgres --plan plan.json --auto-ap
 pgschema handles most common PostgreSQL schema objects:
 - **Tables**: Full DDL including columns, constraints, defaults
 - **Indexes**: Regular and partial indexes with concurrent creation
+- **Extended statistics**: CREATE STATISTICS on tables and materialized views, opt-in with `manage_statistics = true`
 - **Views**: Regular and materialized views
 - **Functions**: PL/pgSQL and SQL functions with all options
 - **Procedures**: Stored procedures

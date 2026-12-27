@@ -1,0 +1,32 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "d6b23c9eac7d6d82ebb86f1bbeb7e44efad2dfc40721bfbef7f8986f5d3e0acf"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP STATISTICS IF EXISTS addresses_city_zip;",
+          "type": "table.statistics",
+          "operation": "drop",
+          "path": "public.addresses.addresses_city_zip"
+        },
+        {
+          "sql": "DROP STATISTICS IF EXISTS address_cities_city_zip;",
+          "type": "materialized_view.statistics",
+          "operation": "drop",
+          "path": "public.address_cities.address_cities_city_zip"
+        },
+        {
+          "sql": "DROP FUNCTION IF EXISTS normalize_zip(text);",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.normalize_zip"
+        }
+      ]
+    }
+  ]
+}

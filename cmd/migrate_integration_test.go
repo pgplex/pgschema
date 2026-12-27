@@ -156,6 +156,136 @@ func TestTableStorageParametersBackwardCompatibility(t *testing.T) {
 	}
 }
 
+func TestStatistics(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	t.Chdir(t.TempDir())
+	var target testutil.SharedPostgres
+	t.Cleanup(target.Stop)
+	conn, host, port, db, user, password := target.CreateDatabase(t)
+	cfg := &util.ConnectionConfig{Host: host, Port: port, Database: db, User: user, Password: password}
+	exec := func(sql string) {
+		t.Helper()
+		_, err := conn.Exec(sql)
+		require.NoError(t, err)
+	}
+	getPlan := func() *plan.Plan {
+		t.Helper()
+		p, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
+		require.NoError(t, err)
+		return p
+	}
+	getDump := func() string {
+		t.Helper()
+		sql, err := dump.ExecuteDump(&dump.DumpConfig{TargetConnection: cfg, Schema: "public"})
+		require.NoError(t, err)
+		return sql
+	}
+
+	exec(`CREATE TABLE orders (id integer, city text, zip text);
+		CREATE STATISTICS orders_city_zip (dependencies) ON city, zip FROM orders;
+		ALTER STATISTICS orders_city_zip SET STATISTICS 500;
+		COMMENT ON STATISTICS orders_city_zip IS 'zip follows city';
+		CREATE MATERIALIZED VIEW city_zips AS SELECT city, zip, count(*) AS orders FROM orders GROUP BY city, zip;
+		CREATE STATISTICS city_zips_stats ON city, orders FROM city_zips`)
+	const desired = `CREATE TABLE orders (id integer, city text, zip text);
+CREATE MATERIALIZED VIEW city_zips AS SELECT city, zip, count(*) AS orders FROM orders GROUP BY city, zip;`
+	require.NoError(t, os.WriteFile("schema.sql", []byte(desired), 0600))
+	initial := getPlan()
+	require.False(t, initial.HasAnyChanges())
+	require.NotContains(t, getDump(), "STATISTICS")
+
+	require.NoError(t, os.WriteFile(util.ConfigFileName, []byte("manage_statistics = true\n"), 0600))
+	saved := getPlan()
+	require.Contains(t, saved.ToSQL(plan.SQLFormatRaw), "DROP STATISTICS IF EXISTS orders_city_zip;")
+	require.Contains(t, saved.ToSQL(plan.SQLFormatRaw), "DROP STATISTICS IF EXISTS city_zips_stats;")
+	dumped := getDump()
+	require.Contains(t, dumped, "CREATE STATISTICS IF NOT EXISTS orders_city_zip (dependencies) ON city, zip FROM orders;\nALTER STATISTICS orders_city_zip SET STATISTICS 500;")
+	require.Contains(t, dumped, "COMMENT ON STATISTICS orders_city_zip IS 'zip follows city';")
+	require.Contains(t, dumped, "CREATE STATISTICS IF NOT EXISTS city_zips_stats ON city, orders FROM city_zips;")
+
+	exec("ALTER STATISTICS city_zips_stats SET STATISTICS 600")
+	require.NotEqual(t, saved.SourceFingerprint.Hash, getPlan().SourceFingerprint.Hash)
+	exec("ALTER STATISTICS city_zips_stats SET STATISTICS -1")
+	require.Equal(t, saved.SourceFingerprint.Hash, getPlan().SourceFingerprint.Hash)
+	exec("ALTER STATISTICS orders_city_zip SET STATISTICS 600")
+	require.NotEqual(t, saved.SourceFingerprint.Hash, getPlan().SourceFingerprint.Hash)
+	err := apply.ApplyMigration(&apply.ApplyConfig{
+		TargetConnection: cfg, Schema: "public", Plan: saved, AutoApprove: true, Quiet: true,
+	}, nil)
+	require.ErrorContains(t, err, "schema fingerprint mismatch")
+
+	// The dump is a desired state that matches the database it came from.
+	exec("ALTER STATISTICS orders_city_zip SET STATISTICS 500")
+	require.NoError(t, os.WriteFile("schema.sql", []byte(dumped), 0600))
+	require.False(t, getPlan().HasAnyChanges())
+
+	require.NoError(t, os.WriteFile(util.ConfigFileName, []byte("manage_statistics = false\n"), 0600))
+	disabled := getPlan()
+	require.False(t, disabled.HasAnyChanges())
+	require.Equal(t, initial.SourceFingerprint.Hash, disabled.SourceFingerprint.Hash)
+}
+
+// Existing projects can create statistics outside pgschema, even between plan and apply.
+func TestStatisticsBackwardCompatibility(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	var target testutil.SharedPostgres
+	t.Cleanup(target.Stop)
+	for _, tc := range []struct {
+		name       string
+		config     string
+		statistics string
+	}{
+		{name: "no config"},
+		{name: "existing config", config: "[ignore]\ntables = ['unmanaged']\n"},
+		{name: "explicitly disabled", config: "manage_statistics = false\n", statistics: "CREATE STATISTICS orders_desired ON id, note FROM orders;"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(util.ConfigFileName, []byte(tc.config), 0600))
+			}
+			conn, host, port, db, user, password := target.CreateDatabase(t)
+			_, err := conn.Exec(`
+				CREATE TABLE orders (id integer, note text);
+				CREATE STATISTICS orders_manual ON id, note FROM orders;
+				INSERT INTO orders VALUES (1, 'keep me')`)
+			require.NoError(t, err)
+
+			desired := "CREATE TABLE orders (id integer, note text, status text);\n" + tc.statistics
+			require.NoError(t, os.WriteFile("schema.sql", []byte(desired), 0600))
+			saved, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
+			require.NoError(t, err)
+			require.NotContains(t, saved.ToSQL(plan.SQLFormatRaw), "STATISTICS")
+
+			// Neither change reaches the fingerprint, so the saved plan still applies.
+			_, err = conn.Exec(`
+				ALTER STATISTICS orders_manual SET STATISTICS 300;
+				CREATE STATISTICS orders_later (mcv) ON id, note FROM orders`)
+			require.NoError(t, err)
+			require.NoError(t, apply.ApplyMigration(&apply.ApplyConfig{
+				TargetConnection: &util.ConnectionConfig{Host: host, Port: port, Database: db, User: user, Password: password},
+				Schema:           "public", Plan: saved, AutoApprove: true, Quiet: true,
+			}, nil))
+
+			// Check the row, new column and live catalog independently of pgschema's inspector.
+			var note, statistics string
+			err = conn.QueryRow(`
+				SELECT o.note, (
+					SELECT string_agg(s.stxname || ':' || COALESCE(NULLIF(s.stxstattarget::integer, -1)::text, 'default'), ',' ORDER BY s.stxname)
+					FROM pg_statistic_ext s WHERE s.stxrelid = o.tableoid)
+				FROM orders o
+				WHERE o.id = 1 AND o.status IS NULL`).Scan(&note, &statistics)
+			require.NoError(t, err)
+			require.Equal(t, "keep me", note)
+			require.Equal(t, "orders_later:default,orders_manual:300", statistics)
+		})
+	}
+}
+
 // TestPlanAndApply tests the complete CLI (plan and apply) workflow using test cases
 // from testdata/diff/. This test exercises the full end-to-end CLI commands that
 // users will execute, providing comprehensive validation of the plan and apply workflow.

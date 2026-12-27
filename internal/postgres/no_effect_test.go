@@ -8,9 +8,10 @@ import (
 
 func TestStripNoEffectStatements(t *testing.T) {
 	tests := []struct {
-		name string
-		sql  string
-		want []NoEffectStatement
+		name             string
+		sql              string
+		manageStatistics bool
+		want             []NoEffectStatement
 		// kept lists fragments that must survive; gone lists fragments that must not.
 		kept []string
 		gone []string
@@ -139,6 +140,37 @@ ALTER DATABASE app OWNER TO eval_other;`,
 			gone: []string{"odd;name"},
 		},
 		{
+			name: "statistics statements while statistics are not managed",
+			sql: `CREATE TABLE item (id int, a int, b int);
+ALTER TABLE item ALTER COLUMN a SET STATISTICS 500;
+CREATE STATISTICS item_ab (dependencies) ON a, b FROM item;
+create statistics if not exists public.item_expr on (a + b) from item;
+ALTER STATISTICS item_ab SET STATISTICS 1000;
+COMMENT ON STATISTICS item_ab IS 'a and b move together';
+DROP STATISTICS IF EXISTS item_old;
+COMMENT ON TABLE item IS 'CREATE STATISTICS in a literal';
+CREATE TABLE statistics (id int);`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectStatisticsNotManaged, SQL: `CREATE STATISTICS item_ab (dependencies) ON a, b FROM item`},
+				{Kind: NoEffectStatisticsNotManaged, SQL: `create statistics if not exists public.item_expr on (a + b) from item`},
+				{Kind: NoEffectStatisticsNotManaged, SQL: `ALTER STATISTICS item_ab SET STATISTICS 1000`},
+				{Kind: NoEffectStatisticsNotManaged, SQL: `COMMENT ON STATISTICS item_ab IS`},
+				{Kind: NoEffectStatisticsNotManaged, SQL: `DROP STATISTICS IF EXISTS item_old`},
+			},
+			kept: []string{"ALTER COLUMN a SET STATISTICS 500;", "CREATE STATISTICS in a literal", "CREATE TABLE statistics (id int);"},
+			gone: []string{"item_ab", "item_expr", "item_old"},
+		},
+		{
+			name:             "statistics statements are kept when managed, except OWNER TO",
+			manageStatistics: true,
+			sql: `CREATE STATISTICS item_ab ON a, b FROM item;
+ALTER STATISTICS item_ab SET STATISTICS 1000;
+ALTER STATISTICS item_ab OWNER TO eval_other;`,
+			want: []NoEffectStatement{{Kind: NoEffectOwner, SQL: `ALTER STATISTICS item_ab OWNER TO eval_other`}},
+			kept: []string{"CREATE STATISTICS item_ab ON a, b FROM item;", "SET STATISTICS 1000;"},
+			gone: []string{"eval_other"},
+		},
+		{
 			name: "last statement without a terminator",
 			sql:  "CREATE TABLE item (id int);\nALTER TABLE item OWNER TO eval_other",
 			want: []NoEffectStatement{{Kind: NoEffectOwner, SQL: `ALTER TABLE item OWNER TO eval_other`}},
@@ -148,7 +180,7 @@ ALTER DATABASE app OWNER TO eval_other;`,
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, found := StripNoEffectStatements(tt.sql)
+			got, found := StripNoEffectStatements(tt.sql, tt.manageStatistics)
 			if !reflect.DeepEqual(found, tt.want) {
 				t.Errorf("found = %+v\nwant    %+v", found, tt.want)
 			}

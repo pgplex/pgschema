@@ -1,0 +1,146 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "1d4237fd9cbbcf0089601eef167da94db49ded8379bb7a7238a36297855e2852"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP STATISTICS IF EXISTS orders_dropped;",
+          "type": "table.statistics",
+          "operation": "drop",
+          "path": "public.orders.orders_dropped"
+        },
+        {
+          "sql": "DROP STATISTICS IF EXISTS orders_kinds;",
+          "type": "table.statistics",
+          "operation": "drop",
+          "path": "public.orders.orders_kinds"
+        },
+        {
+          "sql": "DROP STATISTICS IF EXISTS orders_legacy;",
+          "type": "table.statistics",
+          "operation": "drop",
+          "path": "public.orders.orders_legacy"
+        },
+        {
+          "sql": "DROP STATISTICS IF EXISTS orders_targets;",
+          "type": "table.statistics",
+          "operation": "drop",
+          "path": "public.orders.orders_targets"
+        },
+        {
+          "sql": "DROP STATISTICS IF EXISTS orders_total;",
+          "type": "table.statistics",
+          "operation": "drop",
+          "path": "public.orders.orders_total"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS shipments (\n    id integer,\n    origin text,\n    destination text\n);",
+          "type": "table",
+          "operation": "create",
+          "path": "public.shipments"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS shipments_route (dependencies, mcv) ON origin, destination FROM shipments;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.shipments.shipments_route"
+        },
+        {
+          "sql": "ALTER STATISTICS shipments_route SET STATISTICS 1000;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.shipments.shipments_route"
+        },
+        {
+          "sql": "COMMENT ON STATISTICS shipments_route IS 'origin and destination are correlated';",
+          "type": "table.statistics.comment",
+          "operation": "create",
+          "path": "public.shipments.shipments_route"
+        },
+        {
+          "sql": "ALTER TABLE orders DROP COLUMN legacy_code;",
+          "type": "table.column",
+          "operation": "drop",
+          "path": "public.orders.legacy_code"
+        },
+        {
+          "sql": "ALTER TABLE orders DROP COLUMN total;",
+          "type": "table.column",
+          "operation": "drop",
+          "path": "public.orders.total"
+        },
+        {
+          "sql": "ALTER TABLE orders ADD COLUMN total numeric GENERATED ALWAYS AS ((amount * (2)::numeric)) STORED;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.orders.total"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS orders_city_length ON length(city) FROM orders;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.orders.orders_city_length"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS orders_expressions (dependencies) ON lower(city), (zip || region) FROM orders;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.orders.orders_expressions"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS orders_kinds (ndistinct, mcv) ON city, region FROM orders;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.orders.orders_kinds"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS orders_targets ON city, region FROM orders;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.orders.orders_targets"
+        },
+        {
+          "sql": "CREATE STATISTICS IF NOT EXISTS orders_total ON amount, total FROM orders;",
+          "type": "table.statistics",
+          "operation": "create",
+          "path": "public.orders.orders_total"
+        },
+        {
+          "sql": "COMMENT ON STATISTICS orders_comment_added IS 'added comment';",
+          "type": "table.statistics.comment",
+          "operation": "alter",
+          "path": "public.orders.orders_comment_added"
+        },
+        {
+          "sql": "COMMENT ON STATISTICS orders_comment_changed IS 'new comment';",
+          "type": "table.statistics.comment",
+          "operation": "alter",
+          "path": "public.orders.orders_comment_changed"
+        },
+        {
+          "sql": "COMMENT ON STATISTICS orders_comment_removed IS NULL;",
+          "type": "table.statistics.comment",
+          "operation": "alter",
+          "path": "public.orders.orders_comment_removed"
+        },
+        {
+          "sql": "ALTER STATISTICS orders_target_reset SET STATISTICS -1;",
+          "type": "table.statistics",
+          "operation": "alter",
+          "path": "public.orders.orders_target_reset"
+        },
+        {
+          "sql": "ALTER STATISTICS orders_target_set SET STATISTICS 500;",
+          "type": "table.statistics",
+          "operation": "alter",
+          "path": "public.orders.orders_target_set"
+        }
+      ]
+    }
+  ]
+}

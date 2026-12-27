@@ -227,22 +227,24 @@ func mapCodePreservingStrings(text string, fn func(string) string) string {
 	return result.String()
 }
 
-// qualifyShadowedTypeReferences points target-schema qualifiers of the objects
-// the SQL creates whose names a pg_catalog type also has (catalogTypes) at the
-// temporary schema, instead of leaving them for stripSchemaQualifications.
+// qualifyShadowedReferences points target-schema qualifiers of the objects the
+// SQL creates whose names a pg_catalog type or function also has (catalogNames)
+// at the temporary schema, instead of leaving them for stripSchemaQualifications.
 //
 // pg_catalog is implicitly first on every search_path, so stripping public.name
 // down to name would make a parameter declared as the row type of a table
-// called "name" resolve to pg_catalog.name instead (issue #701). The objects
+// called "name" resolve to pg_catalog.name instead (issue #701), and stripping
+// public.lower(city) down to lower(city) would make an expression call
+// pg_catalog.lower instead of a public.lower(text) the SQL creates. The objects
 // all live in the temporary schema, and normalizeSchemaNames maps its name back
 // to the target schema after inspection. Function bodies are left alone.
-func qualifyShadowedTypeReferences(sqlText, schemaName, tempSchema string, catalogTypes map[string]bool) string {
+func qualifyShadowedReferences(sqlText, schemaName, tempSchema string, catalogNames map[string]bool) string {
 	if schemaName == "" || tempSchema == "" || !strings.Contains(sqlText, schemaName) {
 		return sqlText
 	}
 	shadowed := make(map[string]bool)
 	for name := range extractCreatedObjectNames(stripSchemaQualifications(sqlText, schemaName)) {
-		if catalogTypes[name] {
+		if catalogNames[name] {
 			shadowed[name] = true
 		}
 	}
@@ -278,11 +280,12 @@ func qualifyShadowedTypeReferences(sqlText, schemaName, tempSchema string, catal
 	return result.String()
 }
 
-// queryCatalogTypeNames returns the names of the pg_catalog types.
-func queryCatalogTypeNames(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
-	rows, err := conn.QueryContext(ctx, "SELECT typname FROM pg_catalog.pg_type WHERE typnamespace = 'pg_catalog'::regnamespace")
+// queryCatalogNames returns the names of the pg_catalog types and functions.
+func queryCatalogNames(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT typname FROM pg_catalog.pg_type WHERE typnamespace = 'pg_catalog'::regnamespace
+UNION SELECT proname FROM pg_catalog.pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace`)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query pg_catalog types: %w", err)
+		return nil, fmt.Errorf("failed to query pg_catalog types and functions: %w", err)
 	}
 	defer rows.Close()
 	names := make(map[string]bool)

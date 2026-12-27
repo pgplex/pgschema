@@ -80,6 +80,7 @@ func generateCreateViewsSQL(views []*ir.View, targetSchema string, collector *di
 			// Generate index SQL for materialized view indexes - use MaterializedView types
 			generateCreateIndexesSQLWithType(indexList, targetSchema, collector, DiffTypeMaterializedViewIndex, DiffTypeMaterializedViewIndexComment)
 		}
+		generateCreateMaterializedViewStatisticsSQL(view, targetSchema, collector)
 
 		// Create triggers on this view (e.g., INSTEAD OF triggers)
 		if len(view.Triggers) > 0 {
@@ -262,6 +263,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 				}
 				generateCreateIndexesSQLWithType(indexList, targetSchema, collector, DiffTypeMaterializedViewIndex, DiffTypeMaterializedViewIndexComment)
 			}
+			generateCreateMaterializedViewStatisticsSQL(diff.New, targetSchema, collector)
 
 			// Dropping the view also dropped its triggers (e.g., INSTEAD OF
 			// triggers), so recreate the desired-state triggers
@@ -304,6 +306,10 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 		hasIndexChanges := len(diff.AddedIndexes) > 0 || len(diff.DroppedIndexes) > 0 || len(diff.ModifiedIndexes) > 0
 		indexOnlyChange := diff.New.Materialized && hasIndexChanges && definitionsEqual && optionsEqual && !diff.CommentChanged
 
+		// Likewise for statistics on materialized views
+		hasStatisticsChanges := len(diff.AddedStatistics) > 0 || len(diff.DroppedStatistics) > 0 || len(diff.ModifiedStatistics) > 0
+		statisticsOnlyChange := diff.New.Materialized && hasStatisticsChanges && definitionsEqual && optionsEqual && !diff.CommentChanged
+
 		// Check if only triggers changed (for INSTEAD OF triggers on views)
 		hasTriggerChanges := len(diff.AddedTriggers) > 0 || len(diff.DroppedTriggers) > 0 || len(diff.ModifiedTriggers) > 0
 		triggerOnlyChange := hasTriggerChanges && definitionsEqual && optionsEqual && !diff.CommentChanged && !hasIndexChanges
@@ -311,8 +317,8 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 		// Check if only options changed (e.g., security_invoker, security_barrier)
 		optionsOnlyChange := diff.OptionsChanged && definitionsEqual && diff.Old.Materialized == diff.New.Materialized
 
-		// Handle non-structural changes (comment-only, index-only, trigger-only, or options-only)
-		if commentOnlyChange || indexOnlyChange || triggerOnlyChange || optionsOnlyChange {
+		// Handle non-structural changes (comment-only, index-only, statistics-only, trigger-only, or options-only)
+		if commentOnlyChange || indexOnlyChange || statisticsOnlyChange || triggerOnlyChange || optionsOnlyChange {
 			// Generate ALTER VIEW SET/RESET for option changes
 			if diff.OptionsChanged {
 				generateViewOptionChangesSQL(diff, targetSchema, collector)
@@ -365,6 +371,13 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 					DiffTypeMaterializedViewIndexComment,
 					collector,
 				)
+			}
+
+			// Dropped statistics went in the drop phase (see
+			// generateDropStatisticsFromModifiedRelations)
+			if diff.New.Materialized && hasStatisticsChanges {
+				generateCreateStatisticsSQL(diff.AddedStatistics, targetSchema, collector, DiffTypeMaterializedViewStatistics, DiffTypeMaterializedViewStatisticsComment)
+				generateModifyStatisticsSQL(diff.ModifiedStatistics, targetSchema, collector, DiffTypeMaterializedViewStatistics, DiffTypeMaterializedViewStatisticsComment)
 			}
 		} else {
 			// Create the new view (CREATE OR REPLACE works for regular views, materialized views are handled by drop/create cycle)
@@ -421,6 +434,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 				}
 				generateCreateIndexesSQLWithType(indexList, targetSchema, collector, DiffTypeMaterializedViewIndex, DiffTypeMaterializedViewIndexComment)
 			}
+			generateCreateMaterializedViewStatisticsSQL(diff.New, targetSchema, collector)
 		}
 
 		// Neither branch drops the view (CREATE OR REPLACE VIEW keeps existing
@@ -557,6 +571,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 			}
 			generateCreateIndexesSQLWithType(indexList, targetSchema, collector, DiffTypeMaterializedViewIndex, DiffTypeMaterializedViewIndexComment)
 		}
+		generateCreateMaterializedViewStatisticsSQL(depView, targetSchema, collector)
 
 		// Dropping the view also dropped its triggers (e.g., INSTEAD OF
 		// triggers), so recreate the desired-state triggers
@@ -567,6 +582,14 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 			}
 			generateCreateViewTriggersSQL(triggerList, targetSchema, collector)
 		}
+	}
+}
+
+// generateCreateMaterializedViewStatisticsSQL creates the statistics of a
+// materialized view that was just created, or dropped and created again.
+func generateCreateMaterializedViewStatisticsSQL(view *ir.View, targetSchema string, collector *diffCollector) {
+	if view.Materialized {
+		generateCreateStatisticsSQL(sortedStatistics(view.Statistics), targetSchema, collector, DiffTypeMaterializedViewStatistics, DiffTypeMaterializedViewStatisticsComment)
 	}
 }
 

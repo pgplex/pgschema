@@ -1,0 +1,26 @@
+Plan: 2 to modify, 1 to drop.
+
+Summary by type:
+  functions: 1 to drop
+  tables: 1 to modify
+  materialized views: 1 to modify
+
+Functions:
+  - normalize_zip
+
+Tables:
+  ~ addresses
+    - addresses_city_zip (statistics)
+
+Materialized views:
+  ~ address_cities
+    - address_cities_city_zip (statistics)
+
+SQL to be executed:
+--------------------------------------------------
+
+DROP STATISTICS IF EXISTS addresses_city_zip;
+
+DROP STATISTICS IF EXISTS address_cities_city_zip;
+
+DROP FUNCTION IF EXISTS normalize_zip(text);
