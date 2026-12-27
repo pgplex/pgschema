@@ -1412,11 +1412,12 @@ SELECT
         WHEN 'h' THEN 'HASH'
         ELSE 'UNKNOWN'
     END AS partition_strategy,
-    STRING_AGG(quote_ident(a.attname), ', ' ORDER BY array_position(pt.partattrs::int2[], a.attnum)) AS partition_key
+    -- The key can hold expressions, collations and operator classes, so take the part
+    -- between the parentheses of e.g. RANGE (region, lower(name) COLLATE "C")
+    substring(pg_get_partkeydef(c.oid) FROM '^[A-Z]+ \((.*)\)$') AS partition_key
 FROM pg_partitioned_table pt
 JOIN pg_class c ON pt.partrelid = c.oid
 JOIN pg_namespace n ON c.relnamespace = n.oid
-JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum = ANY(pt.partattrs)
 WHERE n.nspname = $1
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend dep
@@ -1427,7 +1428,6 @@ WHERE n.nspname = $1
             AND dep.refobjsubid = 0
             AND dep.deptype = 'e'
     )
-GROUP BY n.nspname, c.relname, pt.partstrat
 ORDER BY n.nspname, c.relname;
 
 -- GetPartitionChildren retrieves partition child tables and their attachment information

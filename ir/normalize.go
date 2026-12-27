@@ -195,6 +195,8 @@ func normalizeTable(table *Table, shadowed map[string]bool) {
 		normalizeColumn(column, table.Schema, shadowed)
 	}
 
+	table.PartitionKey = normalizeDeparsedExpression(table.PartitionKey, table.Schema, shadowed)
+
 	// Normalize policies
 	for _, policy := range table.Policies {
 		normalizePolicy(policy)
