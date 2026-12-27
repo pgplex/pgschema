@@ -19,24 +19,24 @@ import (
 
 // dataLoadSettings returns the statements that the plan database session runs
 // before it loads the schema files, or "" when [data] lists no table. They pin
-// what a literal means, so that an INSERT of the schema files gives the row it
-// gives on the target database, where the row changes run under the same
-// settings (see ir.DataWriteSettings).
+// how the text of a row is read, and nothing that another statement of the
+// schema files depends on (see ir.DataLoadSettings).
 func dataLoadSettings(cfg *ir.DataConfig) string {
 	if cfg == nil || len(cfg.Tables) == 0 {
 		return ""
 	}
-	return ir.DataWriteSettings(false)
+	return ir.DataLoadSettings
 }
 
 // warnUnmanagedRows warns about every table of the desired state that holds
-// rows and is not listed under [data]: the schema files insert into it, and
-// those rows are not part of the plan. schema is the schema of the plan
-// database that the files were loaded into.
+// rows and that [data] does not manage: the schema files give it rows, by an
+// INSERT or by any other statement, and those rows are not part of the plan.
+// The table is not listed, or a "!" entry excludes it. schema is the schema
+// of the plan database that the files were loaded into.
 //
 // It looks only when [data] lists a table. A project that does not manage rows
-// is planned as before: no extra queries, and no warning about INSERTs that
-// were never loaded anywhere but the plan database.
+// is planned as before: no extra queries, and no warning about rows that were
+// never loaded anywhere but the plan database.
 func warnUnmanagedRows(ctx context.Context, w io.Writer, planDB *util.ConnectionConfig, desired *ir.IR, schema string, cfg *ir.DataConfig) error {
 	if cfg == nil || len(cfg.Tables) == 0 {
 		return nil
@@ -83,7 +83,7 @@ func warnUnmanagedRows(ctx context.Context, w io.Writer, planDB *util.Connection
 			return fmt.Errorf("failed to look for rows of table %q in the plan database: %w", table.Name, err)
 		}
 		if hasRows {
-			fmt.Fprintf(w, "Warning: rows for table %q are not managed: the schema files insert rows into it, but it is not listed under [data] tables\n  pgschema plans rows only for the tables listed there; add %q to [data] tables in pgschema.toml, or remove the INSERT\n", table.Name, table.Name)
+			fmt.Fprintf(w, "Warning: rows for table %q are not managed: the schema files give the table rows, and they are not part of the plan\n  pgschema plans rows only for the tables that [data] tables in pgschema.toml selects; change that list to manage these rows\n", table.Name)
 		}
 	}
 	return nil
@@ -98,7 +98,8 @@ func warnUnmanagedRows(ctx context.Context, w io.Writer, planDB *util.Connection
 // it is: a row value written as $$...$$ can come out changed. Every rewrite
 // inside such a block puts in the name of the temporary schema, which carries
 // a timestamp and random digits and so occurs in no real data. A value built
-// from current_schema() holds the name too, and is as wrong.
+// from current_schema() holds the name too, as does one that a trigger or a
+// default takes from the schema it runs in, and is as wrong.
 //
 // Call it before the temporary schema is renamed in the IR: the rename does
 // not touch rows.
@@ -115,7 +116,7 @@ func rejectRowsChangedByLoad(desired *ir.IR, tempSchema string) error {
 				if value == nil || !strings.Contains(*value, tempSchema) {
 					continue
 				}
-				return fmt.Errorf("table %q: the value of column %q in the row with primary key (%s) was changed while loading the schema files: it now names the temporary schema they are loaded into. pgschema rewrites schema names inside a dollar-quoted string ($$...$$) as it does in a function body; write the value as an ordinary string ('...') instead. A value taken from current_schema() names the temporary schema as well and cannot be managed",
+				return fmt.Errorf("table %q: the value of column %q in the row with primary key (%s) was changed while loading the schema files: it names the temporary schema they are loaded into. pgschema rewrites schema names inside a dollar-quoted string ($$...$$) as it does in a function body; write the value as an ordinary string ('...') instead. A value that comes from current_schema(), or from a trigger or a default that records the name of the schema, cannot be managed",
 					table.Name, columns[i].Name, primaryKeyText(table, row))
 			}
 		}
@@ -173,7 +174,7 @@ func validateDataState(current, desired *ir.IR, schema string, cfg *ir.DataConfi
 			continue
 		}
 		if table.KeyFromSequence {
-			return fmt.Errorf("table %q: a row took its primary key from a sequence: an INSERT in the schema files leaves out a serial or identity key column, and the value it then gets can differ from one plan to the next. Give every row its primary key in the INSERT (pgschema only sees that the sequence was used, which a setval() in the schema files causes too)", name)
+			return fmt.Errorf("table %q: a row took its primary key from a sequence: an INSERT in the schema files leaves out a serial or identity key column, and the value it then gets can differ from one plan to the next. Give every row its primary key in the INSERT (pgschema only sees that the sequence was used, which another table that uses the sequence, a failed INSERT or a setval() causes too)", name)
 		}
 		currentTable, ok := currentTables[name]
 		if !ok {

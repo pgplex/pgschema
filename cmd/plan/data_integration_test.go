@@ -255,6 +255,15 @@ INSERT INTO color (name) VALUES ('red');`,
 			want:          []string{`table "color"`, `took its primary key from a sequence`},
 		},
 		{
+			// The check looks at the sequence, not at the rows: it cannot tell
+			// which table drew from it. The message says so.
+			name: "serial key given, and another table draws from the sequence",
+			desired: `CREATE TABLE color (id serial PRIMARY KEY, name text); INSERT INTO color VALUES (1, 'red');
+CREATE TABLE color_copy (LIKE color INCLUDING DEFAULTS); INSERT INTO color_copy (name) VALUES ('red');`,
+			projectConfig: colorListed,
+			want:          []string{`table "color"`, `took its primary key from a sequence`, `another table that uses the sequence, a failed INSERT or a setval()`},
+		},
+		{
 			name:    "primary key columns differ",
 			target:  countryTable + countryRows,
 			desired: `CREATE TABLE country (code text, name text PRIMARY KEY);` + countryRows,
@@ -296,6 +305,14 @@ INSERT INTO color (name) VALUES ('red');`,
 			target:  countryTable + countryRows + `CREATE SCHEMA archive; CREATE TABLE archive.old_country () INHERITS (country);`,
 			desired: countryTable + countryRows,
 			want:    []string{`table "country" has INHERITS children`, `"archive"."old_country"`},
+		},
+		{
+			// A table of the schema files with the name of the child is another
+			// table: it is not the child, and the plan does not detach the child.
+			name:    "INHERITS child in another schema, named like a table of the schema files",
+			target:  countryTable + countryRows + `CREATE SCHEMA archive; CREATE TABLE archive.city () INHERITS (country);`,
+			desired: countryTable + countryRows + `CREATE TABLE city (id integer PRIMARY KEY);`,
+			want:    []string{`table "country" has INHERITS children`, `"archive"."city"`},
 		},
 		{
 			name:    "INHERITS child the schema files do not have",
@@ -404,6 +421,20 @@ func TestPlan_AcceptsDesiredRows(t *testing.T) {
 			wantSQL: "ALTER TABLE country ADD COLUMN region text NOT NULL;",
 		},
 		{
+			name:    "new nullable column",
+			target:  countryTable + countryRows,
+			desired: `CREATE TABLE country (code text PRIMARY KEY, name text, region text); INSERT INTO country VALUES ('AU', 'Australia', 'Oceania'), ('NZ', 'New Zealand', NULL);`,
+			wantSQL: "ALTER TABLE country ADD COLUMN region text;",
+		},
+		{
+			// An identity column is NOT NULL and has no default, and PostgreSQL
+			// fills it in for the rows the table has.
+			name:    "new identity column",
+			target:  countryTable + countryRows,
+			desired: `CREATE TABLE country (code text PRIMARY KEY, name text, position integer GENERATED ALWAYS AS IDENTITY); INSERT INTO country (code, name) VALUES ('AU', 'Australia'), ('NZ', 'New Zealand');`,
+			wantSQL: "ALTER TABLE country ADD COLUMN position integer GENERATED ALWAYS AS IDENTITY",
+		},
+		{
 			name:    "new NOT NULL generated column",
 			target:  countryTable + countryRows,
 			desired: `CREATE TABLE country (code text PRIMARY KEY, name text, code_lower text NOT NULL GENERATED ALWAYS AS (lower(code)) STORED);` + countryRows,
@@ -474,6 +505,7 @@ func TestPlan_RejectsRowValueChangedWhileLoading(t *testing.T) {
 		require.ErrorContains(t, err, `primary key (2)`)
 		require.ErrorContains(t, err, `was changed while loading`)
 		require.ErrorContains(t, err, `write the value as an ordinary string`)
+		require.ErrorContains(t, err, `a trigger or a default that records the name of the schema`)
 	}
 	values := map[string]string{
 		"schema of privileges":      `$$Lists the tables in schema public.$$`,
@@ -487,6 +519,17 @@ func TestPlan_RejectsRowValueChangedWhileLoading(t *testing.T) {
 			requireChanged(t, err)
 		})
 	}
+	t.Run("value from a trigger", func(t *testing.T) {
+		_, err := planWithDataConfig(t, ``, noteTable+`
+CREATE FUNCTION stamp_schema() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.id = 2 THEN NEW.body := TG_TABLE_SCHEMA; END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER note_stamp_schema BEFORE INSERT ON note FOR EACH ROW EXECUTE FUNCTION stamp_schema();
+INSERT INTO note VALUES (1, 'fine'), (2, 'stamped');`, noteListed)
+		requireChanged(t, err)
+	})
 	t.Run("embedded plan database", func(t *testing.T) {
 		_, err := planWithEmbeddedPlanDatabase(t, ``, noteTable+`INSERT INTO note VALUES (1, 'fine'), (2, `+values["schema of privileges"]+`);`, noteListed)
 		requireChanged(t, err)
@@ -554,19 +597,24 @@ INSERT INTO public.note VALUES
 	}
 }
 
-// The session that loads the schema files pins the settings that decide what
-// a literal means, so a row is the same whatever the plan database defaults
-// to, and the same as on the target, where apply pins them too.
+// The session that loads the schema files pins the settings that decide how
+// the text of a row is read where no setting of a default configuration
+// would read it otherwise: a row is then the same whatever the plan database
+// defaults to. The settings that only decide how a value is printed are left
+// alone, and the text printed under them reads back the same under any.
 func TestLoadDesiredState_PinsWhatLiteralsMean(t *testing.T) {
 	const sampleSQL = `
-CREATE TABLE sample (id integer PRIMARY KEY, tags text[], day date, amount money, at timestamptz, path text);
-INSERT INTO sample VALUES (1, '{a,NULL}', '01/02/2024', '12,50', '2024-03-10 12:00:00', 'C:\\temp');
+CREATE TABLE sample (id integer PRIMARY KEY, tags text[], amount money, path text, at timestamptz, day date, span interval);
+INSERT INTO sample VALUES (1, '{a,NULL}', '12,50', 'C:\\temp', '2024-03-10 12:00:00+00', '2024-01-02', '-1 days +04:00:00');
 `
-	// Under array_nulls = off the second element is the string NULL, under
-	// DateStyle DMY the date is 1 February, where the decimal separator of
-	// money is a comma the amount is 12.50, in Tokyo noon is 03:00 UTC, and
+	// Pinned: under array_nulls = off the second element is the string NULL,
+	// where the decimal separator of money is a comma the amount is 12.50, and
 	// under standard_conforming_strings = off two backslashes are one.
-	want := [][]any{{"1", "{a,NULL}", "2024-01-02", "$1,250.00", "2024-03-10 12:00:00+00", `C:\\temp`}}
+	// Not pinned, and the same all the same: a time with its zone, a date
+	// with the year first and an interval with its signs, which is how the
+	// rows of a database are printed. Without the + the hours would be
+	// negative too under IntervalStyle sql_standard.
+	want := [][]any{{"1", "{a,NULL}", "$1,250.00", `C:\\temp`, "2024-03-10 12:00:00+00", "2024-01-02", "-1 days +04:00:00"}}
 	const probe = `DO $$ BEGIN
     IF current_setting('array_nulls') <> 'off' OR current_setting('DateStyle') <> 'German, DMY' THEN
         RAISE EXCEPTION 'the changed defaults are not in effect';
@@ -574,7 +622,7 @@ INSERT INTO sample VALUES (1, '{a,NULL}', '01/02/2024', '12,50', '2024-03-10 12:
 END $$;`
 
 	defaults := func(t *testing.T, conn *sql.DB) []string {
-		settings := []string{"array_nulls = off", "DateStyle = 'German, DMY'"}
+		settings := []string{"array_nulls = off", "DateStyle = 'German, DMY'", "TimeZone = 'Asia/Tokyo'", "IntervalStyle = 'sql_standard'"}
 		// Which locales exist depends on the machine.
 		if locale := commaDecimalMonetaryLocale(t, conn); locale != "" {
 			t.Logf("lc_monetary = %s", locale)
@@ -596,7 +644,7 @@ END $$;`
 	t.Run("external plan database", func(t *testing.T) {
 		config := dataPlanConfig(t, "public", ``, ``, ``)
 		planDB := usePlanDatabase(t, config)
-		settings := append(defaults(t, planDB), "TimeZone = 'Asia/Tokyo'")
+		settings := defaults(t, planDB)
 		// PostgreSQL 19 has the setting but accepts no value other than on.
 		var versionNum int
 		require.NoError(t, planDB.QueryRow("SELECT current_setting('server_version_num')::integer").Scan(&versionNum))
@@ -640,6 +688,85 @@ END $$;`
 	})
 }
 
+// A literal the pins do not cover is read by the settings of the database it
+// is loaded into, in a statement that creates a table as in one that inserts
+// a row. Listing a table under [data] therefore changes nothing about the
+// plan of another: the defaults and the constraint below mean in the plan
+// database what they mean in the target, which is configured the same way.
+func TestPlan_DataTableLeavesLiteralsOfOtherStatementsAlone(t *testing.T) {
+	const configure = `
+DO $$ BEGIN
+    EXECUTE format('ALTER DATABASE %I SET TimeZone = %L', current_database(), 'America/New_York');
+    EXECUTE format('ALTER DATABASE %I SET DateStyle = %L', current_database(), 'ISO, DMY');
+END $$;
+SET TimeZone = 'America/New_York';
+SET DateStyle = 'ISO, DMY';
+`
+	const event = `
+CREATE TABLE event (id integer PRIMARY KEY, at timestamptz DEFAULT '2024-01-01 00:00:00',
+    day date DEFAULT '01/02/2024',
+    CONSTRAINT recent CHECK (at > '2020-06-01 00:00:00'::timestamptz));
+`
+	for name, projectConfig := range map[string]string{
+		"no [data] table":   ``,
+		"country is listed": countryListed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := dataPlanConfig(t, "public", configure+countryTable+countryRows+event, countryTable+countryRows+event, projectConfig)
+			planDB := usePlanDatabase(t, config)
+			_, err := planDB.Exec(configure)
+			require.NoError(t, err)
+
+			migration, err := generateDataPlan(t, config)
+			require.NoError(t, err)
+			require.Empty(t, migration.ToSQL(plan.SQLFormatRaw))
+			require.False(t, migration.HasAnyChanges())
+		})
+	}
+}
+
+// Row-level security is left as the plan database has it while the schema
+// files are loaded. Turned off, as it is where rows are read, it would make
+// every statement fail that touches a table whose policies apply to the plan
+// user, and such a table need not be listed under [data].
+func TestPlan_DataTableLeavesRowSecurityAloneWhileLoading(t *testing.T) {
+	const secret = `
+CREATE TABLE secret (id integer PRIMARY KEY, body text);
+ALTER TABLE secret ENABLE ROW LEVEL SECURITY;
+ALTER TABLE secret FORCE ROW LEVEL SECURITY;
+CREATE POLICY everything ON secret USING (true) WITH CHECK (true);
+INSERT INTO secret VALUES (1, 'x');
+CREATE MATERIALIZED VIEW secret_copy AS SELECT id, body FROM secret;
+`
+	for name, projectConfig := range map[string]string{
+		"no [data] table":   ``,
+		"country is listed": countryListed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			captureWarnings(t)
+			config := dataPlanConfig(t, "public", ``, countryTable+countryRows+secret, projectConfig)
+			planDB := usePlanDatabase(t, config)
+			// The policies of a table apply to its owner under FORCE, unless
+			// the owner is a superuser or has BYPASSRLS.
+			const planner, plannerPassword = "pgschema_test_plain_planner", "plain_planner_password"
+			_, err := planDB.Exec(fmt.Sprintf(`
+DO $$ BEGIN
+    CREATE ROLE %[1]s LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '%[2]s';
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+GRANT ALL ON DATABASE %[3]s TO %[1]s;`, planner, plannerPassword, ir.QuoteIdentifier(config.PlanDBDatabase)))
+			if err != nil {
+				t.Skipf("Skipping: cannot create a plan user that is subject to row-level security: %v", err)
+			}
+			config.PlanDBUser, config.PlanDBPassword = planner, plannerPassword
+
+			migration, err := generateDataPlan(t, config)
+			require.NoError(t, err)
+			require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "CREATE TABLE IF NOT EXISTS secret")
+		})
+	}
+}
+
 // commaDecimalMonetaryLocale returns a locale of the server's machine under
 // which the money literal 12,50 is 12.50, or "" when there is none. Under C
 // the comma separates thousands and the literal is 1250.
@@ -667,7 +794,7 @@ func TestDataLoadSettings(t *testing.T) {
 	require.Empty(t, dataLoadSettings(nil))
 	require.Empty(t, dataLoadSettings(&ir.DataConfig{}))
 	require.Empty(t, dataLoadSettings(&ir.DataConfig{IgnoreColumns: []string{"updated_at"}}))
-	require.Equal(t, ir.DataWriteSettings(false), dataLoadSettings(&ir.DataConfig{Tables: []string{"country"}}))
+	require.Equal(t, ir.DataLoadSettings, dataLoadSettings(&ir.DataConfig{Tables: []string{"country"}}))
 	require.NotEmpty(t, dataLoadSettings(&ir.DataConfig{Tables: []string{"country"}}))
 }
 
@@ -697,6 +824,29 @@ INSERT INTO derived VALUES (1);
 	}
 	require.Equal(t, 4, strings.Count(out, "Warning: "), "one warning for each table that holds rows:\n%s", out)
 	require.Contains(t, out, "[data] tables")
+}
+
+// The warning holds for a table that a "!" entry excludes, which is not to be
+// added to the list but to be let into it, and for a table that got its rows
+// from another statement than INSERT.
+func TestPlan_RowWarningIsTrueOfExcludedAndCopiedTables(t *testing.T) {
+	warnings := captureWarnings(t)
+	_, err := planWithDataConfig(t, ``, `
+CREATE TABLE ref_a (id integer PRIMARY KEY);
+INSERT INTO ref_a VALUES (1);
+CREATE TABLE ref_b (id integer PRIMARY KEY);
+INSERT INTO ref_b VALUES (1);
+CREATE TABLE copy AS SELECT id FROM ref_b;
+`, "[data]\ntables = ['ref_*', '!ref_a']\n")
+	require.NoError(t, err)
+
+	out := warnings.String()
+	require.Contains(t, out, `Warning: rows for table "ref_a" are not managed: the schema files give the table rows, and they are not part of the plan`)
+	require.Contains(t, out, `Warning: rows for table "copy" are not managed`)
+	require.Equal(t, 2, strings.Count(out, "Warning: "), out)
+	require.NotContains(t, out, "add ")
+	require.NotContains(t, out, "insert")
+	require.NotContains(t, out, "INSERT")
 }
 
 // Without a listed table nothing is managed, and plan does not go looking

@@ -177,24 +177,34 @@ func (t *Table) PrimaryKeyColumns() []string {
 	return nil
 }
 
-// dataReadSettings are the settings that change how a value is printed as text,
-// each with the value it is pinned to. See DataSessionSettings.
-var dataReadSettings = []string{
-	"row_security = off",
+// The settings that rows depend on, each written once with the value it is
+// pinned to. The three lists below are made of these slices.
+
+// dataTextSettings decide both how a value is printed as text and how that
+// text is read back.
+var dataTextSettings = []string{
 	"client_encoding = 'UTF8'",
+	"lc_monetary = 'C'",
+}
+
+// dataOutputSettings decide how a value is printed as text. row_security is
+// among them because it decides which rows there are to print, or to change.
+// Text printed under these settings reads back as the same value under any
+// other: a time carries its zone, a date starts with the year, an interval
+// has a sign wherever one is needed.
+var dataOutputSettings = []string{
+	"row_security = off",
 	"TimeZone = 'UTC'",
 	"DateStyle = 'ISO, MDY'",
 	"IntervalStyle = 'postgres'",
 	"bytea_output = 'hex'",
 	"extra_float_digits = 3",
-	"lc_monetary = 'C'",
 }
 
-// dataWriteOnlySettings are the settings that change what a literal means and
-// are not among dataReadSettings: whether an xml value is a document or
-// content, and whether NULL in an array literal is a NULL element or the
-// string. See DataWriteSettings.
-var dataWriteOnlySettings = []string{
+// dataInputSettings decide how text is read and not how a value is printed:
+// whether an xml value is a document or content, and whether NULL in an array
+// literal is a NULL element or the string.
+var dataInputSettings = []string{
 	"xmloption = content",
 	"array_nulls = on",
 }
@@ -203,7 +213,8 @@ var dataWriteOnlySettings = []string{
 // server has it; %t says whether for the transaction only. PostgreSQL 19
 // accepts no other value, and a later version may drop the setting, where a
 // plain SET would fail. Under off, a backslash in an ordinary string literal
-// is an escape, and '\\' is one backslash and not two.
+// is an escape, and '\\' is one backslash and not two. It belongs with
+// dataInputSettings.
 const standardConformingStrings = `SELECT pg_catalog.set_config('standard_conforming_strings', 'on', %t) ` +
 	`WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_settings WHERE name = 'standard_conforming_strings')`
 
@@ -221,35 +232,48 @@ const standardConformingStrings = `SELECT pg_catalog.set_config('standard_confor
 // read through that cast.
 //
 // Run it inside a transaction: SET LOCAL lasts until the transaction ends.
-var DataSessionSettings = setStatements("SET LOCAL", dataReadSettings)
+var DataSessionSettings = setStatements("SET LOCAL", dataTextSettings, dataOutputSettings)
 
-// DataWriteSettings returns the statements that pin the settings that change
-// what a literal means, so that a row written in the schema files is the same
-// row in the plan database and in the target database, whatever either one is
-// configured to: '12,50' is a different amount of money under another
-// lc_monetary, and '{a,NULL}' a different array under array_nulls = off. They
-// are the settings of DataSessionSettings, most of which decide how a literal
-// is read as much as how a value is printed, and dataWriteOnlySettings.
+// DataLoadSettings pins, for the session that loads the schema files into the
+// plan database, the settings that decide how the text of a row is read back:
+// '12,50' is a different amount of money under another lc_monetary, and
+// '{a,NULL}' a different array under array_nulls = off. With them a row that
+// dump wrote is the same row in any plan database.
 //
-// With local they are set for the current transaction, which is the form for
-// the transaction that applies row changes. Without, they are set for the
-// session, as plan does before it loads the schema files into the plan
-// database; there they cover every statement of the files, not only the
-// INSERTs.
-func DataWriteSettings(local bool) string {
-	set := "SET"
-	if local {
-		set = "SET LOCAL"
-	}
-	settings := append(slices.Clone(dataReadSettings), dataWriteOnlySettings...)
-	return setStatements(set, settings) + ";\n" + fmt.Sprintf(standardConformingStrings, local)
-}
+// It is the shorter list on purpose. The session runs every statement of the
+// schema files, and a table that is not listed under [data] must come out as
+// it does without [data]. So nothing is pinned that an ordinary statement
+// depends on under a default configuration: under a pinned TimeZone or
+// DateStyle the literal of a column default or of a CHECK constraint would
+// mean something else than it does in the target database, and the plan would
+// change it; under row_security = off a statement that touches a table whose
+// policies apply to the plan user would fail. Nor do rows need those: text
+// printed under dataOutputSettings reads back the same under any setting of
+// them.
+//
+// A literal the pins do not cover, such as a timestamptz without a zone or
+// the date '01/02/2024', is therefore read by the plan database's own
+// settings, in an INSERT like in the CREATE TABLE next to it.
+var DataLoadSettings = setStatements("SET", dataTextSettings, dataInputSettings) +
+	";\n" + fmt.Sprintf(standardConformingStrings, false)
+
+// DataWriteSettings pins every setting for the transaction that changes the
+// rows of the target database: those of DataLoadSettings, under which the
+// text of the plan is read as it was in the plan database, and those of
+// DataSessionSettings. Of the latter row_security = off is the one that
+// matters: an UPDATE or DELETE would otherwise skip the rows that a policy
+// hides, without a word. The others are pinned so that the transaction reads
+// the rows it checks as plan read them.
+//
+// Run it inside a transaction: SET LOCAL lasts until the transaction ends.
+var DataWriteSettings = setStatements("SET LOCAL", dataTextSettings, dataOutputSettings, dataInputSettings) +
+	";\n" + fmt.Sprintf(standardConformingStrings, true)
 
 // setStatements returns one statement for each setting, separated by ";".
-func setStatements(set string, settings []string) string {
-	statements := make([]string, len(settings))
-	for i, setting := range settings {
-		statements[i] = set + " " + setting
+func setStatements(set string, settings ...[]string) string {
+	var statements []string
+	for _, setting := range slices.Concat(settings...) {
+		statements = append(statements, set+" "+setting)
 	}
 	return strings.Join(statements, ";\n")
 }

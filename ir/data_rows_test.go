@@ -457,48 +457,61 @@ func TestValidateDataTables_TypeContainingItself(t *testing.T) {
 	}
 }
 
-// The settings are written once and used in two places: for the session that
-// loads the schema files into the plan database, and for the transaction that
-// applies row changes.
-func TestDataWriteSettings(t *testing.T) {
-	session := DataWriteSettings(false)
-	local := DataWriteSettings(true)
-	contains := func(name, statements, want string) {
-		t.Helper()
-		if !strings.Contains(statements, want) {
-			t.Errorf("%s does not contain %q:\n%s", name, want, statements)
-		}
-	}
-
-	for _, setting := range []string{
-		"lc_monetary = 'C'",
-		"xmloption = content",
-		"array_nulls = on",
-		"row_security = off",
-		"client_encoding = 'UTF8'",
-		"TimeZone = 'UTC'",
-		"DateStyle = 'ISO, MDY'",
-		"IntervalStyle = 'postgres'",
-		"bytea_output = 'hex'",
-		"extra_float_digits = 3",
+// Each setting is written once. The three lists are made of them: what a read
+// of rows pins, what the load of the schema files pins, and what the
+// transaction that changes rows pins, which is all of it.
+func TestDataSettings(t *testing.T) {
+	type lists struct{ read, load, write bool }
+	for setting, want := range map[string]lists{
+		// How the text that dump writes is read back, where nothing else in
+		// the schema files depends on the setting.
+		"client_encoding = 'UTF8'": {read: true, load: true, write: true},
+		"lc_monetary = 'C'":        {read: true, load: true, write: true},
+		"xmloption = content":      {load: true, write: true},
+		"array_nulls = on":         {load: true, write: true},
+		// How a value is printed, and what a literal in a CREATE TABLE means
+		// too: left to the plan database while the schema files are loaded.
+		"row_security = off":         {read: true, write: true},
+		"TimeZone = 'UTC'":           {read: true, write: true},
+		"DateStyle = 'ISO, MDY'":     {read: true, write: true},
+		"IntervalStyle = 'postgres'": {read: true, write: true},
+		"bytea_output = 'hex'":       {read: true, write: true},
+		"extra_float_digits = 3":     {read: true, write: true},
 	} {
-		contains("DataWriteSettings(false)", session, "SET "+setting)
-		contains("DataWriteSettings(true)", local, "SET LOCAL "+setting)
-		// Rows are written under everything they are read under.
-		if !strings.HasPrefix(setting, "xmloption") && !strings.HasPrefix(setting, "array_nulls") {
-			contains("DataSessionSettings", DataSessionSettings, "SET LOCAL "+setting)
+		name := strings.Fields(setting)[0]
+		for _, list := range []struct {
+			name, statements, statement string
+			want                        bool
+		}{
+			{"DataSessionSettings", DataSessionSettings, "SET LOCAL " + setting, want.read},
+			{"DataLoadSettings", DataLoadSettings, "SET " + setting, want.load},
+			{"DataWriteSettings", DataWriteSettings, "SET LOCAL " + setting, want.write},
+		} {
+			if list.want && !strings.Contains(list.statements, list.statement) {
+				t.Errorf("%s does not contain %q:\n%s", list.name, list.statement, list.statements)
+			}
+			if !list.want && strings.Contains(list.statements, name) {
+				t.Errorf("%s sets %s:\n%s", list.name, name, list.statements)
+			}
 		}
 	}
-	if strings.Contains(session, "SET LOCAL") {
-		t.Errorf("DataWriteSettings(false) sets a setting for one transaction only:\n%s", session)
-	}
-	if strings.Contains(DataSessionSettings, "array_nulls") {
-		t.Errorf("DataSessionSettings pins a setting that only matters when writing:\n%s", DataSessionSettings)
+	if strings.Contains(DataLoadSettings, "SET LOCAL") {
+		t.Errorf("DataLoadSettings sets a setting for one transaction only:\n%s", DataLoadSettings)
 	}
 
 	// PostgreSQL 19 accepts no value but on, and a later version may drop the
-	// setting: it is set only where it exists.
-	contains("DataWriteSettings(false)", session, "set_config('standard_conforming_strings', 'on', false)")
-	contains("DataWriteSettings(true)", local, "set_config('standard_conforming_strings', 'on', true)")
-	contains("DataWriteSettings(false)", session, "pg_settings")
+	// setting: it is set only where it exists, and where a literal is read.
+	for _, list := range []struct {
+		name, statements, want string
+	}{
+		{"DataLoadSettings", DataLoadSettings, "set_config('standard_conforming_strings', 'on', false) WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_settings"},
+		{"DataWriteSettings", DataWriteSettings, "set_config('standard_conforming_strings', 'on', true) WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_settings"},
+	} {
+		if !strings.Contains(list.statements, list.want) {
+			t.Errorf("%s does not contain %q:\n%s", list.name, list.want, list.statements)
+		}
+	}
+	if strings.Contains(DataSessionSettings, "standard_conforming_strings") {
+		t.Errorf("DataSessionSettings sets standard_conforming_strings:\n%s", DataSessionSettings)
+	}
 }

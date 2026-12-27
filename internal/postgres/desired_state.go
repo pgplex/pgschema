@@ -35,9 +35,9 @@ type DesiredStateProvider interface {
 	// For external database: creates temporary schema with timestamp suffix
 	//
 	// sessionSettings holds statements that run in the session of the desired
-	// state SQL just before it, such as ir.DataWriteSettings, which pins what
-	// the literals of INSERT statements mean. Empty leaves the session as the
-	// plan database configures it.
+	// state SQL just before it, such as ir.DataLoadSettings, which pins how
+	// the text of a row is read. Empty leaves the session as the plan database
+	// configures it.
 	ApplySchema(ctx context.Context, schema string, sql string, sessionSettings string) error
 
 	// Stop performs cleanup.
