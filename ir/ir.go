@@ -128,7 +128,9 @@ type Table struct {
 	// DataManaged is true when the table is listed under [data] in
 	// pgschema.toml, so its rows are part of the schema. Set by the inspector,
 	// like the two fields below; all three are inspection state, excluded from
-	// serialization and so from plan files and fingerprints.
+	// serialization and so from plan files. They take part in fingerprints
+	// all the same: a fingerprint hashes the rows of every DataManaged table
+	// next to the serialized schema (see internal/fingerprint).
 	DataManaged bool `json:"-"`
 	// IgnoredDataColumns names the columns of this table that [data]
 	// ignore_columns says to leave alone, in position order. They are not part

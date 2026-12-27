@@ -946,6 +946,149 @@ func TestApplyCommand_FingerprintMismatch(t *testing.T) {
 	t.Log("Fingerprint validation successfully prevented applying outdated plan to modified database")
 }
 
+// TestApplyCommand_FingerprintMismatchOnRows applies a plan file after the
+// rows of a table listed under [data] changed. The plan shows each row it
+// changes with the values it read, so a row that is no longer what the plan
+// read makes the plan stale like a changed schema does: apply must stop on
+// the fingerprint, before it writes anything.
+func TestApplyCommand_FingerprintMismatchOnRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	embeddedPG := testutil.SetupPostgres(t)
+	defer embeddedPG.Stop()
+	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
+	defer conn.Close()
+
+	const (
+		listed       = "[data]\ntables = ['country']\n"
+		ignoringNote = "[data]\ntables = ['country']\nignore_columns = ['note']\n"
+	)
+	// What the plan below leaves when it is applied to a database nobody touched.
+	applied := []string{"AU=Australia/n", "FR=France/n", "NZ=Aotearoa New Zealand/n"}
+
+	tests := []struct {
+		name string
+		// planConfig and applyConfig are the pgschema.toml of plan and of apply.
+		planConfig, applyConfig string
+		// mutate runs on another connection between plan and apply.
+		mutate string
+		// wantError is empty when apply must succeed. Otherwise the error has
+		// to contain it, and the rows must be the ones mutate left.
+		wantError string
+		wantRows  []string
+	}{
+		{
+			name:       "a row the plan changes was changed and a row was added",
+			planConfig: listed, applyConfig: listed,
+			mutate: `UPDATE country SET name = 'Changed By Someone Else', note = 'edited after plan' WHERE code = 'NZ';
+				INSERT INTO country VALUES ('DE', 'Germany', 'added after plan');`,
+			wantError: "schema fingerprint mismatch",
+			wantRows:  []string{"AU=Australia/n", "CI=Ivory Coast/n", "DE=Germany/added after plan", "NZ=Changed By Someone Else/edited after plan"},
+		},
+		{
+			name:       "only a row the plan leaves alone was changed",
+			planConfig: listed, applyConfig: listed,
+			mutate:    `UPDATE country SET note = 'edited after plan' WHERE code = 'AU';`,
+			wantError: "schema fingerprint mismatch",
+			wantRows:  []string{"AU=Australia/edited after plan", "CI=Ivory Coast/n", "NZ=New Zealand/n"},
+		},
+		{
+			name:       "nothing was changed",
+			planConfig: listed, applyConfig: listed,
+			wantRows: applied,
+		},
+		{
+			name:       "only an ignored column was changed",
+			planConfig: ignoringNote, applyConfig: ignoringNote,
+			mutate:   `UPDATE country SET note = 'edited after plan' WHERE code IN ('AU', 'NZ');`,
+			wantRows: []string{"AU=Australia/edited after plan", "FR=France/", "NZ=Aotearoa New Zealand/edited after plan"},
+		},
+		{
+			name:       "apply runs without the [data] table of the plan",
+			planConfig: listed, applyConfig: "",
+			wantError: "the configuration that apply loaded lists no table under [data]",
+			wantRows:  []string{"AU=Australia/n", "CI=Ivory Coast/n", "NZ=New Zealand/n"},
+		},
+		{
+			name:       "apply runs with another ignore_columns than the plan",
+			planConfig: listed, applyConfig: ignoringNote,
+			wantError: "or when [data] is not what it was for the plan",
+			wantRows:  []string{"AU=Australia/n", "CI=Ivory Coast/n", "NZ=New Zealand/n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := conn.Exec(`
+				DROP TABLE IF EXISTS country;
+				CREATE TABLE country (code text PRIMARY KEY, name text, note text);
+				INSERT INTO country VALUES ('NZ', 'New Zealand', 'n'), ('CI', 'Ivory Coast', 'n'), ('AU', 'Australia', 'n');
+			`)
+			require.NoError(t, err)
+
+			tmpDir := t.TempDir()
+			schemaFile := filepath.Join(tmpDir, "schema.sql")
+			require.NoError(t, os.WriteFile(schemaFile, []byte(`
+				CREATE TABLE country (code text PRIMARY KEY, name text, note text);
+				INSERT INTO country VALUES ('NZ', 'Aotearoa New Zealand', 'n'), ('FR', 'France', 'n'), ('AU', 'Australia', 'n');
+			`), 0644))
+			planConfigFile := filepath.Join(tmpDir, "plan.toml")
+			require.NoError(t, os.WriteFile(planConfigFile, []byte(tt.planConfig), 0644))
+			applyConfigFile := filepath.Join(tmpDir, "apply.toml")
+			require.NoError(t, os.WriteFile(applyConfigFile, []byte(tt.applyConfig), 0644))
+
+			generatedPlan, err := planCmd.GeneratePlan(&planCmd.PlanConfig{
+				Host: host, Port: port, DB: dbname, User: user, Password: password,
+				Schema: "public", File: schemaFile, ConfigFile: planConfigFile, ApplicationName: "pgschema-test",
+			}, sharedEmbeddedPG)
+			require.NoError(t, err, "should generate plan")
+			require.Contains(t, generatedPlan.HumanColored(false), "  rows: 1 to add, 1 to modify, 1 to drop\n")
+
+			// Through a plan file, as apply --plan reads it.
+			planJSON, err := generatedPlan.ToJSON()
+			require.NoError(t, err)
+			planFile := filepath.Join(tmpDir, "plan.json")
+			require.NoError(t, os.WriteFile(planFile, []byte(planJSON), 0644))
+			planData, err := os.ReadFile(planFile)
+			require.NoError(t, err)
+			loadedPlan, err := plan.FromJSON(planData)
+			require.NoError(t, err, "should load plan from JSON")
+
+			if tt.mutate != "" {
+				_, err = conn.Exec(tt.mutate)
+				require.NoError(t, err)
+			}
+
+			err = ApplyMigration(&ApplyConfig{
+				Host: host, Port: port, DB: dbname, User: user, Password: password,
+				Schema: "public", Plan: loadedPlan, ConfigFile: applyConfigFile,
+				AutoApprove: true, NoColor: true, Quiet: true, ApplicationName: "pgschema-test",
+			}, nil)
+			if tt.wantError == "" {
+				require.NoError(t, err, "apply from the plan file should succeed")
+			} else {
+				require.Error(t, err, "apply must stop: the rows are not the ones the plan read")
+				require.Contains(t, err.Error(), "schema fingerprint mismatch")
+				require.Contains(t, err.Error(), tt.wantError)
+				t.Logf("apply stopped with:\n%v", err)
+			}
+
+			rows, err := conn.Query("SELECT code || '=' || name || '/' || coalesce(note, '') FROM country ORDER BY code")
+			require.NoError(t, err)
+			defer rows.Close()
+			var countries []string
+			for rows.Next() {
+				var country string
+				require.NoError(t, rows.Scan(&country))
+				countries = append(countries, country)
+			}
+			require.NoError(t, rows.Err())
+			require.Equal(t, tt.wantRows, countries)
+		})
+	}
+}
+
 // TestApplyCommand_WaitDirective verifies that wait directives work correctly
 // with concurrent index creation and provide progress monitoring.
 func TestApplyCommand_WaitDirective(t *testing.T) {

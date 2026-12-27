@@ -449,10 +449,34 @@ func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.Connection
 
 	// Compare with expected fingerprint
 	if err := fingerprint.Compare(migrationPlan.SourceFingerprint, currentFingerprint); err != nil {
-		return fmt.Errorf("%w\n\nTo resolve this issue:\n1. Regenerate the plan with current database state: pgschema plan ...\n2. Review the new plan to ensure it's still correct\n3. Apply the new plan: pgschema apply ...", err)
+		return fmt.Errorf("%w%s\n\nTo resolve this issue:\n1. Regenerate the plan with current database state: pgschema plan ...\n2. Review the new plan to ensure it's still correct\n3. Apply the new plan: pgschema apply ...", err, fingerprintRowsNote(migrationPlan, projectConfig.Data))
 	}
 
 	return nil
+}
+
+// fingerprintRowsNote says, under a fingerprint that differs, what the rows of
+// the tables listed under [data] have to do with it: the message calls it a
+// schema fingerprint, and the schema may be just what it was. It returns ""
+// when neither this run nor the plan has to do with rows.
+func fingerprintRowsNote(migrationPlan *plan.Plan, data *ir.DataConfig) string {
+	if data != nil && len(data.Tables) > 0 {
+		return "\n\nThe fingerprint covers the schema and the rows of the tables listed under [data] in pgschema.toml. " +
+			"It differs when the schema or one of those rows changed after the plan was made, or when [data] is not what it was for the plan."
+	}
+	// The fingerprint of the plan has rows in it and the one taken now has
+	// none, so they differ whatever the database holds. The advice to plan
+	// again needs a word here: this configuration gives a plan without rows.
+	for _, group := range migrationPlan.Groups {
+		for _, step := range group.Steps {
+			if step.Row != nil {
+				return "\n\nThe plan changes rows, but the configuration that apply loaded lists no table under [data], " +
+					"so a new plan made with it would leave the rows alone. " +
+					"To apply this plan, run apply with the pgschema.toml that the plan was made with (see --config)."
+			}
+		}
+	}
+	return ""
 }
 
 // executeGroup executes all steps in a group, handling directives separately from SQL statements
