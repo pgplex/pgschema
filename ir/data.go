@@ -177,6 +177,26 @@ func (t *Table) PrimaryKeyColumns() []string {
 	return nil
 }
 
+// DataKeyType returns the type of a column in one spelling for both states of
+// a plan, so that the type of a primary key column can be compared across
+// them. The two states spell a type of the managed schema differently when the
+// name of the schema needs quoting: an inspected database quotes it, and the
+// desired state got it as plain text when the temporary schema was renamed
+// ("My Schema".status and My Schema.status; see normalizeSchemaNames in
+// cmd/plan). It returns "" for a column the table does not have.
+func (t *Table) DataKeyType(column string) string {
+	for _, candidate := range t.Columns {
+		if candidate.Name != column {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(candidate.DataType, t.Schema+"."); ok {
+			return QuoteIdentifier(t.Schema) + "." + rest
+		}
+		return candidate.DataType
+	}
+	return ""
+}
+
 // The settings that rows depend on, each written once with the value it is
 // pinned to. The three lists below are made of these slices.
 

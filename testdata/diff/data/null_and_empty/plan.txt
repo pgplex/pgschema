@@ -1,0 +1,16 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ country
+    ~ CI (data)
+    ~ NZ (data)
+
+SQL to be executed:
+--------------------------------------------------
+
+UPDATE country SET region = '' WHERE code = 'CI';
+
+UPDATE country SET region = NULL WHERE code = 'NZ';

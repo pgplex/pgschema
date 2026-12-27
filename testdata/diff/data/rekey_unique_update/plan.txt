@@ -1,0 +1,16 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ country
+    ~ 1 (data)
+    - 2 (data)
+
+SQL to be executed:
+--------------------------------------------------
+
+DELETE FROM country WHERE id = 2;
+
+UPDATE country SET code = 'US', name = 'United States' WHERE id = 1;

@@ -1,0 +1,38 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "91e56848647b2f5930f2e8771fd12bb63ae8d08a764fd92bacc7582abbbbb04e"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "INSERT INTO country (code, name) VALUES ('FR', 'France');",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.country.FR"
+        },
+        {
+          "sql": "UPDATE country SET name = 'State of Israel' WHERE code = 'IL';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.IL"
+        },
+        {
+          "sql": "UPDATE plan_tier SET internal_note = 'new note' WHERE id = 'free';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.plan_tier.free"
+        },
+        {
+          "sql": "DELETE FROM country WHERE code = 'XX';",
+          "type": "table.data",
+          "operation": "drop",
+          "path": "public.country.XX"
+        }
+      ]
+    }
+  ]
+}

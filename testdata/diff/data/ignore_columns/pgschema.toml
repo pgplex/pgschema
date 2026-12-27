@@ -1,0 +1,3 @@
+[data]
+tables = ["country", "plan_tier"]
+ignore_columns = ["updated_at", "country.internal_note"]

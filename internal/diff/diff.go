@@ -30,6 +30,7 @@ const (
 	DiffTypeTablePersistence
 	DiffTypeTablePartition
 	DiffTypeTableInherit
+	DiffTypeTableData
 	DiffTypeView
 	DiffTypeViewTrigger
 	DiffTypeViewComment
@@ -83,6 +84,8 @@ func (d DiffType) String() string {
 		return "table.partition"
 	case DiffTypeTableInherit:
 		return "table.inherit"
+	case DiffTypeTableData:
+		return "table.data"
 	case DiffTypeView:
 		return "view"
 	case DiffTypeViewTrigger:
@@ -169,6 +172,8 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeTablePartition
 	case "table.inherit":
 		*d = DiffTypeTableInherit
+	case "table.data":
+		*d = DiffTypeTableData
 	case "view":
 		*d = DiffTypeView
 	case "view.trigger":
@@ -333,6 +338,7 @@ type ddlDiff struct {
 	modifiedTables     []*tableDiff
 	allNewTables       map[string]*ir.Table
 	oldTables          map[string]*ir.Table
+	dataDiffs          []*tableDataDiff // row changes of the tables listed under [data]
 	partitionIndexes   *partitionIndexCreationPlan
 	// inheritanceChildEffects are the DROP COLUMN and DROP CONSTRAINT
 	// statements inheritance descendants need after their parents' drops
@@ -627,8 +633,20 @@ type rlsChange struct {
 // GenerateMigration compares two IR schemas and returns the SQL differences
 // GenerateMigration generates the migration diff using standard "smart qualification"
 // (the target-schema prefix is omitted on entity names).
+//
+// It has no error result, and panics on the one error there is: the rows of a
+// table listed under [data] that cannot be compared (see diffTableData). A
+// caller that plans rows uses GenerateMigrationForTarget.
 func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
-	return generateMigration(oldIR, newIR, targetSchema, false, 0, false)
+	return mustGenerate(generateMigration(oldIR, newIR, targetSchema, false, 0, false))
+}
+
+// mustGenerate is for the entry points that have no error result.
+func mustGenerate(diffs []Diff, err error) []Diff {
+	if err != nil {
+		panic(err)
+	}
+	return diffs
 }
 
 // GenerateMigrationForTarget is GenerateMigration for a target database whose
@@ -636,7 +654,10 @@ func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
 // server). It uses portable DDL when available and reports unsupported
 // changes such as partition generation-expression overrides before PG17.
 func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, targetMajorVersion int) ([]Diff, error) {
-	diffs := generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+	diffs, err := generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+	if err != nil {
+		return nil, err
+	}
 	if targetMajorVersion > 0 && targetMajorVersion < 17 {
 		for _, d := range diffs {
 			column, ok := d.Source.(*ColumnDiff)
@@ -658,7 +679,7 @@ func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, target
 // stay bare because the IR stores them without schema identity (#493). Default
 // behavior (false) is unchanged for plan/apply.
 func GenerateMigrationWithOptions(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool) []Diff {
-	return generateMigration(oldIR, newIR, targetSchema, qualifySchema, 0, false)
+	return mustGenerate(generateMigration(oldIR, newIR, targetSchema, qualifySchema, 0, false))
 }
 
 // GenerateDump creates an empty-to-target export while preserving partitioned
@@ -667,7 +688,10 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 	if err := validatePartitionIndexDependencies(schema, targetSchema); err != nil {
 		return nil, err
 	}
-	diffs := generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true)
+	diffs, err := generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true)
+	if err != nil {
+		return nil, err
+	}
 	var defaults []Diff
 	objects := make([]Diff, 0, len(diffs))
 	for _, step := range diffs {
@@ -682,7 +706,7 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 	return append(objects, defaults...), nil
 }
 
-func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) []Diff {
+func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) ([]Diff, error) {
 	diff := &ddlDiff{
 		targetMajorVersion:         targetMajorVersion,
 		addedSchemas:               []*ir.Schema{},
@@ -858,6 +882,16 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	diff.allNewTables = newTables
 	diff.oldTables = oldTables
+
+	// Compare the rows of the tables listed under [data]. A dump has no row
+	// changes: it writes the rows of a table itself, not as a migration.
+	if !dump {
+		dataDiffs, err := diffTableData(oldTables, newTables)
+		if err != nil {
+			return nil, err
+		}
+		diff.dataDiffs = dataDiffs
+	}
 
 	// What a parent's column changes do to its inheritance children (see inherit.go)
 	diff.inheritanceChildEffects = planInheritanceEffects(diff.modifiedTables, oldTables, newTables, diff.droppedTables, targetSchema)
@@ -2071,7 +2105,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	}
 	diff.partitionIndexes = planPartitionIndexCreation(diff.addedTables, newTables, dump)
 	diff.collectMigrationSQL(targetSchema, collector)
-	return collector.diffs
+	return collector.diffs, nil
 }
 
 // collectMigrationSQL populates the collector with SQL statements for the diff
@@ -2123,6 +2157,10 @@ func (d *ddlDiff) collectMigrationSQL(targetSchema string, collector *diffCollec
 
 	// Finally: Modify operations
 	d.generateModifySQL(targetSchema, collector, preDroppedViews, typeDropsAfterTables)
+
+	// Rows of the tables listed under [data], once every table, column and
+	// constraint is as the desired state has it
+	generateDataSQL(d.dataDiffs, targetSchema, collector)
 }
 
 // generatePreDropMaterializedViewsSQL drops materialized views that depend on

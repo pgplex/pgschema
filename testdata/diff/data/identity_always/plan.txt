@@ -1,0 +1,19 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ color
+    ~ 2 (data)
+    - 3 (data)
+    + 4 (data)
+
+SQL to be executed:
+--------------------------------------------------
+
+INSERT INTO color (id, name) OVERRIDING SYSTEM VALUE VALUES (4, 'yellow');
+
+UPDATE color SET name = 'lime' WHERE id = 2;
+
+DELETE FROM color WHERE id = 3;

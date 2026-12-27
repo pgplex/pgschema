@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/postgres"
+	"github.com/pgplex/pgschema/ir"
 	"github.com/pgplex/pgschema/testutil"
 )
 
@@ -178,13 +180,21 @@ func runFileBasedDiffTest(t *testing.T, oldFile, newFile, diffFile, testName str
 		t.Fatalf("Failed to read plan.sql: %v", err)
 	}
 
+	// The tables whose rows the test case manages: the [data] table of its
+	// pgschema.toml, if it has one
+	dataConfig := loadDataConfig(t, filepath.Dir(oldFile))
+
 	// Parse DDL to IR with optional setup SQL
 	// setup.sql runs after schema recreation so extensions in public schema aren't dropped
-	oldIR := testutil.ParseSQLToIRWithSetup(t, sharedTestPostgres, string(oldDDL), "public", setupSQL)
-	newIR := testutil.ParseSQLToIRWithSetup(t, sharedTestPostgres, string(newDDL), "public", setupSQL)
+	oldIR := testutil.ParseSQLToIRWithData(t, sharedTestPostgres, string(oldDDL), "public", setupSQL, dataConfig)
+	newIR := testutil.ParseSQLToIRWithData(t, sharedTestPostgres, string(newDDL), "public", setupSQL, dataConfig)
 
-	// Run diff
-	diffs := GenerateMigration(oldIR, newIR, "public")
+	// Run diff. Rows that cannot be compared are an error, which only this
+	// entry point returns; version 0 is what GenerateMigration passes.
+	diffs, err := GenerateMigrationForTarget(oldIR, newIR, "public", 0)
+	if err != nil {
+		t.Fatalf("Failed to generate migration: %v", err)
+	}
 
 	// Generate migration SQL
 	actualPlan := buildSQLFromSteps(diffs)
@@ -196,6 +206,23 @@ func runFileBasedDiffTest(t *testing.T, oldFile, newFile, diffFile, testName str
 	if actual != expected {
 		t.Errorf("Migration SQL mismatch:\nExpected:\n%s\n\nActual:\n%s", expected, actual)
 	}
+}
+
+// loadDataConfig returns the [data] table of the pgschema.toml in a test case
+// directory, or nil when the directory has no such file or the file no such
+// table. Nothing else of the file is used here: the inspector of these tests
+// has its other settings fixed.
+func loadDataConfig(t *testing.T, dir string) *ir.DataConfig {
+	t.Helper()
+	path := filepath.Join(dir, util.ConfigFileName)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil
+	}
+	config, err := util.LoadConfig(path)
+	if err != nil {
+		t.Fatalf("Failed to load %s: %v", path, err)
+	}
+	return config.Data
 }
 
 // matchesFilter checks if a test should run based on the filter pattern

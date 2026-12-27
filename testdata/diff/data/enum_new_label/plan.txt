@@ -1,0 +1,24 @@
+Plan: 2 to modify.
+
+Summary by type:
+  types: 1 to modify
+  tables: 1 to modify
+
+Types:
+  ~ feature_status
+
+Tables:
+  ~ feature
+    ~ export (data)
+    + legacy_api (data)
+
+SQL to be executed:
+--------------------------------------------------
+
+-- Transaction Group #1
+ALTER TYPE feature_status ADD VALUE 'deprecated' AFTER 'inactive';
+
+-- Transaction Group #2
+INSERT INTO feature (code, status) VALUES ('legacy_api', 'deprecated');
+
+UPDATE feature SET status = 'deprecated' WHERE code = 'export';

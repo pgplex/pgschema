@@ -1,0 +1,26 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "7bd73f0c824cb6ea3e33cf958c994f1b54aa70907ebfc48ccffda2ee4509cd30"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "UPDATE country SET region = '' WHERE code = 'CI';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.CI"
+        },
+        {
+          "sql": "UPDATE country SET region = NULL WHERE code = 'NZ';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.NZ"
+        }
+      ]
+    }
+  ]
+}

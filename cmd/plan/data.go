@@ -227,41 +227,35 @@ func validateDataTableChange(current, desired *ir.Table, desiredSchema *ir.Schem
 			name, strings.Join(currentKey, ", "), strings.Join(desiredKey, ", "), leaveOut)
 	}
 	for _, key := range desiredKey {
-		currentType, desiredType := keyColumnType(current, key), keyColumnType(desired, key)
+		currentType, desiredType := current.DataKeyType(key), desired.DataKeyType(key)
 		if currentType != desiredType {
 			return fmt.Errorf("table %q: primary key column %q has type %s in the database and %s in the schema files; the rows of a table listed under [data] are matched by the text of their primary key, so a plan cannot change its type. To change the type, %s",
 				name, key, currentType, desiredType, leaveOut)
 		}
 	}
 
-	// Children the plan detaches or drops would be no obstacle once it has
-	// run, but only those the schema files show as tables are let through:
-	// the others the plan either leaves in place (another schema, or ignored
-	// by [ignore]) or drops along with their rows.
-	var children []string
-	for _, child := range current.AllInheritanceChildren {
-		if _, shown := desiredSchema.Tables[child.Name]; shown && child.Schema == current.Schema {
-			continue
+	// Reading the table returns the rows of its INHERITS children too, since
+	// ir.RowQuery has no ONLY: a row of a child would be compared as a row of
+	// this table, and deleted from it for not being in the schema files. That
+	// holds for a child the plan detaches or drops as well, because the rows
+	// were read before the plan runs. So every child is an error, and the
+	// children go first, in a plan that does not manage the rows.
+	if len(current.AllInheritanceChildren) > 0 {
+		children := make([]string, len(current.AllInheritanceChildren))
+		for i, child := range current.AllInheritanceChildren {
+			children[i] = fmt.Sprintf("%q", child.Name)
+			if child.Schema != current.Schema {
+				children[i] = fmt.Sprintf("%q.%q", child.Schema, child.Name)
+			}
 		}
-		quoted := fmt.Sprintf("%q", child.Name)
-		if child.Schema != current.Schema {
-			quoted = fmt.Sprintf("%q.%q", child.Schema, child.Name)
-		}
-		children = append(children, quoted)
-	}
-	if len(children) > 0 {
 		slices.Sort(children)
-		return fmt.Errorf("table %q has INHERITS children in the database that are not tables of the schema files (%s); [data] tables cannot list a table that other tables inherit from, because reading and changing its rows reaches theirs too. Remove the inheritance (ALTER TABLE ... NO INHERIT) or drop the children first, or remove the table from [data] tables", name, strings.Join(children, ", "))
+		return fmt.Errorf("table %q has INHERITS children in the database (%s); [data] tables cannot list a table that other tables inherit from, because reading and changing its rows reaches theirs too. To detach the children (ALTER TABLE ... NO INHERIT) or to drop them, %s", name, strings.Join(children, ", "), leaveOut)
 	}
 
 	if len(current.Rows) == 0 {
 		return nil
 	}
-	// With children that the plan detaches, the rows read include theirs.
 	rows := fmt.Sprintf("%d in the database", len(current.Rows))
-	if len(current.AllInheritanceChildren) > 0 {
-		rows += ", counting the rows of its INHERITS children"
-	}
 
 	// Never "delete everything": an empty table in the schema files is far
 	// more often a table whose rows were not written down yet.
@@ -282,22 +276,4 @@ func validateDataTableChange(current, desired *ir.Table, desiredSchema *ir.Schem
 		return fmt.Errorf("table %q has rows (%s), and the schema files add column %q as NOT NULL with no default, which PostgreSQL rejects for a table that has rows: give the column a default, or add it without NOT NULL first and set NOT NULL in a later plan", name, rows, column.Name)
 	}
 	return nil
-}
-
-// keyColumnType returns the type of a column as the current state spells it.
-// The two states spell a type of the managed schema differently when the name
-// of the schema needs quoting: an inspected database quotes it, and the
-// desired state got it as plain text when the temporary schema was renamed
-// ("My Schema".status and My Schema.status; see normalizeSchemaNames).
-func keyColumnType(table *ir.Table, name string) string {
-	for _, column := range table.Columns {
-		if column.Name != name {
-			continue
-		}
-		if rest, ok := strings.CutPrefix(column.DataType, table.Schema+"."); ok {
-			return ir.QuoteIdentifier(table.Schema) + "." + rest
-		}
-		return column.DataType
-	}
-	return ""
 }

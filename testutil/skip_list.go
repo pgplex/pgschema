@@ -82,6 +82,11 @@ var essentialTests = []string{
 	// Privileges
 	"privilege/grant_table_select",
 	"default_privilege/add_table_privilege",
+
+	// Rows of the tables listed under [data]: the statements, and the text
+	// each type is read as
+	"data/sync_rows",
+	"data/types",
 }
 
 // skipListRequiresExtension defines test cases that require third-party extensions
