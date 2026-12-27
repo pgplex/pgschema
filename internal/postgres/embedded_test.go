@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/pgplex/pgschema/internal/postgres"
@@ -268,4 +270,133 @@ func TestStartEmbeddedPostgres_CannotKeepBinaries(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(parent, 0o755) })
 	require.True(t, startAndCheckUnpacked(t))
 	require.NoDirExists(t, dir)
+}
+
+// localeEnvVars are the variables initdb reads to pick a locale, and from it
+// an encoding, when it is given neither.
+var localeEnvVars = []string{"LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LANG"}
+
+// setLocaleEnv leaves lang as the only locale in the environment for the rest
+// of the test. An empty variable counts as unset, so lang "" is an environment
+// without a locale, as in most CI containers.
+func setLocaleEnv(t *testing.T, lang string) {
+	t.Helper()
+	for _, name := range localeEnvVars {
+		t.Setenv(name, "")
+	}
+	t.Setenv("LANG", lang)
+}
+
+// findUTF8Locale returns a UTF-8 locale installed on this machine, or "".
+func findUTF8Locale() string {
+	out, err := exec.Command("locale", "-a").Output()
+	if err != nil {
+		return ""
+	}
+	found := ""
+	for _, name := range strings.Fields(string(out)) {
+		upper := strings.ToUpper(name)
+		if !strings.HasSuffix(upper, ".UTF-8") && !strings.HasSuffix(upper, ".UTF8") {
+			continue
+		}
+		if strings.HasPrefix(name, "en_US.") {
+			return name
+		}
+		// C.UTF-8 and POSIX.UTF-8 are the last resort: they are the closest to C
+		if found == "" || strings.HasPrefix(found, "C.") || strings.HasPrefix(found, "POSIX.") {
+			found = name
+		}
+	}
+	return found
+}
+
+// requireUTF8PlanDatabase starts a server and expects its database to be UTF8
+// with the C locale, and to take the non-ASCII text that an SQL_ASCII database
+// refuses or miscounts.
+func requireUTF8PlanDatabase(t *testing.T) {
+	t.Helper()
+	embeddedPG, err := postgres.StartEmbeddedPostgres(testEmbeddedConfig(t))
+	require.NoError(t, err)
+	defer embeddedPG.Stop()
+
+	conn, _, _, _, _, _ := testutil.ConnectToPostgres(t, embeddedPG)
+	defer conn.Close()
+
+	for _, tc := range []struct {
+		name, query, want string
+	}{
+		{"server encoding", `SHOW server_encoding`, "UTF8"},
+		{"database encoding", `SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname = current_database()`, "UTF8"},
+		{"database collation", `SELECT datcollate FROM pg_database WHERE datname = current_database()`, "C"},
+		{"database ctype", `SELECT datctype FROM pg_database WHERE datname = current_database()`, "C"},
+		// Length is counted in characters, not bytes
+		{"non-ASCII literal", `SELECT 'héé'::varchar(3)`, "héé"},
+		{"non-ASCII length", `SELECT char_length('héé')::text`, "3"},
+		{"jsonb unicode escape", `SELECT '{"n":"caf\u00e9"}'::jsonb ->> 'n'`, "café"},
+		{"unicode escape string", `SELECT U&'h\00e9'`, "hé"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			require.NoError(t, conn.QueryRow(tc.query).Scan(&got))
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	// Storing into a column is where a byte count turns into an error
+	t.Run("non-ASCII value in a varchar(3) column", func(t *testing.T) {
+		_, err := conn.Exec(`CREATE TABLE utf8_check (c varchar(3)); INSERT INTO utf8_check VALUES ('héé')`)
+		require.NoError(t, err)
+	})
+
+	// A partition bound is computed when the partition is created, so the plan
+	// database has to compute what a UTF-8 target does. The libc C locale maps
+	// the case of ASCII letters only, and would store 'é' here.
+	t.Run("partition bound computed from a non-ASCII letter", func(t *testing.T) {
+		var versionNum int
+		require.NoError(t, conn.QueryRow(`SELECT current_setting('server_version_num')::int`).Scan(&versionNum))
+		if versionNum < 170000 {
+			t.Skip("PostgreSQL 15 and 16 have no builtin locale provider")
+		}
+		_, err := conn.Exec(`CREATE TABLE bound_check (k text) PARTITION BY LIST (k);
+			CREATE TABLE bound_check_p PARTITION OF bound_check FOR VALUES IN (upper('é'))`)
+		require.NoError(t, err)
+		var bound string
+		require.NoError(t, conn.QueryRow(`SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE relname = 'bound_check_p'`).Scan(&bound))
+		require.Equal(t, `FOR VALUES IN ('É')`, bound)
+	})
+
+	// The builtin locale sorts as C does: by code point, so 'B' is before 'a'
+	t.Run("text sorts by code point", func(t *testing.T) {
+		var got bool
+		require.NoError(t, conn.QueryRow(`SELECT 'B'::text < 'a'::text`).Scan(&got))
+		require.True(t, got)
+	})
+}
+
+// TestStartEmbeddedPostgres_UTF8WithoutLocaleInEnvironment expects the plan
+// database to be UTF8 where the environment names no locale, which is where
+// initdb would otherwise create an SQL_ASCII cluster.
+func TestStartEmbeddedPostgres_UTF8WithoutLocaleInEnvironment(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	setLocaleEnv(t, "")
+	requireUTF8PlanDatabase(t)
+}
+
+// TestStartEmbeddedPostgres_IgnoresLocaleInEnvironment expects the same plan
+// database where the environment does name a locale, so that it does not
+// differ between machines.
+func TestStartEmbeddedPostgres_IgnoresLocaleInEnvironment(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	locale := findUTF8Locale()
+	if locale == "" {
+		t.Skip("no UTF-8 locale found on this machine")
+	}
+	setLocaleEnv(t, locale)
+	requireUTF8PlanDatabase(t)
 }

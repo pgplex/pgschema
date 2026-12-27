@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
@@ -150,10 +151,26 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig, useKeptBinaries b
 		binDir = runtimePath
 	}
 
-	// Configure embedded postgres
+	// Configure embedded postgres.
+	// Encoding and locale are fixed so that the plan database is the same on
+	// every machine. Left to initdb, they come from the environment: with no
+	// locale set (most CI containers) the cluster is SQL_ASCII, which counts
+	// non-ASCII literals in bytes and rejects Unicode escapes. The C locale
+	// exists everywhere and goes with UTF8; one from the environment may not.
+	//
+	// Where PostgreSQL has a builtin locale, the plan database is created
+	// below with it, and embedded-postgres is given "postgres", for which it
+	// creates nothing.
+	builtinLocale := hasBuiltinLocale(config.Version) && config.Database != "postgres"
+	libraryDatabase := config.Database
+	if builtinLocale {
+		libraryDatabase = "postgres"
+	}
 	pgConfig := embeddedpostgres.DefaultConfig().
 		Version(config.Version).
-		Database(config.Database).
+		Encoding("UTF8").
+		Locale("C").
+		Database(libraryDatabase).
 		Username(config.Username).
 		Password(config.Password).
 		Port(uint32(port)).
@@ -183,8 +200,16 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig, useKeptBinaries b
 		saveExtractedBinaries(runtimePath, keptDir, !useKeptBinaries)
 	}
 
-	// Build connection config
 	host := "localhost"
+	if builtinLocale {
+		if err := createBuiltinLocaleDatabase(host, port, config); err != nil {
+			instance.Stop()
+			os.RemoveAll(runtimePath)
+			return nil, fmt.Errorf("failed to create the embedded PostgreSQL database: %w", err)
+		}
+	}
+
+	// Build connection config
 	connConfig := &util.ConnectionConfig{
 		Host:     host,
 		Port:     port,
@@ -215,6 +240,45 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig, useKeptBinaries b
 		tempSchema:  tempSchema,
 		extensions:  config.Extensions,
 	}, nil
+}
+
+// builtinLocaleMajorVersion is the first PostgreSQL major version with the
+// builtin locale provider.
+const builtinLocaleMajorVersion = 17
+
+// hasBuiltinLocale reports whether an embedded-postgres version, such as
+// "17.5.0", has the builtin locale provider.
+func hasBuiltinLocale(version PostgresVersion) bool {
+	major, _, _ := strings.Cut(string(version), ".")
+	n, err := strconv.Atoi(major)
+	return err == nil && n >= builtinLocaleMajorVersion
+}
+
+// createBuiltinLocaleDatabase creates the plan database with PostgreSQL's
+// builtin C.UTF-8 locale. It sorts text by code point, as the C locale does,
+// but maps case and classifies characters by Unicode, where the C locale
+// knows ASCII only. That matters for what PostgreSQL computes while the
+// schema files are loaded: under C, a partition bound of upper('é') is stored
+// as 'é', and the plan would differ from a UTF-8 target that stores 'É'. The
+// builtin locale is part of PostgreSQL, so it is the same on every machine.
+func createBuiltinLocaleDatabase(host string, port int, config *EmbeddedPostgresConfig) error {
+	db, err := util.Connect(&util.ConnectionConfig{
+		Host:     host,
+		Port:     port,
+		Database: "postgres",
+		User:     config.Username,
+		Password: config.Password,
+		SSLMode:  "disable",
+	})
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	_, err = db.Exec(fmt.Sprintf(
+		`CREATE DATABASE %s TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LC_COLLATE 'C' LC_CTYPE 'C'`,
+		quoteIdent(config.Database)))
+	return err
 }
 
 // Stop stops and cleans up the embedded PostgreSQL instance
