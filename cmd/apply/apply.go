@@ -270,15 +270,24 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		return fmt.Errorf("failed to disable check_function_bodies: %w", err)
 	}
 
-	// Set search_path to target schema for unqualified table references
-	if config.Schema != "" && config.Schema != "public" {
-		quotedSchema := ir.QuoteIdentifier(config.Schema)
-		searchPathSQL := fmt.Sprintf("SET search_path TO %s, public", quotedSchema)
-		_, err = util.ExecContextWithLogging(ctx, conn, searchPathSQL, "set search_path to target schema")
-		if err != nil {
-			return fmt.Errorf("failed to set search_path to target schema '%s': %w", config.Schema, err)
-		}
-		fmt.Printf("Set search_path to: %s, public\n", quotedSchema)
+	// Set search_path to the target schema, with public as fallback. The plan
+	// leaves the objects of the target schema unqualified, and they were read
+	// from that schema by name. This is set for public too: the session starts
+	// with the search_path of the role or the database, and with another
+	// schema ahead of public there the statements would run in that schema.
+	targetSchema := config.Schema
+	if targetSchema == "" {
+		targetSchema = "public"
+	}
+	searchPath := "public"
+	if targetSchema != "public" {
+		searchPath = ir.QuoteIdentifier(targetSchema) + ", public"
+	}
+	if _, err = util.ExecContextWithLogging(ctx, conn, "SET search_path TO "+searchPath, "set search_path to target schema"); err != nil {
+		return fmt.Errorf("failed to set search_path to target schema '%s': %w", targetSchema, err)
+	}
+	if targetSchema != "public" {
+		fmt.Printf("Set search_path to: %s\n", searchPath)
 	}
 
 	// Generate SQL statements from the plan
