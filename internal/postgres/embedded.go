@@ -150,9 +150,16 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig, useKeptBinaries b
 		binDir = runtimePath
 	}
 
-	// Configure embedded postgres
+	// Configure embedded postgres.
+	// Encoding and locale are fixed so that the plan database is the same on
+	// every machine. Left to initdb, they come from the environment: with no
+	// locale set (most CI containers) the cluster is SQL_ASCII, which counts
+	// non-ASCII literals in bytes and rejects Unicode escapes. The C locale
+	// exists everywhere and goes with UTF8; one from the environment may not.
 	pgConfig := embeddedpostgres.DefaultConfig().
 		Version(config.Version).
+		Encoding("UTF8").
+		Locale("C").
 		Database(config.Database).
 		Username(config.Username).
 		Password(config.Password).
