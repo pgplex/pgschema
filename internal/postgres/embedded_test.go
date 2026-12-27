@@ -347,6 +347,30 @@ func requireUTF8PlanDatabase(t *testing.T) {
 		_, err := conn.Exec(`CREATE TABLE utf8_check (c varchar(3)); INSERT INTO utf8_check VALUES ('héé')`)
 		require.NoError(t, err)
 	})
+
+	// A partition bound is computed when the partition is created, so the plan
+	// database has to compute what a UTF-8 target does. The libc C locale maps
+	// the case of ASCII letters only, and would store 'é' here.
+	t.Run("partition bound computed from a non-ASCII letter", func(t *testing.T) {
+		var versionNum int
+		require.NoError(t, conn.QueryRow(`SELECT current_setting('server_version_num')::int`).Scan(&versionNum))
+		if versionNum < 170000 {
+			t.Skip("PostgreSQL 15 and 16 have no builtin locale provider")
+		}
+		_, err := conn.Exec(`CREATE TABLE bound_check (k text) PARTITION BY LIST (k);
+			CREATE TABLE bound_check_p PARTITION OF bound_check FOR VALUES IN (upper('é'))`)
+		require.NoError(t, err)
+		var bound string
+		require.NoError(t, conn.QueryRow(`SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE relname = 'bound_check_p'`).Scan(&bound))
+		require.Equal(t, `FOR VALUES IN ('É')`, bound)
+	})
+
+	// The builtin locale sorts as C does: by code point, so 'B' is before 'a'
+	t.Run("text sorts by code point", func(t *testing.T) {
+		var got bool
+		require.NoError(t, conn.QueryRow(`SELECT 'B'::text < 'a'::text`).Scan(&got))
+		require.True(t, got)
+	})
 }
 
 // TestStartEmbeddedPostgres_UTF8WithoutLocaleInEnvironment expects the plan
