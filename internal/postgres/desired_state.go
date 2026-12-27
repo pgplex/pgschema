@@ -336,6 +336,7 @@ type dollarQuotedSegment struct {
 //
 // A tag opens a block only in code: inside a string literal, a double-quoted
 // identifier or a comment it is ordinary text ('costs $$', "a $$ b", -- $$).
+// A $ that continues an identifier (my$col$name, a$$) is part of its name.
 func splitDollarQuotedSegments(sql string) []dollarQuotedSegment {
 	var segments []dollarQuotedSegment
 
@@ -383,6 +384,9 @@ var dollarQuoteTagRe = regexp.MustCompile(`^\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
 // dollar-quote tag in text that is outside string literals, double-quoted
 // identifiers and comments, or -1, -1 when there is none. Strings, quoted
 // identifiers and comments follow the rules of mapCodePreservingStrings.
+//
+// A $ that continues an identifier starts no tag. Only text itself is looked
+// at, so a tag at its very start opens a block whatever came before text.
 func findDollarQuoteOpeningTag(text string) (start, end int) {
 	i := 0
 	for i < len(text) {
@@ -394,8 +398,10 @@ func findDollarQuoteOpeningTag(text string) (start, end int) {
 		case '"':
 			i = skipQuotedIdentifier(text, i)
 		case '$':
-			if tag := dollarQuoteTagRe.FindString(text[i:]); tag != "" {
-				return i, i + len(tag)
+			if !continuesIdentifier(text, i) {
+				if tag := dollarQuoteTagRe.FindString(text[i:]); tag != "" {
+					return i, i + len(tag)
+				}
 			}
 			i++
 		default:
@@ -403,6 +409,25 @@ func findDollarQuoteOpeningTag(text string) (start, end int) {
 		}
 	}
 	return -1, -1
+}
+
+// continuesIdentifier reports whether text[i] comes after the start of an
+// unquoted identifier and so, being an identifier character, belongs to it.
+//
+// In PostgreSQL's lexer (ident_start and ident_cont in scan.l) an identifier
+// starts with a letter, an underscore or a byte >= 0x80 and continues with
+// those, digits and $. The characters before text[i] that may continue an
+// identifier are one only if the first of them may start it: a$$ and my$col are
+// identifiers, while in $1$$ and 1$$ a parameter or a number ends before the $.
+//
+// Limitation: a number whose exponent follows a bare decimal point (1.e5$$) is
+// taken for the identifier e5$$.
+func continuesIdentifier(text string, i int) bool {
+	start := i
+	for start > 0 && (isIdentChar(rune(text[start-1])) || text[start-1] >= 0x80) {
+		start--
+	}
+	return start < i && (isIdentStart(rune(text[start])) || text[start] >= 0x80)
 }
 
 // schemaRegexes holds compiled regexes for a specific schema name, avoiding

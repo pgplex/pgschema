@@ -189,9 +189,161 @@ func TestSplitDollarQuotedSegments_TagsOutsideCode(t *testing.T) {
 	}
 }
 
+// A $ continues an identifier that started before it (my$col$name, a$$, AS$$x$$)
+// and then opens no dollar-quoted block. A $ after a number or a parameter is
+// not part of one, and a tag there still opens a block.
+func TestSplitDollarQuotedSegments_DollarAfterIdentifier(t *testing.T) {
+	tests := []struct {
+		name     string
+		sql      string
+		segments []dollarQuotedSegment // nil: the whole input is one unquoted segment
+		stripped string                // stripSchemaQualifications(sql, "public")
+	}{
+		{
+			name:     "identifiers with $ between letters",
+			sql:      "SELECT my$col$name FROM public.t; SELECT other$col$ FROM public.u;",
+			stripped: "SELECT my$col$name FROM t; SELECT other$col$ FROM u;",
+		},
+		{
+			name:     "identifier that ends in $$",
+			sql:      "INSERT INTO t (a$$) VALUES (1);\nCREATE TABLE public.u (id int);",
+			stripped: "INSERT INTO t (a$$) VALUES (1);\nCREATE TABLE u (id int);",
+		},
+		{
+			name:     "identifier with a digit before $$",
+			sql:      "SELECT a1$$ FROM public.t; SELECT b2$$ FROM public.u;",
+			stripped: "SELECT a1$$ FROM t; SELECT b2$$ FROM u;",
+		},
+		{
+			name:     "keyword directly followed by $$ is one identifier",
+			sql:      "SELECT 1 AS$$x$$ FROM public.t;",
+			stripped: "SELECT 1 AS$$x$$ FROM t;",
+		},
+		{
+			name:     "non-ASCII identifier that ends in $$",
+			sql:      "SELECT é$$ FROM public.t; SELECT ñ$$ FROM public.u;",
+			stripped: "SELECT é$$ FROM t; SELECT ñ$$ FROM u;",
+		},
+		{
+			name:     "identifier with $ and a digit",
+			sql:      "SELECT tbl$1 FROM public.t; SELECT a$1$$ FROM public.u;",
+			stripped: "SELECT tbl$1 FROM t; SELECT a$1$$ FROM u;",
+		},
+		{
+			name:     "identifier after a string literal",
+			sql:      "SELECT 'a'x$$ FROM public.t; SELECT y$$ FROM public.u;",
+			stripped: "SELECT 'a'x$$ FROM t; SELECT y$$ FROM u;",
+		},
+		{
+			name: "function body after an identifier with $",
+			sql:  "CREATE FUNCTION public.f(a$$ int) RETURNS int LANGUAGE sql AS $$ SELECT public.g() $$;",
+			segments: []dollarQuotedSegment{
+				{text: "CREATE FUNCTION public.f(a$$ int) RETURNS int LANGUAGE sql AS ", quoted: false},
+				{text: "$$ SELECT public.g() $$", quoted: true},
+				{text: ";", quoted: false},
+			},
+			stripped: "CREATE FUNCTION f(a$$ int) RETURNS int LANGUAGE sql AS $$ SELECT public.g() $$;",
+		},
+		{
+			name: "tag after a parameter opens a block",
+			sql:  "SELECT $1$$ public.a $$, public.b;",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT $1", quoted: false},
+				{text: "$$ public.a $$", quoted: true},
+				{text: ", public.b;", quoted: false},
+			},
+			stripped: "SELECT $1$$ public.a $$, b;",
+		},
+		{
+			name: "tag after an integer opens a block",
+			sql:  "SELECT 1$$ public.a $$, public.b;",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT 1", quoted: false},
+				{text: "$$ public.a $$", quoted: true},
+				{text: ", public.b;", quoted: false},
+			},
+			stripped: "SELECT 1$$ public.a $$, b;",
+		},
+		{
+			name: "tag after a number with an exponent opens a block",
+			sql:  "SELECT 1e5$$ public.a $$, public.b;",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT 1e5", quoted: false},
+				{text: "$$ public.a $$", quoted: true},
+				{text: ", public.b;", quoted: false},
+			},
+			stripped: "SELECT 1e5$$ public.a $$, b;",
+		},
+		{
+			name: "named tag after an integer opens a block",
+			sql:  "SELECT 1$a$ public.a $a$, public.b;",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT 1", quoted: false},
+				{text: "$a$ public.a $a$", quoted: true},
+				{text: ", public.b;", quoted: false},
+			},
+			stripped: "SELECT 1$a$ public.a $a$, b;",
+		},
+		{
+			name: "tag after a string literal opens a block",
+			sql:  "SELECT 'a'$$ public.a $$, public.b;",
+			segments: []dollarQuotedSegment{
+				{text: "SELECT 'a'", quoted: false},
+				{text: "$$ public.a $$", quoted: true},
+				{text: ", public.b;", quoted: false},
+			},
+			stripped: "SELECT 'a'$$ public.a $$, b;",
+		},
+		{
+			name: "tag right after a closing tag opens a block",
+			sql:  "$$a$$$$b$$",
+			segments: []dollarQuotedSegment{
+				{text: "$$a$$", quoted: true},
+				{text: "$$b$$", quoted: true},
+			},
+			stripped: "$$a$$$$b$$",
+		},
+		{
+			name: "tag right after a closing tag that follows a letter opens a block",
+			sql:  "$$ a$$$$ public.b $$ public.c",
+			segments: []dollarQuotedSegment{
+				{text: "$$ a$$", quoted: true},
+				{text: "$$ public.b $$", quoted: true},
+				{text: " public.c", quoted: false},
+			},
+			stripped: "$$ a$$$$ public.b $$ c",
+		},
+		{
+			name: "identifier right after a closing tag",
+			sql:  "$$a$$b$$ public.c",
+			segments: []dollarQuotedSegment{
+				{text: "$$a$$", quoted: true},
+				{text: "b$$ public.c", quoted: false},
+			},
+			stripped: "$$a$$b$$ c",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := tt.segments
+			if want == nil {
+				want = []dollarQuotedSegment{{text: tt.sql, quoted: false}}
+			}
+			if got := splitDollarQuotedSegments(tt.sql); !reflect.DeepEqual(got, want) {
+				t.Errorf("splitDollarQuotedSegments(%q)\n  got:  %+v\n  want: %+v", tt.sql, got, want)
+			}
+			if got := stripSchemaQualifications(tt.sql, "public"); got != tt.stripped {
+				t.Errorf("stripSchemaQualifications(%q, \"public\")\n  got:  %q\n  want: %q", tt.sql, got, tt.stripped)
+			}
+		})
+	}
+}
+
 // splitDollarQuotedSegmentsOnRawText is splitDollarQuotedSegments as it was
-// before it learned to skip strings, quoted identifiers and comments: opening
-// tags are found by a regular expression over the raw text.
+// before it learned to skip strings, quoted identifiers and comments, and to
+// leave a $ that continues an identifier alone: opening tags are found by a
+// regular expression over the raw text.
 func splitDollarQuotedSegmentsOnRawText(sql string) []dollarQuotedSegment {
 	tagRe := regexp.MustCompile(`\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$`)
 	var segments []dollarQuotedSegment
@@ -226,8 +378,10 @@ func splitDollarQuotedSegmentsOnRawText(sql string) []dollarQuotedSegment {
 }
 
 // Text without a single quote, a double quote or a comment marker is split
-// exactly as before, including the cases where a $ follows an identifier
-// character or starts a parameter reference.
+// exactly as before, unless a tag follows an identifier character. There the
+// split changed on purpose (TestSplitDollarQuotedSegments_DollarAfterIdentifier),
+// so inputs in which a block used to open right after an identifier character
+// are left out of the comparison.
 func TestSplitDollarQuotedSegments_UnchangedWithoutQuotesOrComments(t *testing.T) {
 	inputs := []string{
 		"",
@@ -259,12 +413,27 @@ func TestSplitDollarQuotedSegments_UnchangedWithoutQuotesOrComments(t *testing.T
 		inputs = append(inputs, sb.String())
 	}
 
+	// opensAfterIdentChar reports whether one of the blocks starts right after
+	// a character that can be part of an identifier, a digit or a $ included.
+	identCharAtEnd := regexp.MustCompile(`[A-Za-z0-9_$]$`)
+	opensAfterIdentChar := func(segments []dollarQuotedSegment) bool {
+		for i, seg := range segments {
+			if seg.quoted && i > 0 && !segments[i-1].quoted && identCharAtEnd.MatchString(segments[i-1].text) {
+				return true
+			}
+		}
+		return false
+	}
+
 	blocks := 0
 	for _, sql := range inputs {
 		if strings.ContainsAny(sql, `'"`) || strings.Contains(sql, "--") || strings.Contains(sql, "/*") {
 			t.Fatalf("input %q has a quote or a comment marker", sql)
 		}
 		want := splitDollarQuotedSegmentsOnRawText(sql)
+		if opensAfterIdentChar(want) {
+			continue
+		}
 		got := splitDollarQuotedSegments(sql)
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("splitDollarQuotedSegments(%q)\n  got:  %+v\n  want: %+v", sql, got, want)
@@ -276,7 +445,7 @@ func TestSplitDollarQuotedSegments_UnchangedWithoutQuotesOrComments(t *testing.T
 		}
 	}
 	if blocks < 1000 {
-		t.Errorf("generated inputs hold only %d dollar-quoted blocks; the comparison would prove little", blocks)
+		t.Errorf("compared inputs hold only %d dollar-quoted blocks; the comparison would prove little", blocks)
 	}
 }
 
