@@ -44,7 +44,7 @@ func (d *tableDataDiff) keyChanges(columns []string, nullsNotDistinct, includeUn
 			// PostgreSQL preserves numeric scale in text but ignores it
 			// for equality. Only normalize dependency keys, never writes.
 			v := *value
-			if d.Columns[newIdx[i]].DataType == "numeric" && strings.Contains(v, ".") {
+			if d.numericColumns[newIdx[i]] && strings.Contains(v, ".") {
 				v = strings.TrimSuffix(strings.TrimRight(v, "0"), ".")
 			}
 			parts[i] = "v" + v

@@ -23,6 +23,21 @@ func (t dataTypes) find(types map[string]*ir.Type, schema, dataType string) *ir.
 	return types[schema+"."+unquoteIdent(stripSchemaPrefix(dataType, schema))]
 }
 
+// isNumeric follows domains of the managed schema to their base type.
+// Domain base types may include modifiers, such as numeric(6,2).
+func (t dataTypes) isNumeric(schema, dataType string) bool {
+	seen := make(map[*ir.Type]bool)
+	for strings.Contains(dataType, ".") && !strings.HasPrefix(dataType, "pg_catalog.") {
+		domain := t.find(t.new, schema, dataType)
+		if domain == nil || domain.Kind != ir.TypeKindDomain || seen[domain] {
+			return false
+		}
+		seen[domain] = true
+		dataType = domain.BaseType
+	}
+	return normalizeBaseTypeName(dataType) == "numeric"
+}
+
 // anyComposite reports whether visit holds for one of the composite types that
 // a value of dataType holds and that both states have: the type itself, the
 // element of an array, and what a composite, a domain or a range of the

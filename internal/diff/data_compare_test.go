@@ -359,3 +359,51 @@ func TestDiffTableData_CompositeChanges(t *testing.T) {
 	_, err = diff()
 	require.ErrorContains(t, err, "attributes are (a, c, b) in the schema files and (a, b, c) in the database")
 }
+
+func TestDataOrder_DomainKeys(t *testing.T) {
+	domains := typesByName(
+		&ir.Type{Schema: "public", Name: "amount", Kind: ir.TypeKindDomain, BaseType: "numeric"},
+		&ir.Type{Schema: "public", Name: "balance", Kind: ir.TypeKindDomain, BaseType: "public.amount"},
+		&ir.Type{Schema: "public", Name: "fixed", Kind: ir.TypeKindDomain, BaseType: "numeric(6,2)"},
+		&ir.Type{Schema: "public", Name: "label", Kind: ir.TypeKindDomain, BaseType: "text"},
+	)
+	types := dataTypes{old: domains, new: domains}
+	parent := func(typ, id, value string) *ir.Table {
+		cols := textColumns("id", "code")
+		cols[1].DataType = typ
+		table := dataTestTable("parent", cols, []string{"id"}, []string{id, value})
+		table.Constraints["uk"] = &ir.Constraint{Type: ir.ConstraintTypeUnique, Columns: constraintColumns("code")}
+		return table
+	}
+	for _, typ := range []string{"public.amount", "public.balance", "public.label"} {
+		t.Run(typ, func(t *testing.T) {
+			d, err := diffRows(parent(typ, "1", "2.00"), parent(typ, "2", "2.0"), types, "public")
+			require.NoError(t, err)
+			ops, err := orderRowOperations([]*tableDataDiff{d})
+			require.NoError(t, err)
+			require.Len(t, ops, 2)
+			if typ == "public.label" {
+				// Text preserves both values as distinct keys.
+				require.Same(t, d.Inserts[0], ops[0])
+			} else {
+				require.Same(t, d.Deletes[0], ops[0])
+			}
+		})
+	}
+
+	// The parent acquires the key in an UPDATE, which would usually follow inserts.
+	p, err := diffRows(parent("public.balance", "1", "1.0"), parent("public.balance", "1", "2.0"), types, "public")
+	require.NoError(t, err)
+	child := dataTestTable("child", textColumns("id", "ref"), []string{"id"}, []string{"1", "2.00"})
+	child.Columns[1].DataType = "public.fixed"
+	child.Constraints["fk"] = &ir.Constraint{
+		Type: ir.ConstraintTypeForeignKey, Columns: constraintColumns("ref"),
+		ReferencedTable: "parent", ReferencedColumns: constraintColumns("code"),
+	}
+	c, err := diffRows(nil, child, types, "public")
+	require.NoError(t, err)
+	ops, err := orderRowOperations([]*tableDataDiff{p, c})
+	require.NoError(t, err)
+	require.Len(t, ops, 2)
+	require.Same(t, p.Updates[0], ops[0])
+}

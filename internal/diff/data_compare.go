@@ -12,13 +12,14 @@ import (
 
 // tableDataDiff holds the row changes of one table listed under [data].
 type tableDataDiff struct {
-	Table     *ir.Table      // desired table
-	Columns   []*ir.Column   // desired data columns, in row order
-	colIdx    map[string]int // column name -> index in Columns
-	oldColIdx map[string]int // column name -> index in a current row
-	key       []string       // primary key column names, in key order
-	pkIdx     []int          // indexes of the primary key columns within Columns
-	guard     *DataChange    // shared by all row changes of this table
+	Table          *ir.Table      // desired table
+	Columns        []*ir.Column   // desired data columns, in row order
+	numericColumns []bool         // numeric equality for dependency keys, indexed like Columns
+	colIdx         map[string]int // column name -> index in Columns
+	oldColIdx      map[string]int // column name -> index in a current row
+	key            []string       // primary key column names, in key order
+	pkIdx          []int          // indexes of the primary key columns within Columns
+	guard          *DataChange    // shared by all row changes of this table
 
 	Inserts, Updates, Deletes []*rowOperation
 }
@@ -183,6 +184,12 @@ func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string
 		colIdx:  newRows.colIdx,
 		key:     newTable.PrimaryKeyColumns(),
 		pkIdx:   newRows.pkIdx,
+	}
+
+	// Resolve domain chains once per column, outside the row-ordering loop.
+	d.numericColumns = make([]bool, len(d.Columns))
+	for i, column := range d.Columns {
+		d.numericColumns[i] = types.isNumeric(newTable.Schema, column.DataType)
 	}
 
 	oldRows := &keyedRows{}
