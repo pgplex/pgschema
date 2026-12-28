@@ -14,6 +14,7 @@ import (
 type tableDataDiff struct {
 	Table          *ir.Table      // desired table
 	Columns        []*ir.Column   // desired data columns, in row order
+	oldColumns     []*ir.Column   // current data columns in the order they were read
 	numericColumns []bool         // numeric equality for dependency keys, indexed like Columns
 	colIdx         map[string]int // column name -> index in Columns
 	oldColIdx      map[string]int // column name -> index in a current row
@@ -223,6 +224,7 @@ func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string
 
 	if oldTable != nil {
 		d.oldColIdx = oldRows.colIdx
+		d.oldColumns = oldTable.DataColumns()
 		oldColumns := make(map[string]*ir.Column, len(oldTable.Columns))
 		for _, column := range oldTable.Columns {
 			oldColumns[column.Name] = column

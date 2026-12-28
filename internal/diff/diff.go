@@ -30,6 +30,7 @@ const (
 	DiffTypeTablePersistence
 	DiffTypeTablePartition
 	DiffTypeTableInherit
+	DiffTypeTableData
 	DiffTypeView
 	DiffTypeViewTrigger
 	DiffTypeViewComment
@@ -99,6 +100,8 @@ func (d DiffType) String() string {
 		return "table.partition"
 	case DiffTypeTableInherit:
 		return "table.inherit"
+	case DiffTypeTableData:
+		return "table.data"
 	case DiffTypeView:
 		return "view"
 	case DiffTypeViewTrigger:
@@ -211,6 +214,8 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeTablePartition
 	case "table.inherit":
 		*d = DiffTypeTableInherit
+	case "table.data":
+		*d = DiffTypeTableData
 	case "view":
 		*d = DiffTypeView
 	case "view.trigger":
@@ -703,11 +708,21 @@ type rlsChange struct {
 	Forced  *bool // nil = no change, true = force, false = no force
 }
 
-// GenerateMigration compares two IR schemas and returns the SQL differences
 // GenerateMigration generates the migration diff using standard "smart qualification"
 // (the target-schema prefix is omitted on entity names).
+//
+// It panics if managed rows cannot be compared or ordered. Callers that
+// plan rows use GenerateMigrationForTarget to handle these errors.
 func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
-	return generateMigration(oldIR, newIR, targetSchema, false, 0, false)
+	return mustGenerate(generateMigration(oldIR, newIR, targetSchema, false, 0, false))
+}
+
+// mustGenerate is for the entry points that have no error result.
+func mustGenerate(diffs []Diff, err error) []Diff {
+	if err != nil {
+		panic(err)
+	}
+	return diffs
 }
 
 // GenerateMigrationForTarget is GenerateMigration for a target database whose
@@ -715,7 +730,10 @@ func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
 // server). It uses portable DDL when available and reports unsupported
 // changes such as partition generation-expression overrides before PG17.
 func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, targetMajorVersion int) ([]Diff, error) {
-	diffs := generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+	diffs, err := generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+	if err != nil {
+		return nil, err
+	}
 	if targetMajorVersion > 0 && targetMajorVersion < 17 {
 		for _, d := range diffs {
 			column, ok := d.Source.(*ColumnDiff)
@@ -735,9 +753,10 @@ func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, target
 // empty-to-target CREATE/ADD output; other diff paths are not part of the contract
 // and may still use standard smart qualification. Same-schema type references
 // stay bare because the IR stores them without schema identity (#493). Default
-// behavior (false) is unchanged for plan/apply.
+// behavior (false) is unchanged for plan/apply. As with GenerateMigration,
+// invalid managed rows cause a panic. Use GenerateMigrationForTarget for errors.
 func GenerateMigrationWithOptions(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool) []Diff {
-	return generateMigration(oldIR, newIR, targetSchema, qualifySchema, 0, false)
+	return mustGenerate(generateMigration(oldIR, newIR, targetSchema, qualifySchema, 0, false))
 }
 
 // GenerateDump creates an empty-to-target export while preserving partitioned
@@ -746,7 +765,10 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 	if err := validatePartitionIndexDependencies(schema, targetSchema); err != nil {
 		return nil, err
 	}
-	diffs := generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true)
+	diffs, err := generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true)
+	if err != nil {
+		return nil, err
+	}
 	var defaults []Diff
 	objects := make([]Diff, 0, len(diffs))
 	for _, step := range diffs {
@@ -761,7 +783,7 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 	return append(objects, defaults...), nil
 }
 
-func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) []Diff {
+func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) ([]Diff, error) {
 	diff := &ddlDiff{
 		targetMajorVersion:         targetMajorVersion,
 		addedSchemas:               []*ir.Schema{},
@@ -1167,6 +1189,20 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 					New: newType,
 				})
 			}
+		}
+	}
+
+	// Compare the rows of the tables listed under [data]. What a row holds can
+	// depend on the types, so they come first. A dump has no row changes: it
+	// writes the rows of a table itself, not as a migration.
+	if !dump {
+		dataDiffs, err := diffTableData(oldTables, newTables, dataTypes{old: oldTypes, new: newTypes}, targetSchema)
+		if err != nil {
+			return nil, err
+		}
+		diff.dataDiffs, err = generateDataSQL(dataDiffs, targetSchema, qualifySchema)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -2181,7 +2217,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		majorVersion:      targetMajorVersion,
 		shadowedFunctions: collector.shadowedFunctions,
 		shadowedTypes:     collector.shadowedTypes,
-	})
+	}), nil
 }
 
 // collectMigrationSQL populates the collector with SQL statements for the diff
