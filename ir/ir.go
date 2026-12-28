@@ -666,6 +666,9 @@ type Procedure struct {
 	Definition          string       `json:"definition"`
 	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
 	Language            string       `json:"language"`
+	IdentityArguments   string       `json:"-"`                             // pg_get_function_identity_arguments as used by procedure privileges
+	IsSecurityDefiner   bool         `json:"is_security_definer,omitempty"` // SECURITY DEFINER
+	SetConfig           []string     `json:"set_config,omitempty"`          // SET clauses from pg_proc.proconfig
 	Parameters          []*Parameter `json:"parameters,omitempty"`
 	Comment             string       `json:"comment,omitempty"`
 }

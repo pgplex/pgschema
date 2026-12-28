@@ -4,6 +4,6 @@
 CREATE FUNCTION upper(text) RETURNS varchar
 LANGUAGE sql IMMUTABLE AS $$ SELECT $1 $$;
 
--- The body changes: a procedure is dropped and created again
+-- Removing a parameter default requires dropping and recreating the procedure.
 CREATE PROCEDURE length(text)
 LANGUAGE sql AS $$ SELECT 2 $$;

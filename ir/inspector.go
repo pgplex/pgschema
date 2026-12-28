@@ -2117,6 +2117,9 @@ func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchem
 			Definition:          definition,
 			QualifiedDefinition: proc.QualifiedRoutineDefinition.String,
 			Language:            i.safeInterfaceToString(proc.ExternalLanguage),
+			IdentityArguments:   i.stripSameSchemaPrefixFromList(proc.ProcedureIdentityArguments.String, targetSchema),
+			IsSecurityDefiner:   proc.IsSecurityDefiner,
+			SetConfig:           proc.SetConfig,
 			Comment:             comment,
 			Parameters:          parameters,
 		}

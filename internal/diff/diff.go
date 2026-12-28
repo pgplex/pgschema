@@ -1759,6 +1759,14 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			recreatedFunctionPrivileges[fd.Old.Schema+"."+functionPrivilegeObjectName(fd.Old)] = true
 		}
 	}
+	// A parameter change can also force DROP PROCEDURE. Replay its ACL so a
+	// SECURITY DEFINER procedure does not regain default PUBLIC access.
+	recreatedProcedurePrivileges := make(map[string]bool)
+	for _, pd := range diff.modifiedProcedures {
+		if pd.requiresRecreate() {
+			recreatedProcedurePrivileges[pd.Old.Schema+"."+procedurePrivilegeObjectName(pd.Old)] = true
+		}
+	}
 	oldPrivs := make(map[string]*ir.Privilege)
 	newPrivs := make(map[string]*ir.Privilege)
 
@@ -1779,6 +1787,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// recreation; its grants are re-issued after it (#687).
 			if p.ObjectType == ir.PrivilegeObjectTypeFunction &&
 				(pinnedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName] || recreatedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName]) {
+				continue
+			}
+			if p.ObjectType == ir.PrivilegeObjectTypeProcedure && recreatedProcedurePrivileges[dbSchema.Name+"."+p.ObjectName] {
 				continue
 			}
 			// Likewise for a type dropped and created again because its
@@ -1948,6 +1959,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// state makes the desired revoke come back as an addition (#687).
 			if r.ObjectType == ir.PrivilegeObjectTypeFunction &&
 				(pinnedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName] || recreatedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName]) {
+				continue
+			}
+			if r.ObjectType == ir.PrivilegeObjectTypeProcedure && recreatedProcedurePrivileges[dbSchema.Name+"."+r.ObjectName] {
 				continue
 			}
 			// Likewise for a replaced type: the revoke is lost with the drop,
@@ -3314,9 +3328,16 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 			lateFunctions[functionPrivilegeObjectName(fn)] = true
 		}
 	}
+	lateProcedures := make(map[string]bool)
+	for _, pd := range d.modifiedProcedures {
+		if pd.requiresRecreate() {
+			lateProcedures[procedurePrivilegeObjectName(pd.New)] = true
+		}
+	}
 	var revokesNow []*ir.RevokedDefaultPrivilege
 	for _, r := range d.addedRevokedDefaultPrivs {
-		if r.ObjectType == ir.PrivilegeObjectTypeFunction && lateFunctions[r.ObjectName] {
+		if (r.ObjectType == ir.PrivilegeObjectTypeFunction && lateFunctions[r.ObjectName]) ||
+			(r.ObjectType == ir.PrivilegeObjectTypeProcedure && lateProcedures[r.ObjectName]) {
 			d.revokedDefaultPrivsAwaitingRoutines = append(d.revokedDefaultPrivsAwaitingRoutines, r)
 		} else {
 			revokesNow = append(revokesNow, r)
@@ -3457,7 +3478,7 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// Modifications (which contain REVOKEs) run before creates (which contain GRANTs)
 	// to prevent table-level REVOKEs from undoing column-level GRANTs.
 	// See https://github.com/pgplex/pgschema/issues/324
-	// New REVOKE ... FROM PUBLIC on the functions created only in this phase
+	// New REVOKE ... FROM PUBLIC on the routines created only in this phase
 	// come first (see generateCreateSQL for the rest).
 	generateRevokeDefaultPrivilegesSQL(d.revokedDefaultPrivsAwaitingRoutines, targetSchema, collector)
 	generateModifyPrivilegesSQL(d.modifiedPrivileges, targetSchema, collector)

@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -317,40 +318,7 @@ func generateFunctionSQL(function *ir.Function, targetSchema string, qualifySche
 		stmt.WriteString(fmt.Sprintf("\nROWS %s", function.Rows))
 	}
 
-	// Add SET clauses from pg_proc.proconfig.
-	// Each entry is a raw "key=value" pair (e.g., "search_path=public", "TimeZone=UTC").
-	// Render them in sorted order for deterministic output.
-	if len(function.SetConfig) > 0 {
-		sorted := make([]string, len(function.SetConfig))
-		copy(sorted, function.SetConfig)
-		sort.Strings(sorted)
-		for _, cfg := range sorted {
-			// Split on first '=' to separate key from value
-			eqIdx := strings.Index(cfg, "=")
-			if eqIdx < 0 {
-				continue
-			}
-			key := cfg[:eqIdx]
-			value := cfg[eqIdx+1:]
-
-			// search_path is a list of identifiers. PostgreSQL stores empty entries
-			// as "", which must be rendered as SQL string literals instead.
-			if key == "search_path" {
-				entries := splitTopLevelCommas(value)
-				for i, entry := range entries {
-					if strings.TrimSpace(entry) == `""` {
-						entries[i] = strings.Replace(entry, `""`, "''", 1)
-					}
-				}
-				stmt.WriteString(fmt.Sprintf("\nSET search_path = %s", strings.Join(entries, ",")))
-			} else {
-				// Non-search_path settings are string literals: the proconfig
-				// array stores values without quotes, but valid migration SQL
-				// requires them (e.g. SET DateStyle = 'ISO, MDY').
-				stmt.WriteString(fmt.Sprintf("\nSET %s = %s", key, quoteString(value)))
-			}
-		}
-	}
+	writeSetConfig(&stmt, function.SetConfig)
 
 	// Add the function body
 	if function.Definition != "" {
@@ -719,6 +687,37 @@ func generateFunctionComment(
 		CanRunInTransaction: true,
 	}
 	collector.collect(context, sql)
+}
+
+// writeSetConfig renders pg_proc.proconfig for functions and procedures in a
+// stable order without changing the inspected settings.
+func writeSetConfig(stmt *strings.Builder, config []string) {
+	sorted := slices.Clone(config)
+	sort.Strings(sorted)
+	for _, cfg := range sorted {
+		// Split on first '=' to separate key from value
+		key, value, ok := strings.Cut(cfg, "=")
+		if !ok {
+			continue
+		}
+
+		// search_path is a list of identifiers. PostgreSQL stores empty entries
+		// as "", which must be rendered as SQL string literals instead.
+		if key == "search_path" {
+			entries := splitTopLevelCommas(value)
+			for i, entry := range entries {
+				if strings.TrimSpace(entry) == `""` {
+					entries[i] = strings.Replace(entry, `""`, "''", 1)
+				}
+			}
+			stmt.WriteString(fmt.Sprintf("\nSET search_path = %s", strings.Join(entries, ",")))
+		} else {
+			// Non-search_path settings are string literals: the proconfig
+			// array stores values without quotes, but valid migration SQL
+			// requires them (e.g. SET DateStyle = 'ISO, MDY').
+			stmt.WriteString(fmt.Sprintf("\nSET %s = %s", key, quoteString(value)))
+		}
+	}
 }
 
 // setConfigEqual compares two SetConfig slices for equality.

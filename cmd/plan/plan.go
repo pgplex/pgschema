@@ -771,11 +771,15 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 		// Procedures
 		for _, proc := range schema.Procedures {
 			proc.Schema = toSchema
+			proc.IdentityArguments = replaceString(proc.IdentityArguments)
 			proc.QualifiedDefinition = remapParsedRoutineBody(proc.QualifiedDefinition, quotedFromSchema, quotedToSchema)
 			if proc.QualifiedDefinition != "" {
 				proc.Definition = proc.QualifiedDefinition
 			} else {
 				proc.Definition = replaceString(proc.Definition)
+			}
+			for i := range proc.SetConfig {
+				proc.SetConfig[i] = replaceString(proc.SetConfig[i])
 			}
 			for _, param := range proc.Parameters {
 				param.DataType = replaceString(param.DataType)

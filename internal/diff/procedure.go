@@ -38,32 +38,20 @@ func generateCreateProceduresSQL(procedures []*ir.Procedure, targetSchema string
 	}
 }
 
-// generateModifyProceduresSQL generates DROP and CREATE PROCEDURE statements for modified procedures
+func (d *procedureDiff) requiresRecreate() bool {
+	return !parametersEqual(d.Old.Parameters, d.New.Parameters)
+}
+
+func procedurePrivilegeObjectName(proc *ir.Procedure) string {
+	return proc.Name + "(" + proc.IdentityArguments + ")"
+}
+
+// generateModifyProceduresSQL generates changes to existing procedures.
 func generateModifyProceduresSQL(diffs []*procedureDiff, targetSchema string, collector *diffCollector) {
 	for _, diff := range diffs {
 		oldProc := diff.Old
 		newProc := diff.New
 
-		// Check if only comment changed (no body changes)
-		onlyCommentChanged := proceduresEqualExceptComment(oldProc, newProc) && oldProc.Comment != newProc.Comment
-
-		if onlyCommentChanged {
-			// Only the comment changed - generate just COMMENT ON PROCEDURE
-			generateProcedureComment(newProc, targetSchema, DiffTypeProcedure, DiffOperationAlter, collector)
-			continue
-		}
-
-		// Drop the old procedure first
-		dropSQL := generateDropProcedureSQL(oldProc, targetSchema, collector.shadowedFunctions)
-
-		// Create the new procedure. Pass collector.qualifySchema for coherence: this is
-		// a CREATE statement and should honor forced qualification like other creates.
-		// (Byte-identical in practice — only dump sets the flag, and dump never reaches
-		// the modify path, which is empty->target create-only.)
-		createSQL := generateProcedureSQL(newProc, targetSchema, collector.qualifySchema, collector.shadowedTypes)
-
-		// Create a single context with ALTER operation and multiple statements
-		// This represents the modification as a single operation in the summary
 		alterContext := &diffContext{
 			Type:                DiffTypeProcedure,
 			Operation:           DiffOperationAlter,
@@ -72,13 +60,27 @@ func generateModifyProceduresSQL(diffs []*procedureDiff, targetSchema string, co
 			CanRunInTransaction: true,
 		}
 
-		// Collect both DROP and CREATE as separate statements within a single diff
-		statements := []SQLStatement{
-			{SQL: dropSQL, CanRunInTransaction: true},
-			{SQL: createSQL, CanRunInTransaction: true},
+		if proceduresEqualExceptComment(oldProc, newProc) {
+			generateProcedureComment(newProc, targetSchema, DiffTypeProcedure, DiffOperationAlter, collector)
+			continue
 		}
 
-		collector.collectStatements(alterContext, statements)
+		createSQL := generateProcedureSQL(newProc, targetSchema, collector.qualifySchema, collector.shadowedTypes)
+		// Preserve the owner and EXECUTE privileges when changing the body or
+		// settings. Dropping a SECURITY DEFINER procedure can restore PUBLIC access.
+		if !diff.requiresRecreate() {
+			collector.collect(alterContext, createSQL)
+			if oldProc.Comment != newProc.Comment {
+				generateProcedureComment(newProc, targetSchema, DiffTypeProcedure, DiffOperationAlter, collector)
+			}
+			continue
+		}
+
+		dropSQL := generateDropProcedureSQL(oldProc, targetSchema, collector.shadowedFunctions)
+		collector.collectStatements(alterContext, []SQLStatement{
+			{SQL: dropSQL, CanRunInTransaction: true},
+			{SQL: createSQL, CanRunInTransaction: true},
+		})
 
 		// DROP PROCEDURE discards the comment, so re-emit it whenever the new
 		// procedure has one, even if it is unchanged (issue #677).
@@ -163,8 +165,10 @@ func generateProcedureSQL(procedure *ir.Procedure, targetSchema string, qualifyS
 		stmt.WriteString(fmt.Sprintf("\nLANGUAGE %s", procedure.Language))
 	}
 
-	// Note: Procedures don't have SECURITY DEFINER/INVOKER in PostgreSQL
-	// This is a function-only feature
+	if procedure.IsSecurityDefiner {
+		stmt.WriteString("\nSECURITY DEFINER")
+	}
+	writeSetConfig(&stmt, procedure.SetConfig)
 
 	// Add the procedure body
 	if procedure.Definition != "" {
@@ -237,68 +241,15 @@ func containsProcedureParameterReferences(body string) bool {
 	return false
 }
 
-// proceduresEqual compares two procedures for equality
 func proceduresEqual(old, new *ir.Procedure) bool {
-	if old.Schema != new.Schema {
-		return false
-	}
-	if old.Name != new.Name {
-		return false
-	}
-	if !routineDefinitionsEqual(old.Definition, new.Definition, old.QualifiedDefinition, new.QualifiedDefinition, old.Schema) {
-		return false
-	}
-	if old.Language != new.Language {
-		return false
-	}
-	if old.Comment != new.Comment {
-		return false
-	}
-
-	// Compare using normalized Parameters array instead of Signature
-	// This ensures proper comparison regardless of how parameters are specified
-	hasOldParams := len(old.Parameters) > 0
-	hasNewParams := len(new.Parameters) > 0
-
-	if hasOldParams && hasNewParams {
-		// Both have Parameters - compare them
-		return parametersEqual(old.Parameters, new.Parameters)
-	} else if hasOldParams || hasNewParams {
-		// One has Parameters, one doesn't - they're different
-		return false
-	}
-
-	// Both have no parameters - they're equal
-	return true
+	return old.Comment == new.Comment && proceduresEqualExceptComment(old, new)
 }
 
-// proceduresEqualExceptComment compares two procedures ignoring comment differences
-// Used to determine if only the comment changed (no body changes needed)
 func proceduresEqualExceptComment(old, new *ir.Procedure) bool {
-	if old.Schema != new.Schema {
-		return false
-	}
-	if old.Name != new.Name {
-		return false
-	}
-	if !routineDefinitionsEqual(old.Definition, new.Definition, old.QualifiedDefinition, new.QualifiedDefinition, old.Schema) {
-		return false
-	}
-	if old.Language != new.Language {
-		return false
-	}
-	// Note: We intentionally do NOT compare Comment here
-
-	hasOldParams := len(old.Parameters) > 0
-	hasNewParams := len(new.Parameters) > 0
-
-	if hasOldParams && hasNewParams {
-		return parametersEqual(old.Parameters, new.Parameters)
-	} else if hasOldParams || hasNewParams {
-		return false
-	}
-
-	return true
+	return old.Schema == new.Schema && old.Name == new.Name && old.Language == new.Language &&
+		old.IsSecurityDefiner == new.IsSecurityDefiner && setConfigEqual(old.SetConfig, new.SetConfig) &&
+		parametersEqual(old.Parameters, new.Parameters) &&
+		routineDefinitionsEqual(old.Definition, new.Definition, old.QualifiedDefinition, new.QualifiedDefinition, old.Schema)
 }
 
 // generateDropProcedureSQL generates a DROP PROCEDURE IF EXISTS statement. As

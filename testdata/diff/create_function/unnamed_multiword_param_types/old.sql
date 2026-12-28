@@ -12,8 +12,8 @@ LANGUAGE sql AS $$ SELECT $1 * length($2) $$;
 CREATE FUNCTION mask(flags bit varying, time without time zone, timestamp without time zone[]) RETURNS integer
 LANGUAGE sql AS $$ SELECT length(flags) $$;
 
--- Body changes: dropped and created again
-CREATE PROCEDURE log_at(timestamptz, time with time zone)
+-- Parameter default removed: dropped and created again
+CREATE PROCEDURE log_at(timestamptz, time with time zone DEFAULT NULL)
 LANGUAGE sql AS $$ SELECT 1 $$;
 
 -- Parameter names that are also the first word of such a type: dropped
