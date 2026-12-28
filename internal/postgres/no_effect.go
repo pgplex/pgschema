@@ -28,20 +28,24 @@ type NoEffectStatement struct {
 }
 
 // ownerAlterKinds are the ALTER targets whose OWNER TO is reported, mapped to the
-// keyword that must follow for two-word kinds.
-//
-// Schema and database are not schema-level objects, but they are named in the
-// statement, so it reaches past the temporary schema: on an external plan
-// database it changes the owner of a real schema, or of any database in that
-// cluster, the target included. ALTER FOREIGN DATA WRAPPER and the like are
-// left alone.
+// keyword that must follow for two-word kinds. ALTER FOREIGN DATA WRAPPER and
+// the like are left alone.
 var ownerAlterKinds = map[string]string{
 	"table": "", "view": "", "index": "", "sequence": "",
 	"function": "", "procedure": "", "routine": "", "aggregate": "",
 	"type": "", "domain": "",
 	"materialized": "view", "foreign": "table",
-	"schema": "", "database": "",
 }
+
+// namedOwnerAlterKinds are reported too, though not schema-level objects: the
+// statement names its object, so it reaches past the temporary schema. On an
+// external plan database it changes the owner of a real schema, or of any
+// database in that cluster, the target included.
+//
+// Their only form is ALTER <kind> <name> OWNER TO <role>, with a one-token name,
+// so OWNER is matched by position. The name can then be any identifier, rename
+// and attribute included, and a setting such as SET app.owner TO is no match.
+var namedOwnerAlterKinds = map[string]bool{"schema": true, "database": true}
 
 // ownerNameIntroducers precede an identifier, so an `owner` that follows one is
 // a column, attribute or constraint being renamed, not the OWNER TO action.
@@ -106,6 +110,13 @@ func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial b
 			}
 		}
 		return NoEffectGlobalDefaultPrivileges, whole, false
+	}
+
+	if namedOwnerAlterKinds[tokens[1].text] && !tokens[1].quoted {
+		if len(tokens) >= 6 && tokens[3].isKeyword("owner") && tokens[4].isKeyword("to") {
+			return NoEffectOwner, whole, false
+		}
+		return "", span{}, false
 	}
 
 	second, ok := ownerAlterKinds[tokens[1].text]

@@ -90,27 +90,35 @@ func TestPlan_ExternalPlanDatabaseKeepsOwners(t *testing.T) {
 	_, err := targetConn.ExecContext(ctx, "CREATE ROLE "+role)
 	require.NoError(t, err)
 
-	owners := func() (database, schema string) {
+	// attribute is a valid unquoted schema name that the scanner must not take
+	// for the keyword that introduces a renamed attribute.
+	_, err = planConn.ExecContext(ctx, "CREATE SCHEMA attribute")
+	require.NoError(t, err)
+
+	owners := func() (database, public, attribute string) {
 		require.NoError(t, targetConn.QueryRowContext(ctx,
 			"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1", targetDB).Scan(&database))
-		require.NoError(t, planConn.QueryRowContext(ctx,
-			"SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'").Scan(&schema))
-		return database, schema
+		schemaOwner := "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = $1"
+		require.NoError(t, planConn.QueryRowContext(ctx, schemaOwner, "public").Scan(&public))
+		require.NoError(t, planConn.QueryRowContext(ctx, schemaOwner, "attribute").Scan(&attribute))
+		return database, public, attribute
 	}
-	databaseOwner, schemaOwner := owners()
+	databaseOwner, publicOwner, attributeOwner := owners()
 	// The role cannot be dropped while it owns anything, so give back whatever
 	// a failing run handed it.
 	t.Cleanup(func() {
 		_, _ = targetConn.ExecContext(ctx, "ALTER DATABASE "+targetDB+" OWNER TO "+databaseOwner)
-		_, _ = planConn.ExecContext(ctx, "ALTER SCHEMA public OWNER TO "+schemaOwner)
+		_, _ = planConn.ExecContext(ctx, "ALTER SCHEMA public OWNER TO "+publicOwner)
+		_, _ = planConn.ExecContext(ctx, "ALTER SCHEMA attribute OWNER TO "+attributeOwner)
 		_, _ = targetConn.ExecContext(ctx, "DROP ROLE IF EXISTS "+role)
 	})
 
 	file := filepath.Join(t.TempDir(), "schema.sql")
 	require.NoError(t, os.WriteFile(file, []byte(`
-		CREATE TABLE item (id integer PRIMARY KEY);
+		CREATE TABLE "O'Brien" (id integer PRIMARY KEY);
 		ALTER DATABASE `+targetDB+` OWNER TO `+role+`;
 		ALTER SCHEMA public OWNER TO `+role+`;
+		ALTER SCHEMA attribute OWNER TO `+role+`;
 	`), 0644))
 
 	var warnings bytes.Buffer
@@ -130,11 +138,13 @@ func TestPlan_ExternalPlanDatabaseKeepsOwners(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, p.HasAnyChanges(), "the table should still be planned")
 
-	gotDatabaseOwner, gotSchemaOwner := owners()
+	gotDatabaseOwner, gotPublicOwner, gotAttributeOwner := owners()
 	require.Equal(t, databaseOwner, gotDatabaseOwner, "plan changed the target database's owner")
-	require.Equal(t, schemaOwner, gotSchemaOwner, "plan changed the owner of the plan database's public schema")
+	require.Equal(t, publicOwner, gotPublicOwner, "plan changed the owner of the plan database's public schema")
+	require.Equal(t, attributeOwner, gotAttributeOwner, "plan changed the owner of the plan database's attribute schema")
 
 	out := warnings.String()
 	require.Contains(t, out, "Warning: statement has no effect: ALTER DATABASE "+targetDB+" OWNER TO "+role)
 	require.Contains(t, out, "Warning: statement has no effect: ALTER SCHEMA public OWNER TO "+role)
+	require.Contains(t, out, "Warning: statement has no effect: ALTER SCHEMA attribute OWNER TO "+role)
 }

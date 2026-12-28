@@ -146,6 +146,7 @@ ALTER DATABASE owner OWNER TO "Eval Other";`,
 			sql: `ALTER SCHEMA app RENAME TO owner;
 ALTER SCHEMA owner RENAME TO app;
 ALTER DATABASE app SET search_path TO owner, public;
+ALTER DATABASE app SET app.owner TO alice;
 ALTER DATABASE app RENAME TO owner;
 ALTER TABLESPACE fast OWNER TO eval_other;`,
 			want: nil,
@@ -153,9 +154,40 @@ ALTER TABLESPACE fast OWNER TO eval_other;`,
 				"ALTER SCHEMA app RENAME TO owner;",
 				"ALTER SCHEMA owner RENAME TO app;",
 				"ALTER DATABASE app SET search_path TO owner, public;",
+				"ALTER DATABASE app SET app.owner TO alice;",
 				"ALTER DATABASE app RENAME TO owner;",
 				"ALTER TABLESPACE fast OWNER TO eval_other;",
 			},
+		},
+		{
+			// rename and attribute are unreserved, so they are valid unquoted
+			// names; for an object kind they introduce a name instead.
+			name: "schema or database named like a rename keyword",
+			sql: `ALTER DATABASE rename OWNER TO next_owner;
+ALTER SCHEMA attribute OWNER TO next_owner;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectOwner, SQL: `ALTER DATABASE rename OWNER TO next_owner`},
+				{Kind: NoEffectOwner, SQL: `ALTER SCHEMA attribute OWNER TO next_owner`},
+			},
+			gone: []string{"next_owner"},
+		},
+		{
+			// Inside a quoted identifier an apostrophe opens no string and --
+			// or /* no comment, so the statements after it are still scanned.
+			name: "string and comment openers inside a quoted identifier",
+			sql: `CREATE TABLE "O'Brien" (id int);
+ALTER SCHEMA public OWNER TO next_owner;
+ALTER SCHEMA "my--schema" OWNER TO next_owner;
+ALTER TABLE "a/*b" OWNER TO next_owner;
+ALTER DATABASE "it's" OWNER TO next_owner;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectOwner, SQL: `ALTER SCHEMA public OWNER TO next_owner`},
+				{Kind: NoEffectOwner, SQL: `ALTER SCHEMA "my--schema" OWNER TO next_owner`},
+				{Kind: NoEffectOwner, SQL: `ALTER TABLE "a/*b" OWNER TO next_owner`},
+				{Kind: NoEffectOwner, SQL: `ALTER DATABASE "it's" OWNER TO next_owner`},
+			},
+			kept: []string{`CREATE TABLE "O'Brien" (id int);`},
+			gone: []string{"next_owner"},
 		},
 		{
 			name: "semicolon inside a quoted identifier does not split",
