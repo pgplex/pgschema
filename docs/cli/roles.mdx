@@ -1,0 +1,178 @@
+---
+title: "Roles"
+---
+
+By default `pgschema` does not manage roles: they belong to the whole PostgreSQL cluster, not to a schema. Add a `[cluster.roles.<name>]` section to `pgschema.toml` to declare a role, its attributes and its memberships.
+
+```toml pgschema.toml
+[cluster.roles.app_owner]
+members = ["deploy_bot"]
+
+[cluster.roles.app_runtime]
+members = ["app_login"]
+
+[cluster.roles.app_reporting]
+login = true
+connection_limit = 5
+member_of = ["pg_read_all_data", "app_runtime"]
+
+[cluster.roles.app_legacy]
+state = "absent"
+```
+
+The sections are state, like the rest of the schema: `plan` compares them with the target's catalogs and `apply` makes the target match. Roles are never created on the plan database from this file. Without a `[cluster]` table nothing changes, so existing projects are not affected.
+
+## What Is Managed
+
+`pgschema` manages a role only when it has a section, named by its exact name. Every other role on the server is external: it is never created, altered or dropped, whatever its name. This includes the roles of your cloud provider and of other applications.
+
+| Section | Result |
+| --- | --- |
+| `[cluster.roles.app]` with no keys | The role exists. Its attributes are left as they are. |
+| `[cluster.roles.app]` with keys | The role exists, and each written key is enforced. |
+| `state = "absent"` | The role is dropped if it exists. |
+| No section | The role is not managed. |
+
+Removing a section stops managing the role. It does not drop it, and its memberships stay.
+
+## Keys
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `state` | string | `"present"` (default) or `"absent"` |
+| `login` | boolean | `LOGIN` / `NOLOGIN` |
+| `superuser` | boolean | `SUPERUSER` / `NOSUPERUSER` |
+| `createdb` | boolean | `CREATEDB` / `NOCREATEDB` |
+| `createrole` | boolean | `CREATEROLE` / `NOCREATEROLE` |
+| `inherit` | boolean | `INHERIT` / `NOINHERIT` |
+| `replication` | boolean | `REPLICATION` / `NOREPLICATION` |
+| `bypassrls` | boolean | `BYPASSRLS` / `NOBYPASSRLS` |
+| `connection_limit` | integer | `CONNECTION LIMIT`, `-1` for no limit |
+| `members` | list of role names | Roles that are members of this role |
+| `member_of` | list of role names | Roles this role is a member of |
+
+Only the keys you write are compared. A key you leave out is not reset on an existing role, and takes PostgreSQL's default when `pgschema` creates the role. A role created from an empty section cannot log in, because `CREATE ROLE` defaults to `NOLOGIN`.
+
+There is no password key. `pgschema` never reads or writes passwords: set them with `ALTER ROLE ... PASSWORD`, `\password` or your secret manager.
+
+An absent role cannot have other keys, and cannot be named in `members`, `member_of` or `[schema] owner`.
+
+## Memberships
+
+`members` and `member_of` declare the same thing from either side. Use whichever reads better; declaring a membership twice is fine.
+
+```toml
+[cluster.roles.app_runtime]
+members = ["app_login"]          # GRANT app_runtime TO app_login
+```
+
+A name in these lists may be a role without a section, such as an existing login or a predefined role like `pg_read_all_data`. It must exist on the target, and naming it never lets `pgschema` create, alter or drop it.
+
+Memberships are additive:
+
+- a declared membership that is missing is granted with a plain `GRANT role TO member`
+- a membership you remove from the file is **not** revoked
+- the options (`ADMIN`, `INHERIT`, `SET`) and the grantor of an existing membership are left alone
+
+On PostgreSQL 16 and later, a membership can exist without letting the member use the role: one granted `WITH INHERIT FALSE, SET FALSE`, or the row a role's creator gets automatically, which carries `ADMIN` only. If a declared membership exists only in that form, `plan` fails and prints the statement that repairs it:
+
+```sql
+GRANT app_owner TO deploy_bot WITH INHERIT TRUE, SET TRUE;
+```
+
+## Plan Output
+
+Roles come first in the plan, so the schema can grant to a role, or be [owned](/cli/owner) by one, that the same plan creates. Dropped roles come last, after the schema's own steps have revoked what they can.
+
+```
+Plan: 6 to add.
+
+Summary by type:
+  roles: 2 to add
+  memberships: 2 to add
+  tables: 1 to add
+  privileges: 1 to add
+
+Roles:
+  + app_reporting
+  + app_runtime
+
+Memberships:
+  + app_login in app_runtime
+  + app_reporting in pg_read_all_data
+```
+
+```sql
+CREATE ROLE app_reporting WITH LOGIN CONNECTION LIMIT 5;
+
+CREATE ROLE app_runtime;
+
+GRANT app_runtime TO app_login;
+
+GRANT pg_read_all_data TO app_reporting;
+
+CREATE TABLE IF NOT EXISTS item (
+    id integer,
+    CONSTRAINT item_pkey PRIMARY KEY (id)
+);
+
+GRANT SELECT ON TABLE item TO app_runtime;
+```
+
+A role whose written keys differ from the target gets one `ALTER ROLE` with only the differing options.
+
+## Dropping a Role
+
+`state = "absent"` plans `DROP ROLE` when the role exists, and nothing once it is gone.
+
+PostgreSQL refuses to drop a role that still owns objects or holds privileges, in any database of the cluster. Remove the role's grants from your schema files in the same change: the plan revokes them before the drop, and `plan` fails if a schema file still references a role declared absent. Anything outside the managed schema you clear yourself, usually with `REASSIGN OWNED` and `DROP OWNED` in each database.
+
+## Protected Roles
+
+- A name starting with `pg_` cannot have a section. Those names are reserved by PostgreSQL.
+- The superuser the cluster was initialized with (usually `postgres`) cannot have a section.
+- The role that runs `pgschema` may be declared, and may be granted a membership, but a plan that would alter or drop it is refused. Connect as another role for that change. The check runs at `plan` and again at `apply`, since a saved plan can be applied by a different role.
+
+## Requirements
+
+A superuser can apply any role change. Another role needs what PostgreSQL asks for each statement:
+
+- `CREATEROLE` to create, alter or drop roles. PostgreSQL limits further who may set `superuser`, `replication` and `bypassrls`.
+- To grant a membership: on PostgreSQL 16 and later, `ADMIN OPTION` on the granted role, which the creator of a role has automatically. On PostgreSQL 15, `CREATEROLE` is enough for roles that are not superusers.
+
+A common setup is a deployment role with `CREATEROLE` that declares itself a member of the roles it creates:
+
+```toml
+[cluster.roles.app_owner]
+members = ["deployer"]
+
+[schema]
+owner = "app_owner"
+```
+
+The membership is what lets `deployer` hand the objects it creates to `app_owner`.
+
+## Roles in Schema Files
+
+Roles stay out of schema files. `plan` and `apply` print a warning for each of these statements and skip it:
+
+- `CREATE`, `ALTER` and `DROP` of a `ROLE`, `USER` or `GROUP`
+- `GRANT role TO member` and `REVOKE role FROM member`
+
+Grants on objects (`GRANT SELECT ON ... TO`) are managed as before, and `CREATE USER MAPPING` is not a role statement.
+
+## Several Schemas
+
+Roles belong to the cluster, but `pgschema` runs per schema. When several runs target the same cluster, keep `[cluster]` in the config of one of them, or use the same sections everywhere. Two configs that disagree about a role will each plan a change back.
+
+## Concurrent Change Detection
+
+With a `[cluster]` table, the attributes of the managed roles and the declared memberships are part of the [schema fingerprint](/cli/apply#schema-fingerprint-validation). If one changes between `plan` and `apply`, `apply` stops and asks for a new plan.
+
+When you apply a saved plan with `--plan`, use the same `pgschema.toml` the plan was generated with.
+
+## What It Does Not Do
+
+- Passwords, `VALID UNTIL` and per-role settings (`ALTER ROLE ... SET`) are not managed.
+- Memberships are never revoked, and their options are never changed.
+- `dump` does not write roles. Write the sections for the roles you want managed by hand; an empty section adopts an existing role without changing it.

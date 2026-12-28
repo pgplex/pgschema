@@ -15,6 +15,11 @@ const (
 	// NoEffectGlobalDefaultPrivileges is ALTER DEFAULT PRIVILEGES without
 	// IN SCHEMA: a database-wide default ACL, not schema-level state (issue #603).
 	NoEffectGlobalDefaultPrivileges NoEffectKind = "global_default_privileges"
+	// NoEffectRole is CREATE, ALTER or DROP of a ROLE, USER or GROUP, and a
+	// GRANT or REVOKE of role membership. Roles are cluster-wide: they are
+	// declared under [cluster] in pgschema.toml and compared with the target's
+	// catalogs, never read from the plan database (issue #627).
+	NoEffectRole NoEffectKind = "role"
 )
 
 // NoEffectStatement is one statement in the desired-state SQL that cannot
@@ -47,6 +52,35 @@ var ownerAlterKinds = map[string]string{
 // and attribute included, and a setting such as SET app.owner TO is no match.
 var namedOwnerAlterKinds = map[string]bool{"schema": true, "database": true}
 
+// roleKinds are the keywords that name a role after CREATE, ALTER or DROP.
+// USER is also the first word of USER MAPPING, which is not a role.
+var roleKinds = map[string]bool{"role": true, "user": true, "group": true}
+
+// isRoleStatement reports whether the statement creates, alters or drops a
+// role, or grants or revokes membership in one.
+//
+// A membership GRANT or REVOKE is told from one on an object by having no ON:
+// every object form names its object after ON, and a role cannot be called
+// that without quotes.
+func isRoleStatement(tokens []sqlToken) bool {
+	if len(tokens) < 3 {
+		return false
+	}
+	switch {
+	case tokens[0].isKeyword("create"), tokens[0].isKeyword("alter"), tokens[0].isKeyword("drop"):
+		return roleKinds[tokens[1].text] && !tokens[1].quoted &&
+			!(tokens[1].isKeyword("user") && tokens[2].isKeyword("mapping"))
+	case tokens[0].isKeyword("grant"), tokens[0].isKeyword("revoke"):
+		for _, token := range tokens[1:] {
+			if token.depth == 0 && token.isKeyword("on") {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // ownerNameIntroducers precede an identifier, so an `owner` that follows one is
 // a column, attribute or constraint being renamed, not the OWNER TO action.
 var ownerNameIntroducers = map[string]bool{
@@ -58,6 +92,10 @@ var ownerNameIntroducers = map[string]bool{
 // in the plan database. On an external plan database a global ALTER DEFAULT
 // PRIVILEGES would otherwise persist and a schema or database OWNER TO would
 // change a real owner; an OWNER TO role is not stubbed there either.
+//
+// A role statement would create, change or drop a real role there, and a
+// membership GRANT or REVOKE a real grant: roles belong to the whole cluster,
+// not to the temporary schema.
 //
 // The scan is textual and best-effort: string literals, comments and
 // dollar-quoted bodies are skipped, so statements inside a DO block or function
@@ -98,10 +136,16 @@ func StripNoEffectStatements(sql string) (string, []NoEffectStatement) {
 // and the range of it to drop from the plan database SQL: the whole statement,
 // or with partial set, just the OWNER TO action among others.
 func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial bool) {
-	if len(tokens) < 3 || !tokens[0].isKeyword("alter") {
+	if len(tokens) < 3 {
 		return "", span{}, false
 	}
 	whole := span{tokens[0].pos, tokens[len(tokens)-1].end}
+	if isRoleStatement(tokens) {
+		return NoEffectRole, whole, false
+	}
+	if !tokens[0].isKeyword("alter") {
+		return "", span{}, false
+	}
 
 	if tokens[1].isKeyword("default") && tokens[2].isKeyword("privileges") {
 		for i := 3; i+1 < len(tokens); i++ {

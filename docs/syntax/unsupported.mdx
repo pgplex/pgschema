@@ -11,7 +11,9 @@ title: "Unsupported"
 - `CREATE TABLESPACE`
 - `CREATE USER`
 
-Roles stay out of your schema files, but you can still grant to them: `plan` stubs every role your schema references (`GRANT`/`REVOKE`, `CREATE POLICY ... TO`, `ALTER DEFAULT PRIVILEGES FOR ROLE`) in its temporary database, provided the role exists on the target database. See [Roles](/cli/plan-db#roles).
+Roles are not read from schema files. `plan` and `apply` warn about and skip `CREATE`, `ALTER` and `DROP` of a `ROLE`, `USER` or `GROUP`, and membership grants (`GRANT role TO member`). To manage roles and memberships, declare them in `pgschema.toml`: see [Roles](/cli/roles).
+
+You can still grant to roles in schema files: `plan` stubs every role your schema references (`GRANT`/`REVOKE`, `CREATE POLICY ... TO`, `ALTER DEFAULT PRIVILEGES FOR ROLE`) in its temporary database, provided the role exists on the target database. See [Roles](/cli/plan-db#roles).
 
 ## Database Level Commands
 

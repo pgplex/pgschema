@@ -86,6 +86,9 @@ type Inspector struct {
 	identitySequenceCaches map[[3]string]int64
 	// inspectOwners makes BuildIR read owners (see SetInspectOwners).
 	inspectOwners bool
+	// clusterConfig is the [cluster] table whose roles and memberships are
+	// read; nil reads none (see SetManagedCluster).
+	clusterConfig *ClusterConfig
 }
 
 // NewInspector creates a new schema inspector with optional ignore configuration
@@ -266,6 +269,12 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 	// Build indexes after views are loaded (indexes can reference materialized views)
 	if err := traced(ctx, "indexes", func(ctx context.Context) error { return i.buildIndexes(ctx, schema, targetSchema) }); err != nil {
 		return nil, fmt.Errorf("failed to build indexes: %w", err)
+	}
+
+	if i.clusterConfig != nil {
+		if err := traced(ctx, "cluster", func(ctx context.Context) error { return i.buildCluster(ctx, schema) }); err != nil {
+			return nil, err
+		}
 	}
 
 	// Owners go onto objects the steps above created

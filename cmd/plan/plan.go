@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pgplex/pgschema/cmd/util"
@@ -345,15 +346,23 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Roles are cluster-global and unmanaged: the provider stubs the ones the
 	// schema references, but only roles the target has (issue #450).
-	if err := validateReferencedRoles(ctx, &target, desiredState); err != nil {
+	if err := validateReferencedRoles(ctx, &target, desiredState, projectConfig.Cluster); err != nil {
 		return nil, err
 	}
 
 	schemaOwner := projectConfig.SchemaOwner()
 	if schemaOwner != "" {
-		if err := validateSchemaOwner(ctx, &target, schemaOwner); err != nil {
+		if err := validateSchemaOwner(ctx, &target, schemaOwner, projectConfig.Cluster); err != nil {
 			return nil, err
 		}
+	}
+
+	// Roles and memberships: [cluster] compared with the target's catalogs.
+	// Done before the plan database is touched, so a config the target
+	// cannot satisfy fails early.
+	rolesFirst, rolesLast, err := diff.GenerateClusterMigration(projectConfig.Cluster, currentStateIR.Cluster)
+	if err != nil {
+		return nil, err
 	}
 
 	// Apply desired state SQL to the provider (embedded postgres or external database)
@@ -417,6 +426,10 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate migration: %w", err)
 	}
+
+	// Roles are created, altered and granted before the schema's steps, which
+	// may grant to them or hand objects to them, and dropped after.
+	diffs = slices.Concat(rolesFirst, diffs, rolesLast)
 
 	// Create plan from diffs with fingerprint
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)

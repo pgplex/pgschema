@@ -36,6 +36,49 @@ ALTER TYPE mood OWNER TO "Mixed Role";`,
 			gone: []string{"OWNER TO"},
 		},
 		{
+			name: "role statements and membership grants",
+			sql: `CREATE ROLE app_owner NOLOGIN;
+create user app_login password 'secret';
+ALTER GROUP app_team ADD USER app_login;
+ALTER ROLE app_login SET search_path TO app;
+DROP ROLE IF EXISTS app_legacy;
+GRANT app_owner, app_team TO app_login WITH ADMIN OPTION;
+REVOKE ADMIN OPTION FOR app_owner FROM app_login;
+GRANT "on" TO app_login;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectRole, SQL: `CREATE ROLE app_owner NOLOGIN`},
+				{Kind: NoEffectRole, SQL: `create user app_login password`},
+				{Kind: NoEffectRole, SQL: `ALTER GROUP app_team ADD USER app_login`},
+				{Kind: NoEffectRole, SQL: `ALTER ROLE app_login SET search_path TO app`},
+				{Kind: NoEffectRole, SQL: `DROP ROLE IF EXISTS app_legacy`},
+				{Kind: NoEffectRole, SQL: `GRANT app_owner, app_team TO app_login WITH ADMIN OPTION`},
+				{Kind: NoEffectRole, SQL: `REVOKE ADMIN OPTION FOR app_owner FROM app_login`},
+				{Kind: NoEffectRole, SQL: `GRANT "on" TO app_login`},
+			},
+			gone: []string{"app_owner", "app_login", "app_legacy"},
+		},
+		{
+			name: "object grants and user mappings are not role statements",
+			sql: `GRANT SELECT ON item TO app_login;
+GRANT SELECT (id, note), UPDATE (note) ON TABLE item TO app_login;
+REVOKE ALL ON SEQUENCE counter FROM PUBLIC;
+GRANT USAGE ON SCHEMA app TO app_login;
+CREATE USER MAPPING FOR app_login SERVER files;
+ALTER USER MAPPING FOR app_login SERVER files OPTIONS (SET password 'x');
+DROP USER MAPPING IF EXISTS FOR app_login SERVER files;
+CREATE TABLE "role" ("user" text);`,
+			kept: []string{
+				"GRANT SELECT ON item TO app_login;",
+				"GRANT SELECT (id, note), UPDATE (note) ON TABLE item TO app_login;",
+				"REVOKE ALL ON SEQUENCE counter FROM PUBLIC;",
+				"GRANT USAGE ON SCHEMA app TO app_login;",
+				"CREATE USER MAPPING FOR app_login SERVER files;",
+				"ALTER USER MAPPING FOR app_login SERVER files OPTIONS (SET password 'x');",
+				"DROP USER MAPPING IF EXISTS FOR app_login SERVER files;",
+				`CREATE TABLE "role" ("user" text);`,
+			},
+		},
+		{
 			name: "global default privileges, schema-scoped form is kept",
 			sql: `ALTER DEFAULT PRIVILEGES FOR ROLE eval_owner
   GRANT SELECT ON TABLES TO eval_reader;

@@ -243,3 +243,54 @@ func TestHashObject(t *testing.T) {
 		t.Errorf("Different objects have same hash: %s", hash1)
 	}
 }
+
+// Roles and memberships are fingerprinted when [cluster] had them read, and
+// leave the fingerprint of every other project as it was.
+func TestComputeFingerprintWithCluster(t *testing.T) {
+	state := func(cluster *ir.Cluster) *ir.IR {
+		schemaIR := ir.NewIR()
+		schemaIR.Schemas["public"] = &ir.Schema{Name: "public"}
+		schemaIR.Cluster = cluster
+		return schemaIR
+	}
+	hash := func(cluster *ir.Cluster) string {
+		t.Helper()
+		fp, err := ComputeFingerprint(state(cluster), "public")
+		if err != nil {
+			t.Fatalf("ComputeFingerprint() error = %v", err)
+		}
+		return fp.Hash
+	}
+	schemaOnly, err := hashObject(&ir.Schema{Name: "public"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hash(nil); got != schemaOnly {
+		t.Errorf("without [cluster] the fingerprint is the schema's alone: got %s, want %s", got, schemaOnly)
+	}
+
+	managed := func() *ir.Cluster {
+		return &ir.Cluster{
+			Roles:       map[string]*ir.Role{"app": {Name: "app", Inherit: true, ConnectionLimit: -1}},
+			Memberships: []*ir.RoleMembership{{Role: "app", Member: "bob", Grantor: "dba", Inherit: true}},
+		}
+	}
+	base := hash(managed())
+	if base == schemaOnly {
+		t.Errorf("managed roles are part of the fingerprint")
+	}
+	changedRole := managed()
+	changedRole.Roles["app"].Login = true
+	changedMembership := managed()
+	changedMembership.Memberships[0].Inherit = false
+	if hash(changedRole) == base || hash(changedMembership) == base {
+		t.Errorf("a changed role or membership changes the fingerprint")
+	}
+	// Who is connected is not state: another role may apply the plan.
+	otherUser := managed()
+	otherUser.CurrentUser = "deploy_bot"
+	otherUser.Existing = map[string]bool{"app": true}
+	if hash(otherUser) != base {
+		t.Errorf("the connected role is not part of the fingerprint")
+	}
+}

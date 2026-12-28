@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	planCmd "github.com/pgplex/pgschema/cmd/plan"
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/internal/fingerprint"
 	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/internal/postgres"
@@ -204,6 +205,11 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		if err != nil {
 			return err
 		}
+	}
+
+	// A saved plan can be applied by another role than the one that made it
+	if err := refuseConnectedRoleChange(migrationPlan, &target); err != nil {
+		return err
 	}
 
 	// Check if there are any changes to apply by examining the plan diffs
@@ -440,6 +446,41 @@ func RunApply(cmd *cobra.Command, args []string) error {
 
 	// Apply the migration
 	return ApplyMigration(config, provider)
+}
+
+// refuseConnectedRoleChange rejects a plan that alters or drops the role
+// applying it. Plan refuses this for the role that plans; the check is repeated
+// here because the applying role can be a different one. PostgreSQL does not
+// drop the current user, and a role that alters itself can end up unable to
+// finish the plan.
+func refuseConnectedRoleChange(migrationPlan *plan.Plan, target *util.ConnectionConfig) error {
+	var roleChanges []plan.Step
+	for _, group := range migrationPlan.Groups {
+		for _, step := range group.Steps {
+			if step.Type == diff.DiffTypeRole.String() && step.Operation != diff.DiffOperationCreate.String() {
+				roleChanges = append(roleChanges, step)
+			}
+		}
+	}
+	if len(roleChanges) == 0 {
+		return nil
+	}
+
+	conn, err := util.Connect(target)
+	if err != nil {
+		return fmt.Errorf("connect to check the applying role: %w", err)
+	}
+	defer conn.Close()
+	var currentUser string
+	if err := conn.QueryRowContext(context.Background(), "SELECT current_user").Scan(&currentUser); err != nil {
+		return fmt.Errorf("check the applying role: %w", err)
+	}
+	for _, step := range roleChanges {
+		if diff.IsConnectedRoleChange(step.Type, step.Operation, step.Path, currentUser) {
+			return fmt.Errorf("the plan would %s role %s, which is the role applying it; apply as another role", step.Operation, ir.QuoteIdentifier(currentUser))
+		}
+	}
+	return nil
 }
 
 // validateSchemaFingerprint validates that the current database schema matches the expected fingerprint
