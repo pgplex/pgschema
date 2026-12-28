@@ -1,10 +1,3 @@
-CREATE TABLE IF NOT EXISTS accounts (
-    id integer NOT NULL,
-    email text NOT NULL
-) PARTITION BY HASH (lower(email));
-
-CREATE TABLE IF NOT EXISTS accounts_0 PARTITION OF accounts FOR VALUES WITH (modulus 2, remainder 0);
-
 CREATE TABLE IF NOT EXISTS events (
     region integer NOT NULL,
     created_at timestamptz NOT NULL
@@ -26,8 +19,30 @@ IMMUTABLE
 AS $$ SELECT id % 10
 $$;
 
+CREATE OR REPLACE FUNCTION lower(
+    text
+)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+AS $_$ SELECT upper($1)
+$_$;
+
+CREATE TABLE IF NOT EXISTS accounts (
+    id integer NOT NULL,
+    email text NOT NULL
+) PARTITION BY HASH (lower(email));
+
+CREATE TABLE IF NOT EXISTS accounts_0 PARTITION OF accounts FOR VALUES WITH (modulus 2, remainder 0);
+
 CREATE TABLE IF NOT EXISTS buckets (
     id integer NOT NULL
 ) PARTITION BY LIST (bucket(id));
 
 CREATE TABLE IF NOT EXISTS a_bucket PARTITION OF buckets FOR VALUES IN (0);
+
+CREATE TABLE IF NOT EXISTS shadowed (
+    name text NOT NULL
+) PARTITION BY LIST (public.lower(name));
+
+CREATE TABLE IF NOT EXISTS shadowed_a PARTITION OF shadowed FOR VALUES IN ('A');

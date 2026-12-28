@@ -387,11 +387,11 @@ func (ep *EmbeddedPostgres) ApplySchema(ctx context.Context, schema string, sql 
 	// Strip schema qualifications from SQL before applying to temporary schema
 	// This ensures that objects are created in the temporary schema via search_path
 	// rather than being explicitly qualified with the original schema name
-	catalogTypes, err := queryCatalogTypeNames(ctx, conn)
+	catalogNames, err := queryCatalogNames(ctx, conn)
 	if err != nil {
 		return err
 	}
-	schemaAgnosticSQL := qualifyShadowedTypeReferences(sql, schema, ep.tempSchema, catalogTypes)
+	schemaAgnosticSQL := qualifyShadowedReferences(sql, schema, ep.tempSchema, catalogNames)
 	schemaAgnosticSQL = stripSchemaQualifications(schemaAgnosticSQL, schema)
 
 	// Replace schema names in ALTER DEFAULT PRIVILEGES statements

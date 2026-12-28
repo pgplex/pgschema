@@ -3544,7 +3544,8 @@ func (d *ddlDiff) generateDropSQL(targetSchema string, collector *diffCollector,
 	// Drop functions. A function that a dropped type still references (a
 	// range's subtype_diff, a domain's CHECK or default) cannot go until the
 	// type has, and the type cannot go until the tables using it have, so
-	// those functions wait for the end of the drop phase.
+	// those functions wait for the end of the drop phase. So do the functions
+	// that a dropped table calls.
 	// The old definition of a replaced type (a changed range) is dropped here
 	// as well; its new definition is created in the create phase.
 	replaced := replacedTypes(d.modifiedTypes)
@@ -3554,7 +3555,7 @@ func (d *ddlDiff) generateDropSQL(targetSchema string, collector *diffCollector,
 		droppedTypes = append(droppedTypes, diff.Old)
 		replacedOld[diff.Old] = diff
 	}
-	functionsToDrop, functionsAfterTypes := holdBackFunctionsOfDroppedTypes(d.droppedFunctions, droppedTypes)
+	functionsToDrop, functionsAfterTypes := holdBackFunctionsOfDroppedObjects(d.droppedFunctions, droppedTypes, d.droppedTables)
 	generateDropFunctionsSQL(functionsToDrop, targetSchema, collector)
 
 	// Drop procedures
@@ -5148,20 +5149,32 @@ func procedureSignatureReferencesRelation(proc *ir.Procedure, relations map[stri
 	return false
 }
 
-// holdBackFunctionsOfDroppedTypes splits the dropped functions into those that
-// can go in the usual slot and those a dropped type still references, which
-// must wait until after the types are dropped. A function a held function
+// holdBackFunctionsOfDroppedObjects splits the dropped functions into those that
+// can go in the usual slot and those a dropped type or table still references
+// (a partition key, default, CHECK or index calls it), which must wait until
+// after the tables and types are dropped. A function that takes or returns the
+// row type of a dropped table goes before that table. A function a held function
 // depends on (a callee recorded in Dependencies) is held as well, since it
 // cannot be dropped while its caller exists. Order within each part is kept.
-func holdBackFunctionsOfDroppedTypes(functions []*ir.Function, types []*ir.Type) (now, afterTypes []*ir.Function) {
-	if len(functions) == 0 || len(types) == 0 {
+func holdBackFunctionsOfDroppedObjects(functions []*ir.Function, types []*ir.Type, tables []*ir.Table) (now, afterTypes []*ir.Function) {
+	if len(functions) == 0 || len(types)+len(tables) == 0 {
 		return functions, nil
 	}
 	held := make(map[*ir.Function]bool)
+	relations := RelationLookup(tables, nil)
 	for _, fn := range functions {
 		lookup := buildFunctionLookup([]*ir.Function{fn})
 		for _, typeObj := range types {
 			if typeReferencesNewFunction(typeObj, lookup) {
+				held[fn] = true
+				break
+			}
+		}
+		if functionSignatureReferencesRelation(fn, relations) {
+			continue
+		}
+		for _, table := range tables {
+			if tableReferencesNewFunction(table, lookup) {
 				held[fn] = true
 				break
 			}

@@ -1425,8 +1425,8 @@ CREATE TYPE "pgschema_tmp_x" . status AS ENUM ('a');
 	}
 }
 
-func TestQualifyShadowedTypeReferences(t *testing.T) {
-	catalogTypes := map[string]bool{"name": true, "text": true}
+func TestQualifyShadowedReferences(t *testing.T) {
+	catalogNames := map[string]bool{"name": true, "text": true}
 	sql := `CREATE TABLE public.name (id bigint);
 CREATE TABLE public.other (n public.name, m public.other);
 CREATE FUNCTION f(nm public.name, x "public"."name", s text) RETURNS SETOF public.name
@@ -1437,8 +1437,8 @@ CREATE TABLE public.other (n "tmp".name, m public.other);
 CREATE FUNCTION f(nm "tmp".name, x "tmp"."name", s text) RETURNS SETOF "tmp".name
 LANGUAGE sql AS $$ SELECT * FROM public.name $$;
 COMMENT ON FUNCTION f IS 'public.name';`
-	if got := qualifyShadowedTypeReferences(sql, "public", "tmp", catalogTypes); got != want {
-		t.Errorf("qualifyShadowedTypeReferences() =\n%s\nwant:\n%s", got, want)
+	if got := qualifyShadowedReferences(sql, "public", "tmp", catalogNames); got != want {
+		t.Errorf("qualifyShadowedReferences() =\n%s\nwant:\n%s", got, want)
 	}
 
 	// An apostrophe inside a quoted identifier does not open a string literal.
@@ -1446,14 +1446,14 @@ COMMENT ON FUNCTION f IS 'public.name';`
 COMMENT ON TABLE public.name IS 'see public.name';`
 	wantQuotedIdent := `CREATE TABLE "tmp".name ("driver's license" text);
 COMMENT ON TABLE "tmp".name IS 'see public.name';`
-	if got := qualifyShadowedTypeReferences(quotedIdent, "public", "tmp", catalogTypes); got != wantQuotedIdent {
-		t.Errorf("qualifyShadowedTypeReferences() =\n%s\nwant:\n%s", got, wantQuotedIdent)
+	if got := qualifyShadowedReferences(quotedIdent, "public", "tmp", catalogNames); got != wantQuotedIdent {
+		t.Errorf("qualifyShadowedReferences() =\n%s\nwant:\n%s", got, wantQuotedIdent)
 	}
 
 	// No created object shares a pg_catalog type name: unchanged.
 	plain := "CREATE TABLE public.t (n name);\nCREATE FUNCTION g(x public.t) RETURNS text LANGUAGE sql AS $$ SELECT 'a' $$;"
-	if got := qualifyShadowedTypeReferences(plain, "public", "tmp", catalogTypes); got != plain {
-		t.Errorf("qualifyShadowedTypeReferences() changed SQL without shadowed types:\n%s", got)
+	if got := qualifyShadowedReferences(plain, "public", "tmp", catalogNames); got != plain {
+		t.Errorf("qualifyShadowedReferences() changed SQL without shadowed types:\n%s", got)
 	}
 }
 

@@ -33,3 +33,14 @@ CREATE TABLE public.names (
     first text NOT NULL,
     last text NOT NULL
 ) PARTITION BY RANGE (last COLLATE "C", first text_pattern_ops);
+
+-- Shadows pg_catalog.lower(text), so its calls have to stay qualified.
+CREATE FUNCTION public.lower(text) RETURNS text
+LANGUAGE sql IMMUTABLE
+AS $$ SELECT upper($1) $$;
+
+CREATE TABLE public.shadowed (
+    name text NOT NULL
+) PARTITION BY LIST (public.lower(name));
+
+CREATE TABLE public.shadowed_a PARTITION OF public.shadowed FOR VALUES IN ('A');

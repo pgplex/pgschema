@@ -630,7 +630,10 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 			if table.PartitionBound != "" {
 				table.PartitionBound = stripQualifiers(replaceString(table.PartitionBound))
 			}
-			table.PartitionKey = stripQualifiers(replaceString(table.PartitionKey))
+			// The key is deparsed with the table's schema on the search_path, so a
+			// qualifier of that schema is only there because the bare name would
+			// resolve to something else, and it has to stay.
+			table.PartitionKey = replaceString(table.PartitionKey)
 
 			// Normalize schema references in LIKE clauses
 			for i := range table.LikeClauses {

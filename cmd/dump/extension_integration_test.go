@@ -68,6 +68,9 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 		CREATE FUNCTION get_attrs(p extensions.hstore) RETURNS extensions.hstore LANGUAGE sql AS $$ SELECT p $$;
 		CREATE FUNCTION extensions.bucket(id integer) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT id % 10 $$;
 		CREATE TABLE buckets (id integer NOT NULL) PARTITION BY LIST (extensions.bucket(id));
+		CREATE FUNCTION lower(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT upper($1) $$;
+		CREATE TABLE shadowed (name text NOT NULL) PARTITION BY LIST (public.lower(name));
+		CREATE TABLE shadowed_a PARTITION OF shadowed FOR VALUES IN ('A');
 		COMMENT ON FUNCTION get_attrs(extensions.hstore) IS 'qualified extension type';
 		REVOKE EXECUTE ON FUNCTION get_attrs(extensions.hstore) FROM PUBLIC;
 		GRANT EXECUTE ON FUNCTION get_attrs(extensions.hstore) TO extension_reader;
@@ -89,6 +92,7 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 		"attrs extensions.hstore",
 		"history extensions.hstore[]",
 		"PARTITION BY LIST (extensions.bucket(id))",
+		"PARTITION BY LIST (public.lower(name))",
 		"p extensions.hstore",
 		"RETURNS extensions.hstore",
 		"COMMENT ON FUNCTION get_attrs(extensions.hstore)",
@@ -103,6 +107,8 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 	_, err = db.ExecContext(ctx, `
 		DROP TABLE images;
 		DROP TABLE buckets;
+		DROP TABLE shadowed;
+		DROP FUNCTION public.lower(text);
 		DROP FUNCTION get_attrs(extensions.hstore);
 		DROP PROCEDURE set_attrs(extensions.hstore);
 		SET search_path TO public;
@@ -110,6 +116,8 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, dumped)
 	require.NoError(t, err, dumped)
+	_, err = db.ExecContext(ctx, "INSERT INTO shadowed VALUES ('a')")
+	require.NoError(t, err, "the restored key must call public.lower")
 	roundtrip, err := ExecuteDump(config)
 	require.NoError(t, err)
 	require.Equal(t, dumped, roundtrip)

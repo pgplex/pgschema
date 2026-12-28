@@ -9,18 +9,6 @@
     {
       "steps": [
         {
-          "sql": "CREATE TABLE IF NOT EXISTS accounts (\n    id integer NOT NULL,\n    email text NOT NULL\n) PARTITION BY HASH (lower(email));",
-          "type": "table",
-          "operation": "create",
-          "path": "public.accounts"
-        },
-        {
-          "sql": "CREATE TABLE IF NOT EXISTS accounts_0 PARTITION OF accounts FOR VALUES WITH (modulus 2, remainder 0);",
-          "type": "table",
-          "operation": "create",
-          "path": "public.accounts_0"
-        },
-        {
           "sql": "CREATE TABLE IF NOT EXISTS events (\n    region integer NOT NULL,\n    created_at timestamptz NOT NULL\n) PARTITION BY RANGE (region, date_trunc('day'::text, (created_at AT TIME ZONE 'UTC'::text)));",
           "type": "table",
           "operation": "create",
@@ -45,6 +33,24 @@
           "path": "public.bucket"
         },
         {
+          "sql": "CREATE OR REPLACE FUNCTION lower(\n    text\n)\nRETURNS text\nLANGUAGE sql\nIMMUTABLE\nAS $_$ SELECT upper($1)\n$_$;",
+          "type": "function",
+          "operation": "create",
+          "path": "public.lower"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS accounts (\n    id integer NOT NULL,\n    email text NOT NULL\n) PARTITION BY HASH (lower(email));",
+          "type": "table",
+          "operation": "create",
+          "path": "public.accounts"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS accounts_0 PARTITION OF accounts FOR VALUES WITH (modulus 2, remainder 0);",
+          "type": "table",
+          "operation": "create",
+          "path": "public.accounts_0"
+        },
+        {
           "sql": "CREATE TABLE IF NOT EXISTS buckets (\n    id integer NOT NULL\n) PARTITION BY LIST (bucket(id));",
           "type": "table",
           "operation": "create",
@@ -55,6 +61,18 @@
           "type": "table",
           "operation": "create",
           "path": "public.a_bucket"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS shadowed (\n    name text NOT NULL\n) PARTITION BY LIST (public.lower(name));",
+          "type": "table",
+          "operation": "create",
+          "path": "public.shadowed"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS shadowed_a PARTITION OF shadowed FOR VALUES IN ('A');",
+          "type": "table",
+          "operation": "create",
+          "path": "public.shadowed_a"
         }
       ]
     }
