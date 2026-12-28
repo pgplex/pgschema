@@ -62,12 +62,25 @@ func TestDataStateChanges(t *testing.T) {
 	require.ErrorContains(t, check(), `"archive"."child"`)
 	old.AllInheritanceChildren = nil
 
-	// An added column must accept the current rows before the first UPDATE.
+	// A new writable column can be added nullable until the row changes run.
+	added := &ir.Column{Name: "label", DataType: "text"}
+	next.Columns = append(next.Columns, added)
+	next.Rows = []*ir.Row{{Values: []*string{new("1"), new("one")}}}
+	require.NoError(t, check())
+	next.IgnoredDataColumns = []string{"label"}
+	require.ErrorContains(t, check(), `column "label" as NOT NULL`)
+	next.IgnoredDataColumns = nil
+	added.IsInherited = true
+	require.ErrorContains(t, check(), `column "label" as NOT NULL`)
+	added.IsInherited = false
+
+	// A domain can still prohibit NULL during the ADD COLUMN.
 	schema := desired.Schemas["public"]
 	schema.Types["required"] = &ir.Type{Kind: ir.TypeKindDomain, BaseType: "text", NotNull: true}
 	schema.Types["wrapped"] = &ir.Type{Kind: ir.TypeKindDomain, BaseType: "public.required"}
-	added := &ir.Column{Name: "label", DataType: "public.wrapped", IsNullable: true}
-	next.Columns = append(next.Columns, added)
+	added.DataType = "public.wrapped"
+	require.ErrorContains(t, check(), `column "label" as NOT NULL`)
+	added.IsNullable = true
 	require.ErrorContains(t, check(), `column "label" as NOT NULL`)
 	added.DefaultValue = new("'fallback'")
 	require.NoError(t, check())

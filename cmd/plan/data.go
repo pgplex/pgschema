@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/ir"
 )
 
@@ -227,17 +228,17 @@ func validateDataTableChange(current, desired *ir.Table, desiredSchema *ir.Schem
 		return fmt.Errorf("table %q has no rows in the schema files, but %s; pgschema does not empty a table listed under [data]. Run pgschema dump to write the rows of the database into the schema files, or remove the table from [data] tables", name, rows)
 	}
 
-	// The schema changes run before the row changes, and PostgreSQL refuses
-	// this one for a table that has rows.
+	// Check the definition used before the backfill. Even if we can defer
+	// the column's NOT NULL, its domain may itself prohibit NULL.
 	currentColumns := make(map[string]bool, len(current.Columns))
 	for _, column := range current.Columns {
 		currentColumns[column.Name] = true
 	}
 	for _, column := range desired.Columns {
-		if currentColumns[column.Name] || desiredSchema.CanOmitDataColumn(column) {
+		if currentColumns[column.Name] || desiredSchema.CanOmitDataColumn(diff.DataColumnForAdd(desired, column)) {
 			continue
 		}
-		return fmt.Errorf("table %q has rows (%s), and the schema files add column %q as NOT NULL with no default, which PostgreSQL rejects for a table that has rows: give the column a default, or add it without NOT NULL first and set NOT NULL in a later plan", name, rows, column.Name)
+		return fmt.Errorf("table %q has rows (%s), and the schema files add column %q as NOT NULL with no default. The column or its domain would reject NULL before the row changes run. Give the column a default or use a nullable type and column until the rows are populated", name, rows, column.Name)
 	}
 	return nil
 }
