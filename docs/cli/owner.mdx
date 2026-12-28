@@ -51,7 +51,7 @@ The first plan after you add the setting lists every object whose owner differs.
 
 ## Requirements
 
-`pgschema` does not create roles. The owner must exist on the target database, and `plan` fails if it does not.
+The owner must exist on the target database, or be declared under [`[cluster]`](/cli/roles) so the same plan creates it. `plan` fails otherwise.
 
 A superuser can apply any ownership change. For any other role, PostgreSQL requires that the role running `apply`:
 
@@ -67,6 +67,8 @@ CREATE ROLE app_owner NOLOGIN;
 CREATE ROLE deployer LOGIN;
 GRANT app_owner TO deployer;
 ```
+
+The owner role and the membership can also be declared in `pgschema.toml`, see [Roles](/cli/roles).
 
 The first `apply` after adding the setting changes objects that someone else created. Run it as a superuser, or as the current owner of those objects if that role is a member of the new owner. Later runs can use `deployer`.
 

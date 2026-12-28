@@ -97,6 +97,8 @@ type TypeSummary struct {
 type Type string
 
 const (
+	TypeRole                    Type = "roles"
+	TypeMembership              Type = "memberships"
 	TypeSchema                  Type = "schemas"
 	TypeType                    Type = "types"
 	TypeFunction                Type = "functions"
@@ -130,6 +132,8 @@ const (
 // getObjectOrder returns the dependency order for database objects
 func getObjectOrder() []Type {
 	return []Type{
+		TypeRole,
+		TypeMembership,
 		TypeSchema,
 		TypeDefaultPrivilege,
 		TypeType,
@@ -549,7 +553,7 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 		}
 
 		// Normalize object type to match the expected format (add 's' for plural)
-		stepObjTypeStr := step.Type
+		stepObjTypeStr := summaryTypeOf(step.Type)
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
 			stepObjTypeStr += "s"
 		}
@@ -1170,7 +1174,7 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 
 	for _, step := range p.changes() {
 		// Normalize object type
-		stepObjTypeStr := step.Type
+		stepObjTypeStr := summaryTypeOf(step.Type)
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
 			stepObjTypeStr += "s"
 		}
@@ -1218,8 +1222,35 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 			symbol = c.PlanSymbol("change")
 		}
 
-		fmt.Fprintf(summary, "  %s %s\n", symbol, nonTableDisplayName(change.path))
+		name := nonTableDisplayName(change.path)
+		if objType == string(TypeMembership) {
+			name = membershipDisplayName(change.path)
+		}
+		fmt.Fprintf(summary, "  %s %s\n", symbol, name)
 	}
+}
+
+// membershipStepType is the step type of a role membership. Its summary type
+// is not its own name in the plural, as it is for the other types.
+const membershipStepType = "role.membership"
+
+// summaryTypeOf returns the name a step type is counted and listed under,
+// before it is made plural.
+func summaryTypeOf(stepType string) string {
+	if stepType == membershipStepType {
+		return "membership"
+	}
+	return stepType
+}
+
+// membershipDisplayName returns how the summary lists a membership, whose
+// path is the role and then its member: "app_login in app_runtime".
+func membershipDisplayName(path string) string {
+	names := diff.SplitPath(path)
+	if len(names) != 2 {
+		return path
+	}
+	return names[1] + " in " + names[0]
 }
 
 // revokedDefaultPathPrefix starts the path of a revoked default privilege:

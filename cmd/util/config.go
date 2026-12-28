@@ -23,6 +23,9 @@ const (
 	// configDocsURL documents the file format; appended to load errors.
 	configDocsURL = "https://www.pgschema.com/cli/ignore"
 
+	// clusterDocsURL documents the [cluster] table.
+	clusterDocsURL = "https://www.pgschema.com/cli/roles"
+
 	// removedStorageParametersKey is the opt-in that table storage parameters
 	// shipped behind in pgschema 2.1.0. They are always managed now.
 	removedStorageParametersKey = "manage_table_storage_parameters"
@@ -38,6 +41,10 @@ type Config struct {
 	// Schema holds the settings of the schema a run targets. It is nil when
 	// the file has no [schema] table.
 	Schema *SchemaConfig `toml:"schema,omitempty"`
+
+	// Cluster holds the roles pgschema manages. It is nil when the file has
+	// no [cluster] table, and roles are then not managed.
+	Cluster *ir.ClusterConfig `toml:"cluster,omitempty"`
 }
 
 // SchemaConfig is the [schema] table.
@@ -140,6 +147,14 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 	// template, the run would silently stop managing ownership.
 	if md.IsDefined("schema", "owner") && config.Schema.Owner == "" {
 		return nil, fmt.Errorf("schema.owner in %s is empty: name a role, or delete the key to leave ownership unmanaged", filePath)
+	}
+
+	if err := config.Cluster.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w (see %s)", filePath, err, clusterDocsURL)
+	}
+	// A role being dropped cannot be the owner the same run hands objects to.
+	if owner := config.SchemaOwner(); config.Cluster.Retires(owner) {
+		return nil, fmt.Errorf("%s: schema.owner names %s, which cluster.roles.%s declares absent", filePath, owner, owner)
 	}
 
 	logger.Get().Debug("loaded config file", "file", filePath)

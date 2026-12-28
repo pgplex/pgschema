@@ -10,9 +10,12 @@ import (
 	"github.com/pgplex/pgschema/ir"
 )
 
-// validateSchemaOwner rejects a [schema] owner the target does not have.
-// pgschema does not create roles, and every ownership step would fail at apply.
-func validateSchemaOwner(ctx context.Context, cfg *util.ConnectionConfig, owner string) error {
+// validateSchemaOwner rejects a [schema] owner the target does not have and
+// the plan does not create: every ownership step would fail at apply.
+func validateSchemaOwner(ctx context.Context, cfg *util.ConnectionConfig, owner string, cluster *ir.ClusterConfig) error {
+	if cluster.Creates(owner) {
+		return nil
+	}
 	conn, err := util.Connect(cfg)
 	if err != nil {
 		return fmt.Errorf("connect to check the schema owner: %w", err)
@@ -22,7 +25,7 @@ func validateSchemaOwner(ctx context.Context, cfg *util.ConnectionConfig, owner 
 	var found int
 	err = conn.QueryRowContext(ctx, "SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1", owner).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("role %s is the [schema] owner in pgschema.toml but does not exist on the target database; pgschema does not manage roles, create it on the target first", ir.QuoteIdentifier(owner))
+		return fmt.Errorf("role %s is the [schema] owner in pgschema.toml but does not exist on the target database; create it on the target first, or declare it under [cluster] in pgschema.toml", ir.QuoteIdentifier(owner))
 	}
 	if err != nil {
 		return fmt.Errorf("check the schema owner: %w", err)

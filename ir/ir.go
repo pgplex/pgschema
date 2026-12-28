@@ -10,7 +10,10 @@ import (
 type IR struct {
 	Metadata Metadata           `json:"metadata"`
 	Schemas  map[string]*Schema `json:"schemas"` // schema_name -> Schema
-	mu       sync.RWMutex       // Protects concurrent access to Schemas
+	// Cluster is the roles and memberships [cluster] manages, read from a
+	// target only when the section is present.
+	Cluster *Cluster     `json:"cluster,omitempty"`
+	mu      sync.RWMutex // Protects concurrent access to Schemas
 }
 
 // Metadata contains information about the schema dump

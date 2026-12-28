@@ -1,0 +1,189 @@
+package diff
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/pgplex/pgschema/ir"
+)
+
+func roleTestSQL(steps []Diff) []string {
+	var out []string
+	for _, step := range steps {
+		for _, statement := range step.Statements {
+			out = append(out, step.Type.String()+"/"+step.Operation.String()+" "+step.Path+": "+statement.SQL)
+		}
+	}
+	return out
+}
+
+func TestGenerateClusterMigration(t *testing.T) {
+	yes, no, limit := true, false, 5
+	config := &ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
+		// Created, with only the written keys spelled out
+		"app_reporting": {Login: &yes, Inherit: &no, ConnectionLimit: &limit, MemberOf: []string{"pg_read_all_data"}},
+		// Created with nothing written
+		"App Owner": {Members: []string{"deploy_bot", "app_admin"}},
+		// Exists: one written key differs, one matches, the rest are not written
+		"app_runtime": {Login: &no, CreateDB: &no, Members: []string{"app_login"}},
+		// Exists and matches
+		"app_admin": {CreateRole: &yes},
+		// Declared absent: one exists, one is already gone
+		"app_legacy": {State: ir.RoleStateAbsent},
+		"app_gone":   {State: ir.RoleStateAbsent},
+	}}
+	current := &ir.Cluster{
+		Roles: map[string]*ir.Role{
+			"app_runtime": {Name: "app_runtime", Login: true, Superuser: true, Inherit: true, ConnectionLimit: 7},
+			"app_admin":   {Name: "app_admin", CreateRole: true, Inherit: true, ConnectionLimit: -1},
+			"app_legacy":  {Name: "app_legacy"},
+		},
+		Memberships: []*ir.RoleMembership{
+			// Usable, from another grantor: left as it is
+			{Role: "app_runtime", Member: "app_login", Grantor: "dba", Inherit: true},
+		},
+		Existing:           map[string]bool{"app_runtime": true, "app_admin": true, "app_legacy": true, "deploy_bot": true, "app_login": true, "pg_read_all_data": true},
+		CurrentUser:        "app_admin",
+		BootstrapSuperuser: "postgres",
+	}
+	first, last, err := GenerateClusterMigration(config, current)
+	if err != nil {
+		t.Fatalf("GenerateClusterMigration() error = %v", err)
+	}
+	wantFirst := []string{
+		`role/create App Owner: CREATE ROLE "App Owner";`,
+		`role/create app_reporting: CREATE ROLE app_reporting WITH NOINHERIT LOGIN CONNECTION LIMIT 5;`,
+		`role/alter app_runtime: ALTER ROLE app_runtime WITH NOLOGIN;`,
+		`role.membership/create App Owner.app_admin: GRANT "App Owner" TO app_admin;`,
+		`role.membership/create App Owner.deploy_bot: GRANT "App Owner" TO deploy_bot;`,
+		`role.membership/create pg_read_all_data.app_reporting: GRANT pg_read_all_data TO app_reporting;`,
+	}
+	if got := roleTestSQL(first); strings.Join(got, "\n") != strings.Join(wantFirst, "\n") {
+		t.Errorf("first:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantFirst, "\n"))
+	}
+	wantLast := []string{`role/drop app_legacy: DROP ROLE app_legacy;`}
+	if got := roleTestSQL(last); strings.Join(got, "\n") != strings.Join(wantLast, "\n") {
+		t.Errorf("last:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantLast, "\n"))
+	}
+
+	// Without the table, or without the target's state, nothing is planned.
+	if first, last, err := GenerateClusterMigration(nil, current); err != nil || first != nil || last != nil {
+		t.Errorf("no [cluster]: got %v, %v, %v", first, last, err)
+	}
+}
+
+func TestGenerateClusterMigrationErrors(t *testing.T) {
+	yes := true
+	target := func() *ir.Cluster {
+		return &ir.Cluster{
+			Roles: map[string]*ir.Role{
+				"deployer": {Name: "deployer", Login: true, Inherit: true},
+				"team":     {Name: "team", Inherit: true},
+			},
+			Existing:           map[string]bool{"deployer": true, "team": true, "bob": true, "postgres": true},
+			CurrentUser:        "deployer",
+			BootstrapSuperuser: "postgres",
+		}
+	}
+	tests := []struct {
+		name        string
+		roles       map[string]ir.RoleConfig
+		memberships []*ir.RoleMembership
+		want        string
+	}{
+		{
+			name:  "the bootstrap superuser",
+			roles: map[string]ir.RoleConfig{"postgres": {}},
+			want:  "cannot be managed",
+		},
+		{
+			name:  "altering the connected role",
+			roles: map[string]ir.RoleConfig{"deployer": {CreateDB: &yes}},
+			want:  "would alter role deployer, which is the role running it",
+		},
+		{
+			name:  "dropping the connected role",
+			roles: map[string]ir.RoleConfig{"deployer": {State: ir.RoleStateAbsent}},
+			want:  "would drop role deployer, which is the role running it",
+		},
+		{
+			name:  "a member that neither exists nor is declared",
+			roles: map[string]ir.RoleConfig{"team": {Members: []string{"nobody"}}},
+			want:  "role nobody is named in a membership",
+		},
+		{
+			name:        "a membership with neither INHERIT nor SET",
+			roles:       map[string]ir.RoleConfig{"team": {Members: []string{"bob"}}},
+			memberships: []*ir.RoleMembership{{Role: "team", Member: "bob", Grantor: "postgres", Admin: true}},
+			want:        "granted by postgres, but without INHERIT or SET, so bob cannot use the role",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			current := target()
+			current.Memberships = tt.memberships
+			first, last, err := GenerateClusterMigration(&ir.ClusterConfig{Roles: tt.roles}, current)
+			if err == nil {
+				t.Fatalf("want an error, got %v and %v", roleTestSQL(first), roleTestSQL(last))
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q should mention %q", err.Error(), tt.want)
+			}
+		})
+	}
+
+	// The connected role may be declared and granted a membership, as long
+	// as the role itself is left as it is.
+	first, _, err := GenerateClusterMigration(&ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
+		"deployer": {Login: &yes, MemberOf: []string{"team"}},
+	}}, target())
+	if err != nil {
+		t.Fatalf("GenerateClusterMigration() error = %v", err)
+	}
+	if got := roleTestSQL(first); len(got) != 1 || got[0] != "role.membership/create team.deployer: GRANT team TO deployer;" {
+		t.Errorf("got %v, want the membership alone", got)
+	}
+
+	// One usable row is enough, whatever the others are.
+	current := target()
+	current.Memberships = []*ir.RoleMembership{
+		{Role: "team", Member: "bob", Grantor: "postgres", Admin: true},
+		{Role: "team", Member: "bob", Grantor: "deployer", Set: true},
+	}
+	first, _, err = GenerateClusterMigration(&ir.ClusterConfig{Roles: map[string]ir.RoleConfig{"team": {Members: []string{"bob"}}}}, current)
+	if err != nil || len(first) != 0 {
+		t.Errorf("got %v, %v, want nothing to do", roleTestSQL(first), err)
+	}
+}
+
+func TestIsConnectedRoleChange(t *testing.T) {
+	tests := []struct {
+		stepType, operation, path, role string
+		want                            bool
+	}{
+		{"role", "alter", "deployer", "deployer", true},
+		{"role", "drop", `"Deploy.Bot"`, "Deploy.Bot", true},
+		{"role", "create", "deployer", "deployer", false},
+		{"role", "alter", "other", "deployer", false},
+		{"role.membership", "create", "team.deployer", "deployer", false},
+		{"table", "alter", "deployer", "deployer", false},
+	}
+	for _, tt := range tests {
+		if got := IsConnectedRoleChange(tt.stepType, tt.operation, tt.path, tt.role); got != tt.want {
+			t.Errorf("IsConnectedRoleChange(%q, %q, %q, %q) = %v, want %v", tt.stepType, tt.operation, tt.path, tt.role, got, tt.want)
+		}
+	}
+}
+
+func TestRoleStepTypesRoundTrip(t *testing.T) {
+	for _, stepType := range []DiffType{DiffTypeRole, DiffTypeRoleMembership} {
+		data, err := stepType.MarshalJSON()
+		if err != nil {
+			t.Fatalf("MarshalJSON(%v) error = %v", stepType, err)
+		}
+		var back DiffType
+		if err := back.UnmarshalJSON(data); err != nil || back != stepType {
+			t.Errorf("%s does not round trip: got %v, %v", data, back, err)
+		}
+	}
+}

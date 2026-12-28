@@ -61,6 +61,9 @@ const (
 	DiffTypeSequenceOwner
 	DiffTypeTypeOwner
 	DiffTypeDomainOwner
+	// Cluster-level state, from the [cluster] table (see role.go)
+	DiffTypeRole
+	DiffTypeRoleMembership
 )
 
 // String returns the string representation of DiffType
@@ -154,6 +157,10 @@ func (d DiffType) String() string {
 		return "type.owner"
 	case DiffTypeDomainOwner:
 		return "domain.owner"
+	case DiffTypeRole:
+		return "role"
+	case DiffTypeRoleMembership:
+		return "role.membership"
 	default:
 		return "unknown"
 	}
@@ -260,6 +267,10 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeTypeOwner
 	case "domain.owner":
 		*d = DiffTypeDomainOwner
+	case "role":
+		*d = DiffTypeRole
+	case "role.membership":
+		*d = DiffTypeRoleMembership
 	default:
 		return fmt.Errorf("unknown diff type: %s", s)
 	}
