@@ -1,0 +1,59 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "56f0e082c5d8c292c2d9888d35551d1aa10eb31aff23c5501c624070e6b87d33"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE country ADD COLUMN region text;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.country.region"
+        },
+        {
+          "sql": "INSERT INTO country (code, name, region) VALUES ('FR', 'France', NULL);",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.country.FR",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "FR"
+          }
+        },
+        {
+          "sql": "UPDATE country SET region = 'Oceania' WHERE code = 'NZ';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.NZ",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "NZ",
+            "changes": [
+              {
+                "column": "region",
+                "new": "'Oceania'"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "DELETE FROM country WHERE code = 'XX';",
+          "type": "table.data",
+          "operation": "drop",
+          "path": "public.country.XX",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "XX"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -128,7 +128,9 @@ type Table struct {
 	// DataManaged is true when the table is listed under [data] in
 	// pgschema.toml, so its rows are part of the schema. Set by the inspector,
 	// like the two fields below; all three are inspection state, excluded from
-	// serialization and so from plan files and fingerprints.
+	// serialization and so from plan files. They take part in fingerprints
+	// all the same: a fingerprint hashes the rows of every DataManaged table
+	// next to the serialized schema (see internal/fingerprint).
 	DataManaged bool `json:"-"`
 	// IgnoredDataColumns names the columns of this table that [data]
 	// ignore_columns says to leave alone, in position order. They are not part
@@ -143,6 +145,12 @@ type Table struct {
 	// an INSERT left the key out. Only the inspection of a plan database sets
 	// it (see keyFromSequence); inspection state like the fields above.
 	KeyFromSequence bool `json:"-"`
+	// IncomingForeignKeys lists the foreign keys of the database that
+	// reference a DataManaged table with a rule that changes rows of the
+	// referencing table, as the function IncomingForeignKeys reads them. Only
+	// the inspection of a target database sets it; inspection state like the
+	// fields above.
+	IncomingForeignKeys []*IncomingForeignKey `json:"-"`
 }
 
 // TableRef identifies a table within a schema.

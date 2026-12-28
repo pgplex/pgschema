@@ -57,6 +57,14 @@ func ParseSQLToIR(t *testing.T, embeddedPG *postgres.EmbeddedPostgres, sqlConten
 // (e.g., citext in public schema) which would otherwise be dropped during schema reset.
 func ParseSQLToIRWithSetup(t *testing.T, embeddedPG *postgres.EmbeddedPostgres, sqlContent string, schema string, setupSQL string) *ir.IR {
 	t.Helper()
+	return ParseSQLToIRWithData(t, embeddedPG, sqlContent, schema, setupSQL, nil)
+}
+
+// ParseSQLToIRWithData is ParseSQLToIRWithSetup with the [data] table of a
+// pgschema.toml: the tables it lists come back with their rows, which the SQL
+// gives them with INSERT statements. A nil dataConfig reads no rows.
+func ParseSQLToIRWithData(t *testing.T, embeddedPG *postgres.EmbeddedPostgres, sqlContent string, schema string, setupSQL string, dataConfig *ir.DataConfig) *ir.IR {
+	t.Helper()
 
 	ctx := context.Background()
 
@@ -117,6 +125,7 @@ func ParseSQLToIRWithSetup(t *testing.T, embeddedPG *postgres.EmbeddedPostgres, 
 	// Inspect the database to get IR
 	inspector := ir.NewInspector(conn, nil)
 	inspector.ManageTableStorageParameters = true
+	inspector.DataConfig = dataConfig
 	irResult, err := inspector.BuildIR(ctx, schema)
 	if err != nil {
 		t.Fatalf("Failed to inspect embedded PostgreSQL: %v", err)

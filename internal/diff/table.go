@@ -1734,35 +1734,14 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 	}
 
 	// Modify existing columns - already sorted by the Diff operation
-	for _, ColumnDiff := range td.ModifiedColumns {
-		// Generate column modification statements and collect as a single step
-		columnStatements := ColumnDiff.generateColumnSQL(td.Table.Schema, td.Table.Name, targetSchema)
-		// Emit separate diffs for each column operation
-		for _, stmt := range columnStatements {
-			context := &diffContext{
-				Type:                DiffTypeTableColumn,
-				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s.%s", td.Table.Schema, td.Table.Name, ColumnDiff.New.Name),
-				Source:              ColumnDiff,
-				CanRunInTransaction: true,
-			}
-
-			collector.collect(context, stmt)
-		}
+	for _, cd := range td.ModifiedColumns {
+		cd.collectSQL(td.Table, targetSchema, collector)
 	}
 
 	// Re-apply what inheritance descendants set on the columns added or
 	// changed above (see planInheritanceEffects)
 	for _, override := range td.ChildOverrides {
-		for _, stmt := range override.diff.generateColumnSQL(override.table.Schema, override.table.Name, targetSchema) {
-			collector.collect(&diffContext{
-				Type:                DiffTypeTableColumn,
-				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s.%s", override.table.Schema, override.table.Name, override.diff.New.Name),
-				Source:              override.diff,
-				CanRunInTransaction: true,
-			}, stmt)
-		}
+		override.diff.collectSQL(override.table, targetSchema, collector)
 	}
 
 	// Add new constraints - already sorted by the Diff operation

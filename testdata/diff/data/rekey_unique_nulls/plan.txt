@@ -1,0 +1,17 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+  rows: 1 to add, 1 to drop
+
+Tables:
+  ~ country
+    - 2 (row)
+    + 20 (row)
+
+SQL to be executed:
+--------------------------------------------------
+
+DELETE FROM country WHERE id = 2;
+
+INSERT INTO country (id, code, region) VALUES (20, 'US', NULL);

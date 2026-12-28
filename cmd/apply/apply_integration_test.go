@@ -3,8 +3,10 @@ package apply
 import (
 	"context"
 	"database/sql"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -945,6 +947,213 @@ func TestApplyCommand_FingerprintMismatch(t *testing.T) {
 	t.Log("Fingerprint validation successfully prevented applying outdated plan to modified database")
 }
 
+// TestApplyCommand_FingerprintMismatchOnRows applies a plan file after the
+// rows of a table listed under [data] changed. The plan shows each row it
+// changes with the values it read, so a row that is no longer what the plan
+// read makes the plan stale like a changed schema does: apply must stop on
+// the fingerprint, before it runs anything.
+func TestApplyCommand_FingerprintMismatchOnRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	embeddedPG := testutil.SetupPostgres(t)
+	defer embeddedPG.Stop()
+	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
+	defer conn.Close()
+
+	const (
+		listed       = "[data]\ntables = ['country']\n"
+		ignoringNote = "[data]\ntables = ['country']\nignore_columns = ['note']\n"
+		ignoringName = "[data]\ntables = ['country']\nignore_columns = ['name']\n"
+
+		// The target database and the schema files, unless a case has its own.
+		current = `
+			CREATE TABLE country (code text PRIMARY KEY, name text, note text);
+			INSERT INTO country VALUES ('NZ', 'New Zealand', 'n'), ('CI', 'Ivory Coast', 'n'), ('AU', 'Australia', 'n');`
+		desired = `
+			CREATE TABLE country (code text PRIMARY KEY, name text, note text);
+			INSERT INTO country VALUES ('NZ', 'Aotearoa New Zealand', 'n'), ('FR', 'France', 'n'), ('AU', 'Australia', 'n');`
+		rowChanges = "  rows: 1 to add, 1 to modify, 1 to drop\n"
+	)
+	var (
+		columns   = []string{"country.code", "country.name", "country.note"}
+		untouched = []string{"AU=Australia/n", "CI=Ivory Coast/n", "NZ=New Zealand/n"}
+	)
+
+	tests := []struct {
+		name string
+		// current is the target database before plan and desired the schema
+		// files; wantPlan is in the summary and wantSQL among the statements.
+		current, desired  string
+		wantPlan, wantSQL string
+		// planConfig and applyConfig are the pgschema.toml of plan and of apply.
+		planConfig, applyConfig string
+		// mutate runs on another connection between plan and apply.
+		mutate string
+		// wantError is empty when apply must succeed. Otherwise the error has
+		// to contain it, and the database must be what mutate left: wantColumns
+		// are the columns of the schema, wantRows the rows of country.
+		wantError   string
+		wantColumns []string
+		wantRows    []string
+	}{
+		{
+			// The plan changes the schema too, so that what did not run
+			// includes a statement that is not a row change.
+			name:    "a row the plan changes was changed and a row was added",
+			current: current,
+			desired: `
+				CREATE TABLE country (code text PRIMARY KEY, name text, note text, active boolean);
+				INSERT INTO country (code, name, note) VALUES ('NZ', 'Aotearoa New Zealand', 'n'), ('FR', 'France', 'n'), ('AU', 'Australia', 'n');`,
+			wantPlan: rowChanges, wantSQL: "ALTER TABLE country ADD COLUMN active boolean;",
+			planConfig: listed, applyConfig: listed,
+			mutate: `UPDATE country SET name = 'Changed By Someone Else', note = 'edited after plan' WHERE code = 'NZ';
+				INSERT INTO country VALUES ('DE', 'Germany', 'added after plan');`,
+			wantError:   "schema fingerprint mismatch",
+			wantColumns: columns,
+			wantRows:    []string{"AU=Australia/n", "CI=Ivory Coast/n", "DE=Germany/added after plan", "NZ=Changed By Someone Else/edited after plan"},
+		},
+		{
+			name:    "only a row the plan leaves alone was changed",
+			current: current, desired: desired, wantPlan: rowChanges,
+			planConfig: listed, applyConfig: listed,
+			mutate:      `UPDATE country SET note = 'edited after plan' WHERE code = 'AU';`,
+			wantError:   "schema fingerprint mismatch",
+			wantColumns: columns,
+			wantRows:    []string{"AU=Australia/edited after plan", "CI=Ivory Coast/n", "NZ=New Zealand/n"},
+		},
+		{
+			name:    "nothing was changed",
+			current: current, desired: desired, wantPlan: rowChanges,
+			planConfig: listed, applyConfig: listed,
+			wantColumns: columns,
+			wantRows:    []string{"AU=Australia/n", "FR=France/n", "NZ=Aotearoa New Zealand/n"},
+		},
+		{
+			name:    "only an ignored column was changed",
+			current: current, desired: desired, wantPlan: rowChanges,
+			planConfig: ignoringNote, applyConfig: ignoringNote,
+			mutate:      `UPDATE country SET note = 'edited after plan' WHERE code IN ('AU', 'NZ');`,
+			wantColumns: columns,
+			wantRows:    []string{"AU=Australia/edited after plan", "FR=France/", "NZ=Aotearoa New Zealand/edited after plan"},
+		},
+		{
+			name:    "apply runs without the [data] table of the plan",
+			current: current, desired: desired, wantPlan: rowChanges,
+			planConfig: listed, applyConfig: "",
+			wantError:   "Run plan and apply with the pgschema.toml that the plan was made with (see --config); a plan made without it would leave the rows alone.",
+			wantColumns: columns,
+			wantRows:    untouched,
+		},
+		{
+			// The table is not there when the plan is made, so the fingerprint
+			// of the plan has no rows in it, and it is the new table that makes
+			// it differ. Apply with the right pgschema.toml would stop as well:
+			// what the note says to do has to work here too.
+			name:    "apply runs without [data] for a plan that creates the table, after the schema changed",
+			current: "", desired: desired, wantPlan: "  rows: 3 to add\n",
+			planConfig: listed, applyConfig: "",
+			mutate:      `CREATE TABLE audit_log (id integer);`,
+			wantError:   "Run plan and apply with the pgschema.toml that the plan was made with (see --config); a plan made without it would leave the rows alone.",
+			wantColumns: []string{"audit_log.id"},
+		},
+		{
+			// Plan read (code, name) and apply reads (code, note), which hold
+			// the same values in every row: the fingerprints differ only by the
+			// names of the columns hashed with the rows. The sentence asserted
+			// is in every mismatch under a configuration that lists a table;
+			// the case is about apply stopping at all. The unit case "another
+			// column ignored, with the same values" shows the same on the hash.
+			name: "apply ignores another column than the plan, with the same values",
+			current: `
+				CREATE TABLE country (code text PRIMARY KEY, name text, note text);
+				INSERT INTO country VALUES ('NZ', 'n', 'n'), ('CI', 'n', 'n'), ('AU', 'n', 'n');`,
+			desired: `
+				CREATE TABLE country (code text PRIMARY KEY, name text, note text);
+				INSERT INTO country VALUES ('NZ', 'Aotearoa New Zealand', 'n'), ('FR', 'France', 'n'), ('AU', 'n', 'n');`,
+			wantPlan:   rowChanges,
+			planConfig: ignoringNote, applyConfig: ignoringName,
+			wantError:   "or when [data] is not what it was for the plan",
+			wantColumns: columns,
+			wantRows:    []string{"AU=n/n", "CI=n/n", "NZ=n/n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := conn.Exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public;" + tt.current)
+			require.NoError(t, err)
+
+			tmpDir := t.TempDir()
+			schemaFile := filepath.Join(tmpDir, "schema.sql")
+			require.NoError(t, os.WriteFile(schemaFile, []byte(tt.desired), 0644))
+			planConfigFile := filepath.Join(tmpDir, "plan.toml")
+			require.NoError(t, os.WriteFile(planConfigFile, []byte(tt.planConfig), 0644))
+			applyConfigFile := filepath.Join(tmpDir, "apply.toml")
+			require.NoError(t, os.WriteFile(applyConfigFile, []byte(tt.applyConfig), 0644))
+
+			generatedPlan, err := planCmd.GeneratePlan(&planCmd.PlanConfig{
+				Host: host, Port: port, DB: dbname, User: user, Password: password,
+				Schema: "public", File: schemaFile, ConfigFile: planConfigFile, ApplicationName: "pgschema-test",
+			}, sharedEmbeddedPG)
+			require.NoError(t, err, "should generate plan")
+			require.Contains(t, generatedPlan.HumanColored(false), tt.wantPlan)
+			require.Contains(t, generatedPlan.ToSQL(plan.SQLFormatRaw), tt.wantSQL)
+
+			// Through a plan file, as apply --plan reads it.
+			planJSON, err := generatedPlan.ToJSON()
+			require.NoError(t, err)
+			planFile := filepath.Join(tmpDir, "plan.json")
+			require.NoError(t, os.WriteFile(planFile, []byte(planJSON), 0644))
+			planData, err := os.ReadFile(planFile)
+			require.NoError(t, err)
+			loadedPlan, err := plan.FromJSON(planData)
+			require.NoError(t, err, "should load plan from JSON")
+
+			if tt.mutate != "" {
+				_, err = conn.Exec(tt.mutate)
+				require.NoError(t, err)
+			}
+
+			err = ApplyMigration(&ApplyConfig{
+				Host: host, Port: port, DB: dbname, User: user, Password: password,
+				Schema: "public", Plan: loadedPlan, ConfigFile: applyConfigFile,
+				AutoApprove: true, NoColor: true, Quiet: true, ApplicationName: "pgschema-test",
+			}, nil)
+			if tt.wantError == "" {
+				require.NoError(t, err, "apply from the plan file should succeed")
+			} else {
+				require.Error(t, err, "apply must stop: the database is not the one the plan read")
+				require.Contains(t, err.Error(), "schema fingerprint mismatch")
+				require.Contains(t, err.Error(), tt.wantError)
+				t.Logf("apply stopped with:\n%v", err)
+			}
+
+			queryStrings := func(query string) []string {
+				rows, err := conn.Query(query)
+				require.NoError(t, err)
+				defer rows.Close()
+				var values []string
+				for rows.Next() {
+					var value string
+					require.NoError(t, rows.Scan(&value))
+					values = append(values, value)
+				}
+				require.NoError(t, rows.Err())
+				return values
+			}
+			gotColumns := queryStrings(`SELECT table_name || '.' || column_name FROM information_schema.columns
+				WHERE table_schema = 'public' ORDER BY table_name, ordinal_position`)
+			require.Equal(t, tt.wantColumns, gotColumns)
+			var gotRows []string
+			if slices.Contains(gotColumns, "country.code") {
+				gotRows = queryStrings("SELECT code || '=' || name || '/' || coalesce(note, '') FROM country ORDER BY code")
+			}
+			require.Equal(t, tt.wantRows, gotRows)
+		})
+	}
+}
+
 // TestApplyCommand_WaitDirective verifies that wait directives work correctly
 // with concurrent index creation and provide progress monitoring.
 func TestApplyCommand_WaitDirective(t *testing.T) {
@@ -1695,4 +1904,111 @@ func TestApplyCommand_LostSessionFails(t *testing.T) {
 	err = conn.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'lost_session_items'").Scan(&created)
 	require.NoError(t, err)
 	assert.Zero(t, created, "table must not be created in public")
+}
+
+// captureStdout returns what fn prints to standard output.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	original := os.Stdout
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout = writer
+	printed := make(chan string)
+	go func() {
+		data, _ := io.ReadAll(reader)
+		printed <- string(data)
+	}()
+	func() {
+		defer func() {
+			os.Stdout = original
+			writer.Close()
+		}()
+		fn()
+	}()
+	return <-printed
+}
+
+// TestApplyCommand_PlanFileWithRowChanges applies a plan of row changes from
+// a plan file, as apply --plan does. The file has no source diffs, so what
+// apply shows before it asks for approval comes from the steps alone: it must
+// be what plan showed, the rows with their old and new values included.
+func TestApplyCommand_PlanFileWithRowChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	embeddedPG := testutil.SetupPostgres(t)
+	defer embeddedPG.Stop()
+	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
+	defer conn.Close()
+
+	_, err := conn.Exec(`
+		CREATE TABLE country (code text PRIMARY KEY, name text NOT NULL);
+		INSERT INTO country VALUES ('CI', 'Ivory Coast'), ('NZ', 'New Zealand');
+	`)
+	require.NoError(t, err)
+
+	tmpDir := t.TempDir()
+	schemaFile := filepath.Join(tmpDir, "schema.sql")
+	require.NoError(t, os.WriteFile(schemaFile, []byte(`
+		CREATE TABLE country (code text PRIMARY KEY, name text NOT NULL);
+		INSERT INTO country VALUES ('NZ', 'Aotearoa New Zealand'), ('FR', 'France');
+	`), 0644))
+	configFile := filepath.Join(tmpDir, "pgschema.toml")
+	require.NoError(t, os.WriteFile(configFile, []byte("[data]\ntables = ['country']\n"), 0644))
+
+	planConfig := &planCmd.PlanConfig{
+		Host: host, Port: port, DB: dbname, User: user, Password: password,
+		Schema: "public", File: schemaFile, ConfigFile: configFile, ApplicationName: "pgschema-test",
+	}
+	generatedPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
+	require.NoError(t, err, "should generate plan")
+	planned := generatedPlan.HumanColored(false)
+	require.Contains(t, planned, `  tables: 1 to modify
+  rows: 1 to add, 1 to modify, 1 to drop
+
+Tables:
+  ~ country
+    - CI (row)
+    + FR (row)
+    ~ NZ (row)
+        name: 'New Zealand' → 'Aotearoa New Zealand'
+
+`)
+
+	planJSON, err := generatedPlan.ToJSON()
+	require.NoError(t, err)
+	planFile := filepath.Join(tmpDir, "plan.json")
+	require.NoError(t, os.WriteFile(planFile, []byte(planJSON), 0644))
+	planData, err := os.ReadFile(planFile)
+	require.NoError(t, err)
+	loadedPlan, err := plan.FromJSON(planData)
+	require.NoError(t, err, "should load plan from JSON")
+	require.Empty(t, loadedPlan.SourceDiffs)
+
+	printed := captureStdout(t, func() {
+		err = ApplyMigration(&ApplyConfig{
+			Host: host, Port: port, DB: dbname, User: user, Password: password,
+			Schema: "public", Plan: loadedPlan, ConfigFile: configFile,
+			AutoApprove: true, NoColor: true, ApplicationName: "pgschema-test",
+		}, nil)
+	})
+	require.NoError(t, err, "apply from the plan file should succeed")
+	require.True(t, strings.HasPrefix(printed, planned), "apply should show the plan that plan showed.\nplan:\n%s\napply:\n%s", planned, printed)
+
+	rows, err := conn.Query("SELECT code || '=' || name FROM country ORDER BY code")
+	require.NoError(t, err)
+	defer rows.Close()
+	var countries []string
+	for rows.Next() {
+		var country string
+		require.NoError(t, rows.Scan(&country))
+		countries = append(countries, country)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []string{"FR=France", "NZ=Aotearoa New Zealand"}, countries)
+
+	nextPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
+	require.NoError(t, err)
+	require.False(t, nextPlan.HasAnyChanges(), "the next plan should be empty, got:\n%s", nextPlan.HumanColored(false))
 }

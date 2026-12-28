@@ -63,3 +63,37 @@ CREATE FUNCTION add_one(n integer) RETURNS integer LANGUAGE sql IMMUTABLE STRICT
 	require.NoError(t, err)
 	require.Empty(t, migration.ToSQL(plan.SQLFormatRaw))
 }
+
+// With array_nulls off the target would read both NULL and "NULL" as text.
+func TestApplyCommand_DataWriteSettings(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	target := testutil.SetupPostgres(t)
+	defer target.Stop()
+	conn, host, port, database, user, password := testutil.ConnectToPostgres(t, target)
+	defer conn.Close()
+
+	_, err := conn.Exec("ALTER DATABASE " + ir.QuoteIdentifier(database) + " SET array_nulls = off")
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	schemaFile := filepath.Join(dir, "schema.sql")
+	configFile := filepath.Join(dir, "pgschema.toml")
+	require.NoError(t, os.WriteFile(configFile, []byte("[data]\ntables = ['item']\n"), 0644))
+	require.NoError(t, os.WriteFile(schemaFile, []byte(`
+CREATE TABLE item (id integer PRIMARY KEY, tags text[]);
+INSERT INTO item VALUES (1, ARRAY['a', NULL, 'NULL']);
+`), 0644))
+
+	require.NoError(t, ApplyMigration(&ApplyConfig{
+		Host: host, Port: port, DB: database, User: user, Password: password,
+		Schema: "public", File: schemaFile, ConfigFile: configFile,
+		AutoApprove: true, NoColor: true, Quiet: true, ApplicationName: "pgschema-test",
+	}, sharedEmbeddedPG))
+
+	var matches bool
+	require.NoError(t, conn.QueryRow(`SELECT tags = ARRAY['a', NULL, 'NULL'] FROM item WHERE id = 1`).Scan(&matches))
+	require.True(t, matches)
+}

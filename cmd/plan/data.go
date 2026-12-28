@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/ir"
 )
 
@@ -29,10 +30,12 @@ func dataLoadSettings(cfg *ir.DataConfig) string {
 }
 
 // warnUnmanagedRows warns about every table of the desired state that holds
-// rows and that [data] does not manage: the schema files give it rows, by an
-// INSERT or by any other statement, and those rows are not part of the plan.
-// The table is not listed, or a "!" entry excludes it. schema is the schema
-// of the plan database that the files were loaded into.
+// rows and that [data] does not manage: loading the schema files left rows in
+// it, and those rows are not part of the plan. Any statement can have put them
+// there, an INSERT into the table as much as a trigger that fired for a row of
+// another one, so the warning names no cause. The table is not listed, or a
+// "!" entry excludes it. schema is the schema of the plan database that the
+// files were loaded into.
 //
 // It looks only when [data] lists a table. A project that does not manage rows
 // is planned as before: no extra queries, and no warning about rows that were
@@ -83,7 +86,7 @@ func warnUnmanagedRows(ctx context.Context, w io.Writer, planDB *util.Connection
 			return fmt.Errorf("failed to look for rows of table %q in the plan database: %w", table.Name, err)
 		}
 		if hasRows {
-			fmt.Fprintf(w, "Warning: rows for table %q are not managed: the schema files give the table rows, and they are not part of the plan\n  pgschema plans rows only for the tables that [data] tables in pgschema.toml selects; change that list to manage these rows\n", table.Name)
+			fmt.Fprintf(w, "Warning: rows for table %q are not managed: loading the schema files leaves rows in the table, and they are not part of the plan\n  pgschema plans rows only for the tables that [data] tables in pgschema.toml selects; change that list to manage these rows\n", table.Name)
 		}
 	}
 	return nil
@@ -227,41 +230,35 @@ func validateDataTableChange(current, desired *ir.Table, desiredSchema *ir.Schem
 			name, strings.Join(currentKey, ", "), strings.Join(desiredKey, ", "), leaveOut)
 	}
 	for _, key := range desiredKey {
-		currentType, desiredType := keyColumnType(current, key), keyColumnType(desired, key)
+		currentType, desiredType := current.DataKeyType(key), desired.DataKeyType(key)
 		if currentType != desiredType {
 			return fmt.Errorf("table %q: primary key column %q has type %s in the database and %s in the schema files; the rows of a table listed under [data] are matched by the text of their primary key, so a plan cannot change its type. To change the type, %s",
 				name, key, currentType, desiredType, leaveOut)
 		}
 	}
 
-	// Children the plan detaches or drops would be no obstacle once it has
-	// run, but only those the schema files show as tables are let through:
-	// the others the plan either leaves in place (another schema, or ignored
-	// by [ignore]) or drops along with their rows.
-	var children []string
-	for _, child := range current.AllInheritanceChildren {
-		if _, shown := desiredSchema.Tables[child.Name]; shown && child.Schema == current.Schema {
-			continue
+	// Reading the table returns the rows of its INHERITS children too, since
+	// ir.RowQuery has no ONLY: a row of a child would be compared as a row of
+	// this table, and deleted from it for not being in the schema files. That
+	// holds for a child the plan detaches or drops as well, because the rows
+	// were read before the plan runs. So every child is an error, and the
+	// children go first, in a plan that does not manage the rows.
+	if len(current.AllInheritanceChildren) > 0 {
+		children := make([]string, len(current.AllInheritanceChildren))
+		for i, child := range current.AllInheritanceChildren {
+			children[i] = fmt.Sprintf("%q", child.Name)
+			if child.Schema != current.Schema {
+				children[i] = fmt.Sprintf("%q.%q", child.Schema, child.Name)
+			}
 		}
-		quoted := fmt.Sprintf("%q", child.Name)
-		if child.Schema != current.Schema {
-			quoted = fmt.Sprintf("%q.%q", child.Schema, child.Name)
-		}
-		children = append(children, quoted)
-	}
-	if len(children) > 0 {
 		slices.Sort(children)
-		return fmt.Errorf("table %q has INHERITS children in the database that are not tables of the schema files (%s); [data] tables cannot list a table that other tables inherit from, because reading and changing its rows reaches theirs too. Remove the inheritance (ALTER TABLE ... NO INHERIT) or drop the children first, or remove the table from [data] tables", name, strings.Join(children, ", "))
+		return fmt.Errorf("table %q has INHERITS children in the database (%s); [data] tables cannot list a table that other tables inherit from, because reading and changing its rows reaches theirs too. To detach the children (ALTER TABLE ... NO INHERIT) or to drop them, %s", name, strings.Join(children, ", "), leaveOut)
 	}
 
 	if len(current.Rows) == 0 {
 		return nil
 	}
-	// With children that the plan detaches, the rows read include theirs.
 	rows := fmt.Sprintf("%d in the database", len(current.Rows))
-	if len(current.AllInheritanceChildren) > 0 {
-		rows += ", counting the rows of its INHERITS children"
-	}
 
 	// Never "delete everything": an empty table in the schema files is far
 	// more often a table whose rows were not written down yet.
@@ -284,20 +281,171 @@ func validateDataTableChange(current, desired *ir.Table, desiredSchema *ir.Schem
 	return nil
 }
 
-// keyColumnType returns the type of a column as the current state spells it.
-// The two states spell a type of the managed schema differently when the name
-// of the schema needs quoting: an inspected database quotes it, and the
-// desired state got it as plain text when the temporary schema was renamed
-// ("My Schema".status and My Schema.status; see normalizeSchemaNames).
-func keyColumnType(table *ir.Table, name string) string {
-	for _, column := range table.Columns {
-		if column.Name != name {
-			continue
+// rejectForeignKeyActions fails when a row change of the plan would set off a
+// foreign key action that changes rows of another table: CASCADE, SET NULL or
+// SET DEFAULT. Those rows change with no statement of the plan naming them,
+// whether or not their table is listed under [data], so the plan would not
+// say what apply does.
+//
+// It looks at the foreign keys the database has and at the ones the schema
+// files have. One that the plan drops blocks like one that it keeps, and so
+// does one that it adds. It does not look for a referencing row: the rule
+// must not depend on what the other table holds on the day of the plan.
+//
+// The rule is the same wherever the foreign key is; the way out is not, so
+// the error says which state has the action (see foreignKeyActionError).
+func rejectForeignKeyActions(changes []diff.DataChange, current, desired *ir.IR, schema string) error {
+	currentSchema, inDatabase := current.GetSchema(schema)
+	desiredSchema, inFiles := desired.GetSchema(schema)
+	for _, change := range changes {
+		var currentKeys, desiredKeys []*ir.IncomingForeignKey
+		if inDatabase {
+			if table, ok := currentSchema.GetTable(change.Table); ok {
+				currentKeys = table.IncomingForeignKeys
+			}
 		}
-		if rest, ok := strings.CutPrefix(column.DataType, table.Schema+"."); ok {
-			return ir.QuoteIdentifier(table.Schema) + "." + rest
+		if inFiles {
+			desiredKeys = desiredSchema.ForeignKeysTo(change.Table)
 		}
-		return column.DataType
+		events := rowEvents(change)
+
+		for _, key := range currentKeys {
+			for _, event := range events {
+				action := event.action(key)
+				if action == "" {
+					continue
+				}
+				// The action that the same foreign key has in the schema
+				// files for this event, if it has one there.
+				desiredAction := ""
+				if twin := sameForeignKey(desiredKeys, key); twin != nil {
+					desiredAction = event.action(twin)
+				}
+				place := foreignKeyElsewhere
+				switch {
+				case desiredAction != "":
+					place = foreignKeyInBoth
+					if desiredAction != action {
+						action = fmt.Sprintf("%s (%s in the schema files)", action, desiredAction)
+					}
+				case key.Schema == schema && hasTable(currentSchema, key.Table):
+					// The referencing table is one that the plan manages, so
+					// the plan is what takes the action away: it drops the
+					// foreign key or its table, or changes the action.
+					place = foreignKeyInDatabase
+				}
+				return foreignKeyActionError(change.Table, event, key, action, place, schema)
+			}
+		}
+		// No foreign key of the database has an action that these row changes
+		// set off, so one of the schema files that does is new, or new with
+		// this action.
+		for _, key := range desiredKeys {
+			for _, event := range events {
+				if action := event.action(key); action != "" {
+					return foreignKeyActionError(change.Table, event, key, action, foreignKeyInFiles, schema)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func hasTable(dbSchema *ir.Schema, name string) bool {
+	_, ok := dbSchema.GetTable(name)
+	return ok
+}
+
+// sameForeignKey returns the key with the name and the referencing table of
+// the given one, or nil.
+func sameForeignKey(keys []*ir.IncomingForeignKey, key *ir.IncomingForeignKey) *ir.IncomingForeignKey {
+	for _, other := range keys {
+		if other.Name == key.Name && other.Schema == key.Schema && other.Table == key.Table {
+			return other
+		}
+	}
+	return nil
+}
+
+// rowEvent is what a row change does to a table that a foreign key to the
+// table can react to: a row is deleted (column is empty), or a column of a
+// row is updated.
+type rowEvent struct {
+	column string
+}
+
+// rowEvents returns the events of the row changes of one table, the delete
+// first and then the updated columns in order.
+func rowEvents(change diff.DataChange) []rowEvent {
+	var events []rowEvent
+	if change.Deletes {
+		events = append(events, rowEvent{})
+	}
+	for _, column := range change.UpdatedColumns {
+		events = append(events, rowEvent{column: column})
+	}
+	return events
+}
+
+// action returns the action of the foreign key that the event sets off, as
+// it is written in a CREATE TABLE (ON DELETE CASCADE), or "" when the event
+// sets off none that changes rows.
+func (e rowEvent) action(key *ir.IncomingForeignKey) string {
+	switch {
+	case e.column == "" && ir.ChangesRows(key.DeleteRule):
+		return "ON DELETE " + key.DeleteRule
+	case e.column != "" && ir.ChangesRows(key.UpdateRule) && slices.Contains(key.ReferencedColumns, e.column):
+		return "ON UPDATE " + key.UpdateRule
 	}
 	return ""
+}
+
+// foreignKeyPlace says which state has a foreign key with the action that a
+// row change sets off, which decides the way out of the error.
+type foreignKeyPlace int
+
+const (
+	// Both states have it.
+	foreignKeyInBoth foreignKeyPlace = iota
+	// Only the database has it, and the plan is what takes it away.
+	foreignKeyInDatabase
+	// Only the database has it, on a table of another schema or one that
+	// [ignore] leaves out: the schema files never show it.
+	foreignKeyElsewhere
+	// Only the schema files have it: the plan adds it.
+	foreignKeyInFiles
+)
+
+// foreignKeyActionError returns the error for a foreign key whose action a
+// row change of its referenced table sets off. The referencing table is named
+// with its schema when that is not the managed one.
+func foreignKeyActionError(table string, event rowEvent, key *ir.IncomingForeignKey, action string, place foreignKeyPlace, schema string) error {
+	referencing := fmt.Sprintf("%q", key.Table)
+	if key.Schema != schema {
+		referencing = fmt.Sprintf("%q.%q", key.Schema, key.Table)
+	}
+	changesRows := fmt.Sprintf("PostgreSQL would then change rows of %s that no statement of the plan names", referencing)
+	const byHand = "make this row change in the database by hand: the next plan then has nothing left to do for it"
+
+	var where, wayOut string
+	switch place {
+	case foreignKeyInBoth:
+		wayOut = changesRows + ". Change the action of the foreign key to NO ACTION or RESTRICT in a plan of its own, before this row change, or " + byHand
+	case foreignKeyInDatabase:
+		where = "in the database "
+		wayOut = fmt.Sprintf("The schema files drop that foreign key or change its action, but a row change is planned only once the database has no such action. Make the foreign key change in a plan of its own first, with table %q left out of [data] tables, and list the table afterwards", table)
+	case foreignKeyElsewhere:
+		where = "in the database "
+		wayOut = changesRows + ". Change the action of the foreign key to NO ACTION or RESTRICT, or " + byHand
+	case foreignKeyInFiles:
+		where = "in the schema files "
+		wayOut = "The plan adds that foreign key, or gives it that action, before it changes rows, and " + changesRows + ". Leave the foreign key as the database has it for now (out of the schema files, if it is new), apply this row change, and add the foreign key or the action in the next plan"
+	}
+
+	did, referenced := "deletes rows", "the table"
+	if event.column != "" {
+		did, referenced = fmt.Sprintf("updates column %q", event.column), "the column"
+	}
+	return fmt.Errorf("table %q: the plan %s, and %sforeign key %q of table %s references %s with %s. %s",
+		table, did, where, key.Name, referencing, referenced, action, wayOut)
 }

@@ -1,0 +1,22 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+  rows: 1 to add, 1 to modify, 1 to drop
+
+Tables:
+  ~ note
+    ~ 2 (row)
+        body: 'old text' → 'it''s public.x, not "public"."x"'
+        meta: NULL → '{"path": "public.note.body", "table": "public.country"}'
+    + 4 (row)
+    - 5 (row)
+
+SQL to be executed:
+--------------------------------------------------
+
+INSERT INTO note (id, body, meta) VALUES (4, 'SELECT * FROM public.note; -- public.note', '{"sql": "INSERT INTO public.note VALUES (''public.x'')"}');
+
+UPDATE note SET body = 'it''s public.x, not "public"."x"', meta = '{"path": "public.note.body", "table": "public.country"}' WHERE id = 2;
+
+DELETE FROM note WHERE id = 5;

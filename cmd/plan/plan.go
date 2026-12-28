@@ -392,6 +392,10 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate migration: %w", err)
 	}
+	// What the row changes of the diff decide: see rejectForeignKeyActions.
+	if err := rejectForeignKeyActions(diff.DataChanges(diffs), currentStateIR, desiredStateIR, config.Schema); err != nil {
+		return nil, err
+	}
 
 	// Create plan from diffs with fingerprint
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)
