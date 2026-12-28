@@ -31,7 +31,7 @@ func generateCreateSequencesSQL(sequences []*ir.Sequence, deferredOwners []*ir.S
 		context := &diffContext{
 			Type:                DiffTypeSequence,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s", seq.Schema, seq.Name),
+			Path:                Path(seq.Schema, seq.Name),
 			Source:              seq,
 			CanRunInTransaction: true,
 		}
@@ -61,7 +61,7 @@ func generateSequenceOwnedBySQL(seq *ir.Sequence, targetSchema string, operation
 	context := &diffContext{
 		Type:                DiffTypeSequence,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", seq.Schema, seq.Name),
+		Path:                Path(seq.Schema, seq.Name),
 		Source:              seq,
 		CanRunInTransaction: true,
 	}
@@ -80,7 +80,7 @@ func generateSequenceComment(seq *ir.Sequence, targetSchema string, operation Di
 	context := &diffContext{
 		Type:                DiffTypeSequence,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", seq.Schema, seq.Name),
+		Path:                Path(seq.Schema, seq.Name),
 		Source:              seq,
 		CanRunInTransaction: true,
 	}
@@ -98,7 +98,7 @@ func generateDropSequencesSQL(sequences []*ir.Sequence, targetSchema string, col
 		context := &diffContext{
 			Type:                DiffTypeSequence,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s", seq.Schema, seq.Name),
+			Path:                Path(seq.Schema, seq.Name),
 			Source:              seq,
 			CanRunInTransaction: true,
 		}
@@ -117,7 +117,7 @@ func generateModifySequencesSQL(diffs []*sequenceDiff, targetSchema string, coll
 			context := &diffContext{
 				Type:                DiffTypeSequence,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+				Path:                Path(diff.New.Schema, diff.New.Name),
 				Source:              diff,
 				CanRunInTransaction: true,
 			}

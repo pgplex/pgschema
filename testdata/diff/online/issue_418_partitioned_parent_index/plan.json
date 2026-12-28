@@ -36,7 +36,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.events_2026_04.events_2026_04_payload_idx"
+          "path": "public.events_2026_04.events_2026_04_payload_idx",
+          "continuation": true
         }
       ]
     }

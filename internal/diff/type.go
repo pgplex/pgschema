@@ -38,7 +38,7 @@ func generateCreateTypesSQL(types []*ir.Type, replaced map[string]*typeDiff, tar
 		context := &diffContext{
 			Type:                diffType,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s", typeObj.Schema, typeObj.Name),
+			Path:                Path(typeObj.Schema, typeObj.Name),
 			Source:              source,
 			CanRunInTransaction: true,
 		}
@@ -81,7 +81,7 @@ func generateTypeComment(typeObj *ir.Type, source DiffSource, targetSchema strin
 	collector.collect(&diffContext{
 		Type:                diffType,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", typeObj.Schema, typeObj.Name),
+		Path:                Path(typeObj.Schema, typeObj.Name),
 		Source:              source,
 		CanRunInTransaction: true,
 	}, sql)
@@ -97,7 +97,7 @@ func generateModifyEnumsSQL(diffs []*typeDiff, targetSchema string, collector *d
 			context := &diffContext{
 				Type:                DiffTypeType,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+				Path:                Path(diff.New.Schema, diff.New.Name),
 				Source:              diff,
 				CanRunInTransaction: true,
 				// A new enum label cannot be used until ADD VALUE commits
@@ -203,7 +203,7 @@ func collectCompositeAlter(diff *typeDiff, stmt string, collector *diffCollector
 	collector.collect(&diffContext{
 		Type:                DiffTypeType,
 		Operation:           DiffOperationAlter,
-		Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+		Path:                Path(diff.New.Schema, diff.New.Name),
 		Source:              diff,
 		CanRunInTransaction: true,
 	}, stmt)
@@ -219,7 +219,7 @@ func generateModifyDomainsSQL(diffs []*typeDiff, targetSchema string, collector 
 			context := &diffContext{
 				Type:                DiffTypeDomain,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+				Path:                Path(diff.New.Schema, diff.New.Name),
 				Source:              diff,
 				CanRunInTransaction: true,
 			}
@@ -267,7 +267,7 @@ func generateDropTypeSQL(typeObj *ir.Type, source DiffSource, targetSchema strin
 	collector.collect(&diffContext{
 		Type:                diffType,
 		Operation:           DiffOperationDrop,
-		Path:                fmt.Sprintf("%s.%s", typeObj.Schema, typeObj.Name),
+		Path:                Path(typeObj.Schema, typeObj.Name),
 		Source:              source,
 		CanRunInTransaction: true,
 	}, sql)

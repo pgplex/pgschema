@@ -48,7 +48,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.parent2.parent2_id_tenant_key"
+          "path": "public.parent2.parent2_id_tenant_key",
+          "continuation": true
         }
       ]
     },

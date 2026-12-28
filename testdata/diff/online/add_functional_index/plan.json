@@ -26,7 +26,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.users.idx_users_fullname_search"
+          "path": "public.users.idx_users_fullname_search",
+          "continuation": true
         }
       ]
     }

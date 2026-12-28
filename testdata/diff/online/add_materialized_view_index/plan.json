@@ -26,7 +26,8 @@
           },
           "type": "materialized_view.index",
           "operation": "create",
-          "path": "public.user_summary.idx_user_summary_created_at"
+          "path": "public.user_summary.idx_user_summary_created_at",
+          "continuation": true
         }
       ]
     }

@@ -321,7 +321,7 @@ func generateConstraintComment(constraint *ir.Constraint, targetSchema string, o
 	collector.collect(&diffContext{
 		Type:                DiffTypeTableConstraintComment,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s.%s", constraint.Schema, constraint.Table, constraint.Name),
+		Path:                Path(constraint.Schema, constraint.Table, constraint.Name),
 		Source:              constraint,
 		CanRunInTransaction: true,
 	}, constraintCommentSQL(constraint, targetSchema, collector.qualifySchema))

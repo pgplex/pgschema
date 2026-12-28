@@ -34,7 +34,8 @@
           "sql": "ALTER TABLE code VALIDATE CONSTRAINT code_a_check;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.code.code_a_check"
+          "path": "public.code.code_a_check",
+          "continuation": true
         }
       ]
     },
@@ -54,7 +55,8 @@
           "sql": "ALTER TABLE code VALIDATE CONSTRAINT code_check;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.code.code_check"
+          "path": "public.code.code_check",
+          "continuation": true
         }
       ]
     }

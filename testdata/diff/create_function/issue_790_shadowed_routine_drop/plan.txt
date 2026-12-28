@@ -1,0 +1,43 @@
+Plan: 2 to modify, 3 to drop.
+
+Summary by type:
+  functions: 1 to modify, 2 to drop
+  procedures: 1 to modify, 1 to drop
+
+Functions:
+  - lower
+  - shout
+  ~ upper
+
+Procedures:
+  - abs
+  ~ length
+
+SQL to be executed:
+--------------------------------------------------
+
+DROP FUNCTION IF EXISTS shout(text);
+
+DROP FUNCTION IF EXISTS public.lower(text);
+
+DROP PROCEDURE IF EXISTS public.abs(IN integer);
+
+DROP FUNCTION IF EXISTS public.upper(text);
+
+CREATE OR REPLACE FUNCTION upper(
+    text
+)
+RETURNS varchar
+LANGUAGE sql
+IMMUTABLE
+AS $_$ SELECT $1
+$_$;
+
+DROP PROCEDURE IF EXISTS public.length(IN text);
+
+CREATE OR REPLACE PROCEDURE length(
+    IN text
+)
+LANGUAGE sql
+AS $$ SELECT 2 
+$$;

@@ -88,7 +88,8 @@
           "sql": "ALTER TABLE metrics VALIDATE CONSTRAINT metrics_tripled_check;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.metrics.metrics_tripled_check"
+          "path": "public.metrics.metrics_tripled_check",
+          "continuation": true
         }
       ]
     },
@@ -112,7 +113,8 @@
           },
           "type": "table.index",
           "operation": "alter",
-          "path": "public.metrics.metrics_tripled_idx"
+          "path": "public.metrics.metrics_tripled_idx",
+          "continuation": true
         }
       ]
     },
@@ -122,13 +124,15 @@
           "sql": "DROP INDEX IF EXISTS metrics_tripled_idx;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.metrics.metrics_tripled_idx"
+          "path": "public.metrics.metrics_tripled_idx",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX metrics_tripled_idx_pgschema_new RENAME TO metrics_tripled_idx;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.metrics.metrics_tripled_idx"
+          "path": "public.metrics.metrics_tripled_idx",
+          "continuation": true
         },
         {
           "sql": "DROP POLICY IF EXISTS orders_big ON orders;",
@@ -206,7 +210,8 @@
           },
           "type": "table.index",
           "operation": "alter",
-          "path": "public.orders.orders_code_key"
+          "path": "public.orders.orders_code_key",
+          "continuation": true
         }
       ]
     },
@@ -216,13 +221,15 @@
           "sql": "DROP INDEX IF EXISTS orders_code_key;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.orders.orders_code_key"
+          "path": "public.orders.orders_code_key",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX orders_code_key_pgschema_new RENAME TO orders_code_key;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.orders.orders_code_key"
+          "path": "public.orders.orders_code_key",
+          "continuation": true
         }
       ]
     },
@@ -246,7 +253,8 @@
           },
           "type": "table.index",
           "operation": "alter",
-          "path": "public.orders.orders_lookup_idx"
+          "path": "public.orders.orders_lookup_idx",
+          "continuation": true
         }
       ]
     },
@@ -256,13 +264,15 @@
           "sql": "DROP INDEX IF EXISTS orders_lookup_idx;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.orders.orders_lookup_idx"
+          "path": "public.orders.orders_lookup_idx",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX orders_lookup_idx_pgschema_new RENAME TO orders_lookup_idx;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.orders.orders_lookup_idx"
+          "path": "public.orders.orders_lookup_idx",
+          "continuation": true
         }
       ]
     },
@@ -286,7 +296,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.orders.orders_total_key"
+          "path": "public.orders.orders_total_key",
+          "continuation": true
         }
       ]
     },
@@ -336,7 +347,8 @@
           "sql": "ALTER TABLE metric_refs VALIDATE CONSTRAINT metric_refs_tripled_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.metric_refs.metric_refs_tripled_fkey"
+          "path": "public.metric_refs.metric_refs_tripled_fkey",
+          "continuation": true
         }
       ]
     },
@@ -356,7 +368,8 @@
           "sql": "ALTER TABLE returns VALIDATE CONSTRAINT returns_order_code_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.returns.returns_order_code_fkey"
+          "path": "public.returns.returns_order_code_fkey",
+          "continuation": true
         }
       ]
     },
@@ -376,7 +389,8 @@
           "sql": "ALTER TABLE returns VALIDATE CONSTRAINT returns_order_total_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.returns.returns_order_total_fkey"
+          "path": "public.returns.returns_order_total_fkey",
+          "continuation": true
         }
       ]
     },
@@ -396,7 +410,8 @@
           "sql": "ALTER TABLE shipments VALIDATE CONSTRAINT shipments_order_code_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.shipments.shipments_order_code_fkey"
+          "path": "public.shipments.shipments_order_code_fkey",
+          "continuation": true
         }
       ]
     },

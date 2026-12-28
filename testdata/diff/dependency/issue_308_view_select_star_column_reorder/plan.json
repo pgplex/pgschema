@@ -30,7 +30,8 @@
           "sql": "CREATE OR REPLACE VIEW item_extended AS\n SELECT i.id,\n    i.title,\n    i.status,\n    i.new_col,\n    c.name AS category_name\n   FROM item i\n     JOIN category c ON c.id = i.id;",
           "type": "view",
           "operation": "alter",
-          "path": "public.item_extended"
+          "path": "public.item_extended",
+          "continuation": true
         },
         {
           "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS item_summary AS\n SELECT id,\n    title\n   FROM item_extended;",
@@ -60,7 +61,8 @@
           },
           "type": "materialized_view.index",
           "operation": "create",
-          "path": "public.item_summary.item_summary_id_idx"
+          "path": "public.item_summary.item_summary_id_idx",
+          "continuation": true
         }
       ]
     }

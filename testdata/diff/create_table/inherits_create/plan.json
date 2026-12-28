@@ -36,7 +36,8 @@
           "sql": "ALTER TABLE ONLY capitals ALTER COLUMN population SET DEFAULT 1;",
           "type": "table",
           "operation": "create",
-          "path": "public.capitals"
+          "path": "public.capitals",
+          "continuation": true
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS capitals_state_idx ON capitals (state);",
@@ -66,7 +67,8 @@
           "sql": "ALTER TABLE ONLY defaults_child ALTER COLUMN y DROP DEFAULT;",
           "type": "table",
           "operation": "create",
-          "path": "public.defaults_child"
+          "path": "public.defaults_child",
+          "continuation": true
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS defaults_cleared (\n    x integer DEFAULT NULL\n) INHERITS (defaults_a, defaults_b);",
@@ -78,7 +80,8 @@
           "sql": "ALTER TABLE ONLY defaults_cleared ALTER COLUMN x DROP DEFAULT;",
           "type": "table",
           "operation": "create",
-          "path": "public.defaults_cleared"
+          "path": "public.defaults_cleared",
+          "continuation": true
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS located (\n    region text NOT NULL,\n    CONSTRAINT located_region_check CHECK (region <> ''::text)\n);",
