@@ -392,6 +392,13 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		return nil, fmt.Errorf("failed to get desired state: %w", err)
 	}
 
+	// The desired state has been read. Take it down now rather than at Stop:
+	// apply runs the plan before that, and a stub role on the target's own
+	// cluster would be in the way of the role the plan creates.
+	if external, ok := provider.(*postgres.ExternalDatabase); ok {
+		external.DropDesiredState(ctx)
+	}
+
 	// Normalize schema names in the IR from temporary schema to target schema.
 	// At this point, the IR contains schema names like "pgschema_tmp_20251030_154501_123456789"
 	// because that's where objects were created. We need to replace these with the target

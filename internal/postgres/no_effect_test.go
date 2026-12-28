@@ -58,6 +58,19 @@ GRANT "on" TO app_login;`,
 			gone: []string{"app_owner", "app_login", "app_legacy"},
 		},
 		{
+			name: "a role named mapping is not a user mapping",
+			sql: `CREATE USER mapping;
+ALTER USER mapping NOLOGIN;
+DROP USER mapping, app_login;
+CREATE USER MAPPING IF NOT EXISTS FOR app_login SERVER files;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectRole, SQL: `CREATE USER mapping`},
+				{Kind: NoEffectRole, SQL: `ALTER USER mapping NOLOGIN`},
+				{Kind: NoEffectRole, SQL: `DROP USER mapping, app_login`},
+			},
+			kept: []string{"CREATE USER MAPPING IF NOT EXISTS FOR app_login SERVER files;"},
+		},
+		{
 			name: "object grants and user mappings are not role statements",
 			sql: `GRANT SELECT ON item TO app_login;
 GRANT SELECT (id, note), UPDATE (note) ON TABLE item TO app_login;

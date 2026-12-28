@@ -9,8 +9,8 @@ import (
 )
 
 // TestExternalDatabase_StubsReferencedRoles verifies that an external plan
-// database gets stub roles for the schema's grantees, and that Stop drops only
-// the roles pgschema created (issue #450).
+// database gets stub roles for the schema's grantees, and that only the roles
+// pgschema created are dropped, as soon as the plan is generated (issue #450).
 func TestExternalDatabase_StubsReferencedRoles(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test")
@@ -51,12 +51,17 @@ func TestExternalDatabase_StubsReferencedRoles(t *testing.T) {
 	provider, err := CreateDesiredStateProvider(config)
 	require.NoError(t, err)
 
+	// The GRANT to app_workspace only applies in the plan database if a stub
+	// stands in for it there.
+	require.False(t, roleExists("app_workspace"))
 	p, err := GeneratePlan(config, provider)
 	require.NoError(t, err, "plan must succeed without CREATE ROLE in the desired state")
 	require.False(t, p.HasAnyChanges(), "desired state matches target; plan should be empty, got:\n%s", p.HumanColored(false))
-	require.True(t, roleExists("app_workspace"), "stub role should exist while the provider is alive")
+	// Not only on Stop: apply runs the plan before that, and on a shared
+	// cluster the stub would be in the way of a role the plan creates.
+	require.False(t, roleExists("app_workspace"), "stub role must be dropped once the plan is generated")
 
 	require.NoError(t, provider.Stop())
-	require.False(t, roleExists("app_workspace"), "stub role must be dropped on Stop")
+	require.False(t, roleExists("app_workspace"))
 	require.True(t, roleExists("shared_role"), "pre-existing role must never be dropped")
 }

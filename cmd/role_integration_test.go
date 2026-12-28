@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/apply"
+	planCmd "github.com/pgplex/pgschema/cmd/plan"
 	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/testutil"
@@ -275,4 +276,61 @@ state = "absent"
 		_, err = planAs(user, password)
 		require.ErrorContains(t, err, "GRANT role_it_made TO role_it_cradmin WITH INHERIT TRUE, SET TRUE;")
 	}
+}
+
+// TestClusterRoles_PlanDatabaseOnTargetCluster covers apply --file with a plan
+// database on the target's own cluster. The placeholder made there for a role
+// the plan creates is visible to the target, so it has to be gone before the
+// plan is applied.
+func TestClusterRoles_PlanDatabaseOnTargetCluster(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	t.Chdir(t.TempDir())
+	var cluster testutil.SharedPostgres
+	t.Cleanup(cluster.Stop)
+	conn, host, port, db, user, password := cluster.CreateDatabase(t)
+	planConn, _, _, planDB, _, _ := cluster.CreateDatabase(t)
+
+	require.NoError(t, os.WriteFile("schema.sql", []byte(`
+CREATE TABLE item (id integer PRIMARY KEY);
+GRANT SELECT ON item TO role_sc_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE role_sc_owner IN SCHEMA public GRANT SELECT ON TABLES TO role_sc_reader;
+`), 0600))
+	require.NoError(t, os.WriteFile("pgschema.toml", []byte(`
+[cluster.roles.role_sc_owner]
+
+[cluster.roles.role_sc_reader]
+login = true
+`), 0600))
+
+	target := &util.ConnectionConfig{Host: host, Port: port, Database: db, User: user, Password: password}
+	planTarget := &util.ConnectionConfig{Host: host, Port: port, Database: planDB, User: user, Password: password}
+	applyFile := func() {
+		t.Helper()
+		provider, err := planCmd.CreateDesiredStateProvider(&planCmd.PlanConfig{
+			TargetConnection: target, PlanDBConnection: planTarget, Schema: "public", File: "schema.sql",
+		})
+		require.NoError(t, err)
+		err = apply.ApplyMigration(&apply.ApplyConfig{
+			TargetConnection: target, PlanDBConnection: planTarget,
+			Schema: "public", File: "schema.sql", AutoApprove: true, Quiet: true,
+		}, provider)
+		require.NoError(t, provider.Stop())
+		require.NoError(t, err)
+
+		// Stop must not take away a role the plan has made real since.
+		var roles, login, granted, leftovers int
+		require.NoError(t, conn.QueryRow(`SELECT count(*), count(*) FILTER (WHERE rolcanlogin) FROM pg_roles
+			WHERE rolname IN ('role_sc_owner', 'role_sc_reader')`).Scan(&roles, &login))
+		require.Equal(t, 2, roles)
+		require.Equal(t, 1, login)
+		require.NoError(t, conn.QueryRow("SELECT has_table_privilege('role_sc_reader', 'item', 'SELECT')::int").Scan(&granted))
+		require.Equal(t, 1, granted)
+		require.NoError(t, planConn.QueryRow(`SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'pgschema\_tmp\_%'`).Scan(&leftovers))
+		require.Zero(t, leftovers)
+	}
+	applyFile()
+	// The second run finds the real roles and leaves them alone.
+	applyFile()
 }

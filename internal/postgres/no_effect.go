@@ -69,7 +69,7 @@ func isRoleStatement(tokens []sqlToken) bool {
 	switch {
 	case tokens[0].isKeyword("create"), tokens[0].isKeyword("alter"), tokens[0].isKeyword("drop"):
 		return roleKinds[tokens[1].text] && !tokens[1].quoted &&
-			!(tokens[1].isKeyword("user") && tokens[2].isKeyword("mapping"))
+			!isUserMapping(tokens[1:])
 	case tokens[0].isKeyword("grant"), tokens[0].isKeyword("revoke"):
 		for _, token := range tokens[1:] {
 			if token.depth == 0 && token.isKeyword("on") {
@@ -79,6 +79,14 @@ func isRoleStatement(tokens []sqlToken) bool {
 		return true
 	}
 	return false
+}
+
+// isUserMapping reports whether the tokens start with USER MAPPING FOR or
+// USER MAPPING IF [NOT] EXISTS. MAPPING is not reserved, so USER MAPPING alone
+// may as well be a role of that name; no role option is spelled FOR or IF.
+func isUserMapping(tokens []sqlToken) bool {
+	return len(tokens) > 2 && tokens[0].isKeyword("user") && tokens[1].isKeyword("mapping") &&
+		(tokens[2].isKeyword("for") || tokens[2].isKeyword("if"))
 }
 
 // ownerNameIntroducers precede an identifier, so an `owner` that follows one is
