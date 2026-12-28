@@ -205,8 +205,8 @@ func TestFormatDataLiteral(t *testing.T) {
 		if tc.value != null {
 			value = &tc.value
 		}
-		if got := formatDataLiteral(column, value); got != tc.want {
-			t.Errorf("formatDataLiteral(%s, %q) = %s, want %s", tc.dataType, tc.value, got, tc.want)
+		if got := FormatDataLiteral(column, value); got != tc.want {
+			t.Errorf("FormatDataLiteral(%s, %q) = %s, want %s", tc.dataType, tc.value, got, tc.want)
 		}
 	}
 }

@@ -121,6 +121,8 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 	// Create dump formatter
 	formatter := dump.NewDumpFormatter(schemaIR.Metadata.DatabaseVersion, config.Schema, config.NoComments, config.QualifySchema)
 
+	diffs = append(diffs, formatter.DataSteps(schemaIR)...)
+
 	if config.MultiFile {
 		// Multi-file mode - output to files
 		err := formatter.FormatMultiFile(diffs, config.File)

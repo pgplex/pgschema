@@ -47,4 +47,15 @@ func TestDumpSingleFileOutput(t *testing.T) {
 	require.Empty(t, stdout, "dump --file must not print the dump")
 
 	requireDump(dump())
+
+	// Managed rows go to the same destination as the schema.
+	_, err = conn.Exec("CREATE TABLE country (id int PRIMARY KEY); INSERT INTO country VALUES (1)")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile("pgschema.toml", []byte("[data]\ntables = ['country']\n"), 0600))
+	stdout = dump()
+	require.Contains(t, stdout, "INSERT INTO country (id) VALUES\n    (1);")
+	require.Empty(t, dump("--file", file))
+	written, err = os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, stdout, string(written))
 }

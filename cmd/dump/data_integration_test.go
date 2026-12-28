@@ -3,8 +3,10 @@ package dump
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/pgplex/pgschema/cmd/plan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,4 +47,95 @@ CREATE TABLE token (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), label text);
 
 	_, err = dumpWithDataConfig(t, statements, "[data]\ntables = ['country']\n\n[ignore]\ntables = ['country']\n")
 	require.ErrorContains(t, err, "cannot be both managed and ignored")
+}
+
+func TestDump_Data(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	for _, fixture := range []struct {
+		name, file string
+		tables     []string
+	}{
+		{"dependencies", "../../testdata/dump/config_data/raw.sql", []string{"country", "city", "tax_rate"}},
+		{"types", "../../testdata/diff/data/types/new.sql", []string{"setting"}},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
+			_, err := conn.Exec(readDumpFile(t, fixture.file))
+			require.NoError(t, err)
+			if fixture.name == "types" {
+				// A line of text that looks like an include must stay in the value.
+				_, err = conn.Exec("UPDATE setting SET note = $1 WHERE id = 1", "first\r\n\\i missing.sql\nlast\\")
+				require.NoError(t, err)
+			}
+			cfg := DumpConfig{
+				Host: host, Port: port, DB: dbname, User: user, Password: password,
+				Schema: "public", ConfigFile: filepath.Join(filepath.Dir(fixture.file), "pgschema.toml"),
+			}
+			t.Run("single", func(t *testing.T) { checkDataDump(t, cfg, fixture.tables) })
+			cfg.MultiFile = true
+			t.Run("multi", func(t *testing.T) { checkDataDump(t, cfg, fixture.tables) })
+			cfg.QualifySchema, cfg.NoComments = true, true
+			t.Run("qualified without headers", func(t *testing.T) { checkDataDump(t, cfg, fixture.tables) })
+		})
+	}
+}
+
+func readDumpFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(b)
+}
+
+// Check the exact row blocks as well as loading them via the plan command.
+func checkDataDump(t *testing.T, cfg DumpConfig, tables []string) {
+	dir := t.TempDir()
+	cfg.File = filepath.Join(dir, "main.sql")
+	output, err := ExecuteDump(&cfg)
+	require.NoError(t, err)
+	if cfg.MultiFile {
+		require.Empty(t, output)
+		main := readDumpFile(t, cfg.File)
+		var includes strings.Builder
+		for _, table := range tables {
+			rel := filepath.Join("data", table+".sql")
+			includes.WriteString("\\i " + rel + "\n")
+			output += readDumpFile(t, filepath.Join(dir, rel))
+		}
+		require.True(t, strings.HasSuffix(main, includes.String()), main)
+		require.Equal(t, len(tables), strings.Count(main, "\\i data/"))
+		require.NoFileExists(t, filepath.Join(dir, "data/users.sql"))
+		require.NoFileExists(t, filepath.Join(dir, "data/empty_table.sql"))
+	} else {
+		require.NoError(t, os.WriteFile(cfg.File, []byte(output), 0600))
+	}
+
+	require.Equal(t, len(tables), strings.Count(output, "INSERT INTO "))
+	if cfg.NoComments {
+		require.NotContains(t, output, "Type: TABLE DATA")
+	} else {
+		require.Equal(t, len(tables), strings.Count(output, "Type: TABLE DATA"))
+	}
+	if cfg.QualifySchema {
+		require.Equal(t, len(tables), strings.Count(output, "INSERT INTO public."))
+		output = strings.ReplaceAll(output, "INSERT INTO public.", "INSERT INTO ")
+	}
+	if tables[0] == "setting" {
+		require.Contains(t, output, "note) OVERRIDING SYSTEM VALUE VALUES")
+		require.NotContains(t, output, "\r")
+	} else {
+		require.Contains(t, output, "INSERT INTO country (code, name) VALUES\n    ('CI', 'Côte d''Ivoire'),\n    ('NZ', 'New Zealand');")
+		require.Contains(t, output, "INSERT INTO city (id, country_code) VALUES\n    (2, 'CI'),\n    (10, 'NZ');")
+		require.True(t, strings.HasSuffix(strings.TrimSpace(output), "INSERT INTO tax_rate (city_id, rate) VALUES\n    (2, 18),\n    (10, NULL);"), output)
+		require.NotContains(t, output, "unlisted user")
+	}
+
+	again, err := plan.GeneratePlan(&plan.PlanConfig{
+		Host: cfg.Host, Port: cfg.Port, DB: cfg.DB, User: cfg.User, Password: cfg.Password,
+		Schema: cfg.Schema, ConfigFile: cfg.ConfigFile, File: cfg.File,
+	}, sharedPlanDB.Server(t))
+	require.NoError(t, err)
+	require.Empty(t, again.Groups)
 }

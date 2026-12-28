@@ -7,9 +7,9 @@ import (
 	"github.com/pgplex/pgschema/ir"
 )
 
-// topologicallySortTables sorts tables across all schemas in dependency order
+// TopologicallySortTables sorts tables across all schemas in dependency order
 // Tables that are referenced by foreign keys will come before the tables that reference them
-func topologicallySortTables(tables []*ir.Table) []*ir.Table {
+func TopologicallySortTables(tables []*ir.Table) []*ir.Table {
 	if len(tables) <= 1 {
 		return tables
 	}
@@ -224,7 +224,7 @@ func topologicallySortViews(views []*ir.View) []*ir.View {
 
 	for len(result) < len(viewMap) {
 		if len(queue) == 0 {
-			// Cycle detected: See detailed explanation in topologicallySortTables.
+			// Cycle detected: See detailed explanation in TopologicallySortTables.
 			// Views with circular dependencies are uncommon but possible via recursive CTEs
 			// or mutual references in view definitions. We apply the same cycle-breaking
 			// strategy: pick next in insertion order and set inDegree to 0.

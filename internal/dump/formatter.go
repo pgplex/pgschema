@@ -1,6 +1,8 @@
 package dump
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -233,38 +235,37 @@ func (f *DumpFormatter) FormatMultiFile(diffs []diff.Diff, outputPath string) er
 	}
 	orderedFiles = append(orderedFiles, rest...)
 
-	includes := make([]string, 0, len(orderedFiles))
+	// Check before writing any files. Names such as "a b" and a_b
+	// otherwise overwrite each other's definitions or rows.
+	paths := make(map[fileKey]string, len(orderedFiles))
+	tableFiles := make(map[string]string)
+	for _, key := range orderedFiles {
+		rel := filepath.Join(key.dir, f.sanitizeFileName(key.name)+".sql")
+		paths[key] = rel
+		if key.dir == "tables" || key.dir == "data" {
+			if other, exists := tableFiles[rel]; exists {
+				return fmt.Errorf("tables %q and %q would both be written to %s", other, key.name, rel)
+			}
+			tableFiles[rel] = key.name
+		}
+	}
+
+	var main strings.Builder
+	main.WriteString(f.generateDumpHeader())
 	for _, key := range orderedFiles {
 		dirPath := filepath.Join(baseDir, key.dir)
 		if err := os.MkdirAll(dirPath, 0755); err != nil {
 			return fmt.Errorf("failed to create directory %s: %w", dirPath, err)
 		}
-
-		fileName := f.sanitizeFileName(key.name) + ".sql"
-		filePath := filepath.Join(dirPath, fileName)
+		filePath := filepath.Join(baseDir, paths[key])
 		if err := f.writeObjectFile(filePath, stepsByFile[key]); err != nil {
 			return fmt.Errorf("failed to write file %s: %w", filePath, err)
 		}
-
-		includes = append(includes, fmt.Sprintf("\\i %s", filepath.Join(key.dir, fileName)))
+		fmt.Fprintf(&main, "\\i %s\n", paths[key])
 	}
-
-	// Create main file with header and includes
-	mainFile, err := os.Create(outputPath)
-	if err != nil {
-		return fmt.Errorf("failed to create main file: %w", err)
+	if err := os.WriteFile(outputPath, []byte(main.String()), 0666); err != nil {
+		return fmt.Errorf("failed to write main file: %w", err)
 	}
-	defer mainFile.Close()
-
-	// Write header
-	header := f.generateDumpHeader()
-	mainFile.WriteString(header)
-
-	// Write includes
-	for _, include := range includes {
-		mainFile.WriteString(include + "\n")
-	}
-
 	return nil
 }
 
@@ -290,46 +291,23 @@ func (f *DumpFormatter) writeObjectFile(filePath string, diffs []diff.Diff) erro
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-
+	// Flush reports the first write error, including a short write of a
+	// large INSERT. Do not publish the include file after a partial dump.
+	out := bufio.NewWriter(file)
 	for i, step := range diffs {
 		isComment := step.Type == diff.DiffTypeComment || strings.HasSuffix(step.Type.String(), ".comment")
-
-		if isComment {
-			// For comments, add a blank line before the comment
-			file.WriteString("\n")
-			for _, stmt := range step.Statements {
-				file.WriteString(stmt.SQL)
-				file.WriteString("\n")
-			}
-		} else {
-			// For non-comment statements, check if we need spacing
-			if i > 0 {
-				// Check if previous step was a comment
-				prevIsComment := diffs[i-1].Type == diff.DiffTypeComment || strings.HasSuffix(diffs[i-1].Type.String(), ".comment")
-				if prevIsComment {
-					// Add extra newline after comment before next object
-					file.WriteString("\n")
-				} else {
-					// Normal spacing between non-comment objects - just one newline
-					file.WriteString("\n")
-				}
-			}
-
-			// Add object comment header (unless --no-comments is set)
-			if !f.noComments {
-				file.WriteString(f.formatObjectCommentHeader(step))
-			}
-
-			// Print the SQL statements
-			for _, stmt := range step.Statements {
-				file.WriteString(stmt.SQL)
-				file.WriteString("\n")
-			}
+		if i > 0 || isComment {
+			out.WriteString("\n")
+		}
+		if !isComment && !f.noComments {
+			out.WriteString(f.formatObjectCommentHeader(step))
+		}
+		for _, stmt := range step.Statements {
+			out.WriteString(stmt.SQL)
+			out.WriteString("\n")
 		}
 	}
-
-	return nil
+	return errors.Join(out.Flush(), file.Close())
 }
 
 // functionsIn returns the functions defined by the steps of a functions/ file.
@@ -388,6 +366,8 @@ func (f *DumpFormatter) getObjectDirectory(objectType string) string {
 		return "aggregates"
 	case "table":
 		return "tables"
+	case "table.data":
+		return "data"
 	case "view":
 		return "views"
 	case "materialized_view":
@@ -420,6 +400,8 @@ func (f *DumpFormatter) getObjectDirectory(objectType string) string {
 func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 	// For table-related objects, try to extract the table name from Source
 	switch step.Type {
+	case diff.DiffTypeTableData:
+		return step.Source.GetObjectName()
 	case diff.DiffTypeTableIndex, diff.DiffTypeTableTrigger, diff.DiffTypeTableConstraint, diff.DiffTypeTablePolicy, diff.DiffTypeTableRLS, diff.DiffTypeTableComment, diff.DiffTypeTableColumn, diff.DiffTypeTableColumnComment, diff.DiffTypeTableIndexComment, diff.DiffTypeTableConstraintComment, diff.DiffTypeTableInherit:
 		if tableName := f.extractTableNameFromContext(step); tableName != "" {
 			return tableName
@@ -643,8 +625,9 @@ func (f *DumpFormatter) formatObjectCommentHeader(step diff.Diff) string {
 	// Always use the actual object type for consistency between single-file and multi-file modes
 	displayType := strings.ToUpper(objectType)
 
-	// Special handling for materialized views
-	if displayType == "MATERIALIZED_VIEW" {
+	if step.Type == diff.DiffTypeTableData {
+		displayType = "TABLE DATA"
+	} else if displayType == "MATERIALIZED_VIEW" {
 		// Convert underscore to space for proper SQL comment format
 		displayType = "MATERIALIZED VIEW"
 	} else if displayType == "VIEW" && step.Source != nil {
