@@ -22,7 +22,8 @@
           "sql": "ALTER TABLE \"Planning\" VALIDATE CONSTRAINT \"Planning_offersValidUntil_not_null\";",
           "type": "table.column",
           "operation": "alter",
-          "path": "public.Planning.offersValidUntil"
+          "path": "public.Planning.offersValidUntil",
+          "continuation": true
         }
       ]
     }

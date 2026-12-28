@@ -10,8 +10,25 @@ import (
 type IR struct {
 	Metadata Metadata           `json:"metadata"`
 	Schemas  map[string]*Schema `json:"schemas"` // schema_name -> Schema
-	mu       sync.RWMutex       // Protects concurrent access to Schemas
+	// Cluster is the roles and memberships [cluster] manages, read from a
+	// target only when the section is present.
+	Cluster *Cluster `json:"cluster,omitempty"`
+	// Database is the target database itself, read only when its owner is
+	// managed ([database] owner).
+	Database *Database    `json:"database,omitempty"`
+	mu       sync.RWMutex // Protects concurrent access to Schemas
 }
+
+// Database is the database a run targets. The name is part of the fingerprint:
+// ALTER DATABASE names its database and works from a session in any other, so
+// a saved plan applied to a second database would change the first.
+type Database struct {
+	Name  string `json:"name"`
+	Owner string `json:"owner"`
+}
+
+// GetObjectName returns the database's name.
+func (d *Database) GetObjectName() string { return d.Name }
 
 // Metadata contains information about the schema dump
 type Metadata struct {
@@ -30,12 +47,25 @@ type Metadata struct {
 	// "name"). pg_catalog is searched first, so a same-schema reference to
 	// such a type must stay schema-qualified (issue #701).
 	ShadowedTypes []string `json:"shadowed_types,omitempty"`
+	// ShadowedFunctions lists the function and procedure names in the
+	// inspected and managed schemas of which at least one overload has the
+	// argument types of a pg_catalog function of the same name (e.g. a
+	// public.lower(text)). pg_catalog is searched first, so DROP FUNCTION or
+	// DROP PROCEDURE with the bare name resolves to the built-in: drops of
+	// these names stay schema-qualified (issue #790).
+	ShadowedFunctions []string `json:"shadowed_functions,omitempty"`
 }
 
 // Schema represents a single database schema (namespace)
 type Schema struct {
-	Name  string `json:"name"`
-	Owner string `json:"owner"` // Schema owner
+	Name string `json:"name"`
+	// Owner is the schema's owner. On a target it is read only when ownership
+	// is managed ([schema] owner); on the desired state it is that setting, and
+	// empty means ownership is not compared.
+	Owner string `json:"owner"`
+	// DatabaseOwner is the owner of the database the schema is in, read with
+	// Owner: a schema owned by pg_database_owner follows it.
+	DatabaseOwner string `json:"database_owner,omitempty"`
 	// Note: Indexes, Triggers, and RLS Policies are stored at table level (Table.Indexes, Table.Triggers, Table.Policies)
 	Tables                   map[string]*Table          `json:"tables"`                               // table_name -> Table
 	Views                    map[string]*View           `json:"views"`                                // view_name -> View
@@ -62,6 +92,7 @@ type LikeClause struct {
 type Table struct {
 	Schema            string                 `json:"schema"`
 	Name              string                 `json:"name"`
+	Owner             string                 `json:"owner,omitempty"`       // owning role; read only when [schema] owner is set
 	Type              TableType              `json:"type"`                  // BASE_TABLE, VIEW, etc.
 	IsExternal        bool                   `json:"is_external,omitempty"` // True if table is externally managed (e.g., in ignored schemas)
 	Columns           []*Column              `json:"columns"`
@@ -253,6 +284,7 @@ type TableDependency struct {
 type View struct {
 	Schema         string              `json:"schema"`
 	Name           string              `json:"name"`
+	Owner          string              `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	Definition     string              `json:"definition"`
 	Columns        []string            `json:"columns,omitempty"` // Ordered list of output column names
 	ColumnTypes    []string            `json:"-"`                 // Formatted type per column, parallel to Columns; derived from Definition, so kept out of JSON and the fingerprint
@@ -268,6 +300,7 @@ type View struct {
 type Function struct {
 	Schema              string       `json:"schema"`
 	Name                string       `json:"name"`
+	Owner               string       `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	Definition          string       `json:"definition"`
 	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
 	ReturnType          string       `json:"return_type"`
@@ -343,6 +376,7 @@ type Parameter struct {
 type Sequence struct {
 	Schema        string `json:"schema"`
 	Name          string `json:"name"`
+	Owner         string `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	DataType      string `json:"data_type"`
 	StartValue    int64  `json:"start_value"`
 	MinValue      *int64 `json:"min_value,omitempty"`
@@ -442,7 +476,7 @@ type IndexColumn struct {
 	Position  int    `json:"position"`
 	Direction string `json:"direction,omitempty"`  // ASC, DESC
 	NullOrder string `json:"null_order,omitempty"` // NULLS FIRST, NULLS LAST (only when non-default)
-	Operator  string `json:"operator,omitempty"`   // operator class
+	Operator  string `json:"operator,omitempty"`   // operator class with its parameters, e.g. gist_trgm_ops (siglen='32')
 	Collation string `json:"collation,omitempty"`  // explicit collation, quoted, schema-qualified unless in pg_catalog (only when it differs from the column's)
 }
 
@@ -563,6 +597,7 @@ type DomainConstraint struct {
 type Type struct {
 	Schema      string              `json:"schema"`
 	Name        string              `json:"name"`
+	Owner       string              `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	Kind        TypeKind            `json:"kind"`
 	Comment     string              `json:"comment,omitempty"`
 	EnumValues  []string            `json:"enum_values,omitempty"` // For ENUM types
@@ -592,6 +627,10 @@ type Type struct {
 	Canonical          string `json:"canonical,omitempty"`
 	SubtypeDiff        string `json:"subtype_diff,omitempty"`
 	MultirangeTypeName string `json:"multirange_type_name,omitempty"`
+	// MultirangeOwner is the owner of the multirange type when it is another
+	// role than Owner, read with it. Before PostgreSQL 17 a range type and
+	// its multirange type change owner separately.
+	MultirangeOwner string `json:"multirange_owner,omitempty"`
 }
 
 // Aggregate represents a database aggregate function.
@@ -603,6 +642,7 @@ type Type struct {
 type Aggregate struct {
 	Schema     string `json:"schema"`
 	Name       string `json:"name"`
+	Owner      string `json:"owner,omitempty"`     // owning role; read only when [schema] owner is set
 	Arguments  string `json:"arguments,omitempty"` // identity arg types (for DROP/COMMENT and the overload key)
 	Signature  string `json:"signature,omitempty"` // full arg list incl. ORDER BY for ordered-set (for CREATE)
 	Kind       string `json:"kind,omitempty"`      // 'n' normal, 'o' ordered-set, 'h' hypothetical-set
@@ -648,9 +688,13 @@ type Aggregate struct {
 type Procedure struct {
 	Schema              string       `json:"schema"`
 	Name                string       `json:"name"`
+	Owner               string       `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	Definition          string       `json:"definition"`
 	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
 	Language            string       `json:"language"`
+	IdentityArguments   string       `json:"-"`                             // pg_get_function_identity_arguments as used by procedure privileges
+	IsSecurityDefiner   bool         `json:"is_security_definer,omitempty"` // SECURITY DEFINER
+	SetConfig           []string     `json:"set_config,omitempty"`          // SET clauses from pg_proc.proconfig
 	Parameters          []*Parameter `json:"parameters,omitempty"`
 	Comment             string       `json:"comment,omitempty"`
 }

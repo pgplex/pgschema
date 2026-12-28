@@ -42,7 +42,15 @@ type Step struct {
 	// Metadata for summary generation
 	Type      string `json:"type,omitempty"`      // e.g., "table", "index"
 	Operation string `json:"operation,omitempty"` // e.g., "create", "alter", "drop"
-	Path      string `json:"path,omitempty"`      // e.g., "public.users"
+	Path      string `json:"path,omitempty"`      // e.g., "public.users"; names are joined with diff.Path
+	// Continuation marks a step that carries on a change an earlier step
+	// began: a further statement of the same change, or the deferred
+	// ALTER SEQUENCE ... OWNED BY of a new sequence. The listing and the
+	// counts take the change from the step that began it.
+	Continuation bool `json:"continuation,omitempty"`
+	// Label is what the listing says about the change in place of the usual
+	// words, e.g. "adopt finished candidate" for an index.
+	Label string `json:"label,omitempty"`
 	// Row is set on a row change (type "table.data"), and only there. The
 	// summary lists a row from it alone, so that a plan read back from JSON
 	// shows the same rows as the plan that was written.
@@ -76,8 +84,9 @@ type Plan struct {
 	// Groups is the ordered list of execution groups
 	Groups []ExecutionGroup `json:"groups"`
 
-	// SourceDiffs stores original diff information for summary calculation
-	// This field is only serialized in debug mode
+	// SourceDiffs stores the diffs the plan was built from. It is only
+	// serialized in debug mode and nothing reads it back: the listing and
+	// the counts come from the steps.
 	SourceDiffs []diff.Diff `json:"source_diffs,omitempty"`
 }
 
@@ -104,6 +113,9 @@ type TypeSummary struct {
 type Type string
 
 const (
+	TypeRole                    Type = "roles"
+	TypeMembership              Type = "memberships"
+	TypeDatabase                Type = "databases"
 	TypeSchema                  Type = "schemas"
 	TypeType                    Type = "types"
 	TypeFunction                Type = "functions"
@@ -137,6 +149,9 @@ const (
 // getObjectOrder returns the dependency order for database objects
 func getObjectOrder() []Type {
 	return []Type{
+		TypeRole,
+		TypeMembership,
+		TypeDatabase,
 		TypeSchema,
 		TypeDefaultPrivilege,
 		TypeType,
@@ -178,8 +193,18 @@ func groupDiffs(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) []E
 	newlyCreatedTables := make(map[string]bool)
 	newlyCreatedMaterializedViews := make(map[string]bool)
 
+	// Creates that add one object together (see sameChangeKey)
+	begun := make(map[string]bool)
+
 	// Convert diffs to steps
 	for _, d := range diffs {
+		// The first step of a change lists it; the others continue it.
+		continuation := d.Continuation
+		if key := sameChangeKey(d); key != "" {
+			continuation = continuation || begun[key]
+			begun[key] = true
+		}
+		label := changeLabel(d)
 		// Track creates as we encounter them (before processing dependent operations)
 		if d.Type == diff.DiffTypeTable && d.Operation == diff.DiffOperationCreate {
 			newlyCreatedTables[d.Path] = true
@@ -199,7 +224,11 @@ func groupDiffs(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) []E
 					Operation: d.Operation.String(),
 					Path:      d.Path,
 					Directive: rewriteStep.Directive,
+
+					Continuation: continuation,
+					Label:        label,
 				}
+				continuation, label = true, ""
 
 				// Check if this step needs isolation: it has a directive, cannot
 				// run in a transaction, or must run in its own transaction (e.g.
@@ -231,7 +260,11 @@ func groupDiffs(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) []E
 					Operation: d.Operation.String(),
 					Path:      d.Path,
 					Row:       diff.RowChangeOf(d),
+
+					Continuation: continuation,
+					Label:        label,
 				}
+				continuation, label = true, ""
 				// Canonical statements don't have directives
 				transactionalSteps = append(transactionalSteps, step)
 
@@ -466,21 +499,70 @@ func checkRowDetails(step Step) error {
 
 // ========== PRIVATE METHODS ==========
 
-// sameChangeKey identifies create steps that together add one object: same
-// type and path, emitted from the same source object (e.g. CREATE SEQUENCE
-// plus a deferred ALTER SEQUENCE ... OWNED BY). Such steps are counted as a
-// single addition. Alter and drop steps, and steps without a source (plans
-// loaded from JSON), get no key and are counted individually as before.
-// Keying on the source keeps distinct objects that share a path, such as
-// overloaded functions, counted separately.
-func sameChangeKey(objType, path, operation string, source diff.DiffSource) string {
-	if source == nil || operation != "create" {
+// sameChangeKey identifies creates that together add one object: same type
+// and path, emitted from the same source object (e.g. CREATE SEQUENCE plus a
+// deferred ALTER SEQUENCE ... OWNED BY). They are listed and counted as a
+// single addition. Alters and drops get no key. Keying on the source keeps
+// distinct objects that share a path, such as overloaded functions, apart.
+func sameChangeKey(d diff.Diff) string {
+	if d.Source == nil || d.Operation != diff.DiffOperationCreate {
 		return ""
 	}
-	return fmt.Sprintf("%s.%s.%s.%p", objType, path, operation, source)
+	return fmt.Sprintf("%s.%s.%p", d.Type, d.Path, d.Source)
 }
 
-// calculateSummaryFromSteps calculates summary statistics from the plan diffs
+// labelAdoptCandidate is the label of an index change that adopts the index
+// an earlier, interrupted run left behind instead of building it again. (#672)
+const labelAdoptCandidate = "adopt finished candidate"
+
+// changeLabel returns the label of the change a diff makes, if it has one.
+func changeLabel(d diff.Diff) string {
+	if indexDiff, ok := d.Source.(*diff.IndexDiff); ok && d.Operation == diff.DiffOperationAlter && indexDiff.ReusedCandidate != "" {
+		return labelAdoptCandidate
+	}
+	return ""
+}
+
+// indexAlterLabel describes an index alteration in the listing. An online
+// rewrite normally builds the index again concurrently, unless the change
+// carries a label of its own.
+func indexAlterLabel(label string) string {
+	if label != "" {
+		return label
+	}
+	return "concurrent rebuild"
+}
+
+// change is one change the plan makes, as the listing and the counts see it.
+type change struct {
+	Type      string
+	Operation string
+	Path      string
+	Label     string
+}
+
+// changes returns the changes of the plan in order. They are read from the
+// steps, which are all a plan loaded from its JSON file has, so a loaded plan
+// lists what the fresh plan listed.
+func (p *Plan) changes() []change {
+	var changes []change
+	for _, group := range p.Groups {
+		for _, step := range group.Steps {
+			if step.Continuation || step.Type == "" || step.Operation == "" || step.Path == "" {
+				continue
+			}
+			changes = append(changes, change{
+				Type:      step.Type,
+				Operation: step.Operation,
+				Path:      step.Path,
+				Label:     step.Label,
+			})
+		}
+	}
+	return changes
+}
+
+// calculateSummaryFromSteps calculates summary statistics from the plan's changes
 func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 	summary := PlanSummary{
 		ByType: make(map[string]TypeSummary),
@@ -515,55 +597,10 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 	// These should be counted as modifications, not adds
 	materializedViewsRecreating := make(map[string]bool) // materialized_view_path -> true
 
-	// Track non-table/non-view/non-materialized-view operations. A single
-	// object change may span several steps (e.g. CREATE SEQUENCE plus a
-	// deferred ALTER SEQUENCE ... OWNED BY); count those once.
+	// Track non-table/non-view/non-materialized-view operations
 	nonTableOperations := make(map[string][]string) // objType -> []operations
-	seenNonTableOperations := make(map[string]bool) // sameChangeKey -> true
 
-	// Use source diffs for summary calculation if available,
-	// otherwise use steps metadata (for plans loaded from JSON)
-	var dataToProcess []struct {
-		Type      string
-		Operation string
-		Path      string
-		Source    diff.DiffSource
-	}
-
-	if len(p.SourceDiffs) > 0 {
-		// Use SourceDiffs (for freshly generated plans)
-		for _, srcDiff := range p.SourceDiffs {
-			dataToProcess = append(dataToProcess, struct {
-				Type      string
-				Operation string
-				Path      string
-				Source    diff.DiffSource
-			}{
-				Type:      srcDiff.Type.String(),
-				Operation: srcDiff.Operation.String(),
-				Path:      srcDiff.Path,
-				Source:    srcDiff.Source,
-			})
-		}
-	} else {
-		// Use Steps metadata (for plans loaded from JSON)
-		for _, group := range p.Groups {
-			for _, step := range group.Steps {
-				if step.Type != "" && step.Operation != "" && step.Path != "" {
-					dataToProcess = append(dataToProcess, struct {
-						Type      string
-						Operation string
-						Path      string
-						Source    diff.DiffSource
-					}{
-						Type:      step.Type,
-						Operation: step.Operation,
-						Path:      step.Path,
-					})
-				}
-			}
-		}
-	}
+	dataToProcess := p.changes()
 
 	// Single-pass: process all steps, determining parent type from step.Type prefix
 	// Sub-resource types encode their parent: "table.index", "view.index", "materialized_view.index"
@@ -573,9 +610,14 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 		if step.Type == diff.DiffTypeTableData.String() {
 			continue
 		}
+		// The owner of a non-table object: a change of that object
+		if parent, ok := ownerStepParent(step.Type); ok {
+			nonTableOperations[parent] = append(nonTableOperations[parent], "alter")
+			continue
+		}
 
 		// Normalize object type to match the expected format (add 's' for plural)
-		stepObjTypeStr := step.Type
+		stepObjTypeStr := summaryTypeOf(step.Type)
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
 			stepObjTypeStr += "s"
 		}
@@ -614,14 +656,7 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 				}
 			}
 		} else {
-			// For non-table/non-view objects, track each operation once per source object
-			key := sameChangeKey(stepObjTypeStr, step.Path, step.Operation, step.Source)
-			if key != "" && seenNonTableOperations[key] {
-				continue
-			}
-			if key != "" {
-				seenNonTableOperations[key] = true
-			}
+			// For non-table/non-view objects, count each change
 			nonTableOperations[stepObjTypeStr] = append(nonTableOperations[stepObjTypeStr], step.Operation)
 		}
 	}
@@ -807,7 +842,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 		operation string
 		path      string
 		subType   string
-		source    diff.DiffSource
+		label     string
 		// row is set for a row change, which has no path to be sorted by: it
 		// is listed after the schema changes of its table, by its key.
 		row *diff.RowChange
@@ -817,68 +852,46 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 	// Track all seen operations globally to avoid duplicates across groups
 	seenOperations := make(map[string]bool) // "path.operation.subType" -> true
 
-	// Use source diffs for summary calculation
-	for _, step := range p.SourceDiffs {
-		// Row changes are listed below, from the steps
-		if step.Type == diff.DiffTypeTableData {
+	for _, step := range p.changes() {
+		if step.Type == diff.DiffTypeTableData.String() {
 			continue
 		}
-
 		// Normalize object type
-		stepObjTypeStr := step.Type.String()
+		stepObjTypeStr := step.Type
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
 			stepObjTypeStr += "s"
 		}
 
 		if stepObjTypeStr == "tables" {
 			// This is a table-level change, record the operation
-			tableOperations[step.Path] = step.Operation.String()
-		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "table.") {
+			tableOperations[step.Path] = step.Operation
+		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "table.") {
 			// This is a table sub-resource change (skip view sub-resources)
-			tablePath := extractTablePathFromSubResource(step.Path, step.Type.String())
+			tablePath := extractTablePathFromSubResource(step.Path, step.Type)
 			if tablePath != "" {
 				// Deduplicate all operations based on (type, operation, path) triplet
-				operationKey := step.Path + "." + step.Operation.String() + "." + step.Type.String()
+				operationKey := step.Path + "." + step.Operation + "." + step.Type
 				if !seenOperations[operationKey] {
 					seenOperations[operationKey] = true
 					subResources[tablePath] = append(subResources[tablePath], subResource{
-						operation: step.Operation.String(),
+						operation: step.Operation,
 						path:      step.Path,
-						subType:   step.Type.String(),
-						source:    step.Source,
+						subType:   step.Type,
+						label:     step.Label,
 					})
 				}
 			}
 		}
 	}
 
-	// Row changes are listed from the steps, which hold all that the lines of
-	// a row show: a plan read back from JSON has no source diffs, and lists
-	// the same rows. The name of their table comes from there as well, since
-	// it cannot be told from a path when it holds a dot.
-	rowSteps := p.rowSteps()
-	tableNames := make(map[string]string) // table_path -> name, for the tables of row changes
-	for _, step := range rowSteps {
+	for _, step := range p.rowSteps() {
 		tablePath := rowTablePath(step.Row)
-		tableNames[tablePath] = step.Row.Table
 		subResources[tablePath] = append(subResources[tablePath], subResource{
 			operation: step.Operation,
 			subType:   step.Type,
 			row:       step.Row,
 		})
 	}
-	// Without source diffs, whether the plan creates the table of a row is
-	// in the steps too.
-	if len(p.SourceDiffs) == 0 && len(rowSteps) > 0 {
-		for _, group := range p.Groups {
-			for _, step := range group.Steps {
-				if _, hasRows := tableNames[step.Path]; hasRows && step.Type == diff.DiffTypeTable.String() {
-					tableOperations[step.Path] = step.Operation
-				}
-			}
-		}
-	}
-
 	// Get all unique table paths (from both direct table changes and sub-resources)
 	allTables := make(map[string]bool)
 	for tablePath := range tableOperations {
@@ -893,7 +906,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 	for tablePath := range allTables {
 		sortedTables = append(sortedTables, tablePath)
 	}
-	sort.Strings(sortedTables)
+	sortPaths(sortedTables)
 
 	// Display each table once with all its changes
 	for _, tablePath := range sortedTables {
@@ -916,10 +929,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 			symbol = c.PlanSymbol("change")
 		}
 
-		tableName, named := tableNames[tablePath]
-		if !named {
-			tableName = getLastPathComponent(tablePath)
-		}
+		tableName := getLastPathComponent(tablePath)
 		fmt.Fprintf(summary, "  %s %s\n", symbol, tableName)
 
 		// Show sub-resources for this table
@@ -937,7 +947,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 				if a.subType != b.subType {
 					return a.subType < b.subType
 				}
-				return a.path < b.path
+				return pathSortKey(a.path) < pathSortKey(b.path)
 			})
 
 			for _, subRes := range subResourceList {
@@ -946,8 +956,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 					continue
 				}
 
-				// Extract object name from source
-				objectName := getObjectNameFromSource(subRes.source)
+				objectName := getLastPathComponent(subRes.path)
 
 				if subRes.subType == diff.DiffTypeTableIndex.String() && subRes.operation == diff.DiffOperationAttach.String() {
 					fmt.Fprintf(summary, "    %s %s (index attachment)\n", c.PlanSymbol("change"), objectName)
@@ -970,7 +979,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 				if subRes.subType == diff.DiffTypeTableIndex.String() && subRes.operation == diff.DiffOperationAlter.String() {
 					subSymbol := c.PlanSymbol("change")
 					displaySubType := strings.TrimPrefix(subRes.subType, "table.")
-					fmt.Fprintf(summary, "    %s %s (%s - %s)\n", subSymbol, objectName, displaySubType, indexAlterLabel(subRes.source))
+					fmt.Fprintf(summary, "    %s %s (%s - %s)\n", subSymbol, objectName, displaySubType, indexAlterLabel(subRes.label))
 					continue
 				}
 
@@ -1009,7 +1018,7 @@ func (p *Plan) rowSteps() []Step {
 // rowTablePath returns the path of the table of a row change, as the path of
 // a table change spells it: schema.table.
 func rowTablePath(row *diff.RowChange) string {
-	return row.Schema + "." + row.Table
+	return diff.Path(row.Schema, row.Table)
 }
 
 // writeRowChange lists one row change under its table: the row by its key,
@@ -1153,10 +1162,9 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 	// Track views that have "recreate" operations
 	viewsRecreating := make(map[string]bool)
 
-	// Use source diffs for summary calculation
-	for _, step := range p.SourceDiffs {
+	for _, step := range p.changes() {
 		// Normalize object type
-		stepObjTypeStr := step.Type.String()
+		stepObjTypeStr := step.Type
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
 			stepObjTypeStr += "s"
 		}
@@ -1164,16 +1172,16 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 		if stepObjTypeStr == "views" {
 			// This is a view-level change, record the operation
 			// Track recreate operations so subsequent create is treated as modify
-			if step.Operation.String() == "recreate" {
+			if step.Operation == "recreate" {
 				viewsRecreating[step.Path] = true
 			}
-			viewOperations[step.Path] = step.Operation.String()
-		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "view.") {
+			viewOperations[step.Path] = step.Operation
+		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "view.") {
 			// This is a view sub-resource change
-			viewPath := extractTablePathFromSubResource(step.Path, step.Type.String())
+			viewPath := extractTablePathFromSubResource(step.Path, step.Type)
 			if viewPath != "" {
 				// Deduplicate all operations based on (type, operation, path) triplet
-				operationKey := step.Path + "." + step.Operation.String() + "." + step.Type.String()
+				operationKey := step.Path + "." + step.Operation + "." + step.Type
 				if !seenOperations[operationKey] {
 					seenOperations[operationKey] = true
 					subResources[viewPath] = append(subResources[viewPath], struct {
@@ -1181,9 +1189,9 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 						path      string
 						subType   string
 					}{
-						operation: step.Operation.String(),
+						operation: step.Operation,
 						path:      step.Path,
-						subType:   step.Type.String(),
+						subType:   step.Type,
 					})
 				}
 			}
@@ -1204,7 +1212,7 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 	for viewPath := range allViews {
 		sortedViews = append(sortedViews, viewPath)
 	}
-	sort.Strings(sortedViews)
+	sortPaths(sortedViews)
 
 	// Display each view once with all its changes
 	for _, viewPath := range sortedViews {
@@ -1241,7 +1249,7 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 				if subResourceList[i].subType != subResourceList[j].subType {
 					return subResourceList[i].subType < subResourceList[j].subType
 				}
-				return subResourceList[i].path < subResourceList[j].path
+				return pathSortKey(subResourceList[i].path) < pathSortKey(subResourceList[j].path)
 			})
 
 			for _, subRes := range subResourceList {
@@ -1272,7 +1280,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 		operation string
 		path      string
 		subType   string
-		source    diff.DiffSource
+		label     string
 	})
 
 	// Track all seen operations globally to avoid duplicates across groups
@@ -1281,39 +1289,38 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 	// Track materialized views that have "recreate" operations
 	mvsRecreating := make(map[string]bool)
 
-	// Use source diffs for summary calculation
-	for _, step := range p.SourceDiffs {
+	for _, step := range p.changes() {
 		// Normalize object type
-		stepObjTypeStr := step.Type.String()
+		stepObjTypeStr := step.Type
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
 			stepObjTypeStr += "s"
 		}
 
 		if stepObjTypeStr == "materialized_views" {
 			// Track recreate operations so subsequent create is treated as modify
-			if step.Operation.String() == "recreate" {
+			if step.Operation == "recreate" {
 				mvsRecreating[step.Path] = true
 			}
 			// This is a materialized view-level change, record the operation
-			mvOperations[step.Path] = step.Operation.String()
-		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "materialized_view.") {
+			mvOperations[step.Path] = step.Operation
+		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "materialized_view.") {
 			// This is a materialized view sub-resource change
-			mvPath := extractTablePathFromSubResource(step.Path, step.Type.String())
+			mvPath := extractTablePathFromSubResource(step.Path, step.Type)
 			if mvPath != "" {
 				// Deduplicate all operations based on (type, operation, path) triplet
-				operationKey := step.Path + "." + step.Operation.String() + "." + step.Type.String()
+				operationKey := step.Path + "." + step.Operation + "." + step.Type
 				if !seenOperations[operationKey] {
 					seenOperations[operationKey] = true
 					subResources[mvPath] = append(subResources[mvPath], struct {
 						operation string
 						path      string
 						subType   string
-						source    diff.DiffSource
+						label     string
 					}{
-						operation: step.Operation.String(),
+						operation: step.Operation,
 						path:      step.Path,
-						subType:   step.Type.String(),
-						source:    step.Source,
+						subType:   step.Type,
+						label:     step.Label,
 					})
 				}
 			}
@@ -1334,7 +1341,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 	for mvPath := range allMVs {
 		sortedMVs = append(sortedMVs, mvPath)
 	}
-	sort.Strings(sortedMVs)
+	sortPaths(sortedMVs)
 
 	// Display each materialized view once with all its changes
 	for _, mvPath := range sortedMVs {
@@ -1371,7 +1378,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 				if subResourceList[i].subType != subResourceList[j].subType {
 					return subResourceList[i].subType < subResourceList[j].subType
 				}
-				return subResourceList[i].path < subResourceList[j].path
+				return pathSortKey(subResourceList[i].path) < pathSortKey(subResourceList[j].path)
 			})
 
 			for _, subRes := range subResourceList {
@@ -1379,7 +1386,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 				if subRes.subType == diff.DiffTypeMaterializedViewIndex.String() && subRes.operation == diff.DiffOperationAlter.String() {
 					subSymbol := c.PlanSymbol("change")
 					displaySubType := strings.TrimPrefix(subRes.subType, "materialized_view.")
-					fmt.Fprintf(summary, "    %s %s (%s - %s)\n", subSymbol, getLastPathComponent(subRes.path), displaySubType, indexAlterLabel(subRes.source))
+					fmt.Fprintf(summary, "    %s %s (%s - %s)\n", subSymbol, getLastPathComponent(subRes.path), displaySubType, indexAlterLabel(subRes.label))
 					continue
 				}
 
@@ -1410,32 +1417,32 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 		path      string
 	}
 
-	// List a change once even when it spans several steps for the same object
-	seen := make(map[string]bool)
-
-	// Use source diffs for summary calculation
-	for _, step := range p.SourceDiffs {
+	for _, step := range p.changes() {
 		// Normalize object type
-		stepObjTypeStr := step.Type.String()
+		stepObjTypeStr := summaryTypeOf(step.Type)
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
 			stepObjTypeStr += "s"
 		}
 		// Normalize underscores to spaces to match Type constants
 		stepObjTypeStr = strings.ReplaceAll(stepObjTypeStr, "_", " ")
 
+		// An ownership change is listed as a change of its object
+		if parent, ok := ownerStepParent(step.Type); ok {
+			if parent == objType {
+				changes = append(changes, struct {
+					operation string
+					path      string
+				}{operation: "alter", path: step.Path})
+			}
+			continue
+		}
+
 		if stepObjTypeStr == objType {
-			key := sameChangeKey(stepObjTypeStr, step.Path, step.Operation.String(), step.Source)
-			if key != "" && seen[key] {
-				continue
-			}
-			if key != "" {
-				seen[key] = true
-			}
 			changes = append(changes, struct {
 				operation string
 				path      string
 			}{
-				operation: step.Operation.String(),
+				operation: step.Operation,
 				path:      step.Path,
 			})
 		}
@@ -1443,7 +1450,7 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 
 	// Sort changes by path for consistent output
 	sort.Slice(changes, func(i, j int) bool {
-		return changes[i].path < changes[j].path
+		return pathSortKey(changes[i].path) < pathSortKey(changes[j].path)
 	})
 
 	// Write changes with appropriate symbols
@@ -1460,8 +1467,35 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 			symbol = c.PlanSymbol("change")
 		}
 
-		fmt.Fprintf(summary, "  %s %s\n", symbol, nonTableDisplayName(change.path))
+		name := nonTableDisplayName(change.path)
+		if objType == string(TypeMembership) {
+			name = membershipDisplayName(change.path)
+		}
+		fmt.Fprintf(summary, "  %s %s\n", symbol, name)
 	}
+}
+
+// membershipStepType is the step type of a role membership. Its summary type
+// is not its own name in the plural, as it is for the other types.
+const membershipStepType = "role.membership"
+
+// summaryTypeOf returns the name a step type is counted and listed under,
+// before it is made plural.
+func summaryTypeOf(stepType string) string {
+	if stepType == membershipStepType {
+		return "membership"
+	}
+	return stepType
+}
+
+// membershipDisplayName returns how the summary lists a membership, whose
+// path is the role and then its member: "app_login in app_runtime".
+func membershipDisplayName(path string) string {
+	names := diff.SplitPath(path)
+	if len(names) != 2 {
+		return path
+	}
+	return names[1] + " in " + names[0]
 }
 
 // revokedDefaultPathPrefix starts the path of a revoked default privilege:
@@ -1482,6 +1516,20 @@ func nonTableDisplayName(path string) string {
 	return getLastPathComponent(path)
 }
 
+// ownerStepSuffix ends the type of an ownership step ("function.owner").
+const ownerStepSuffix = ".owner"
+
+// ownerStepParent returns the summary type an ownership step belongs to
+// ("functions" for "function.owner"). Ownership of a table, view or
+// materialized view is a sub-resource of it and reports false here.
+func ownerStepParent(stepType string) (string, bool) {
+	parent, ok := strings.CutSuffix(stepType, ownerStepSuffix)
+	if !ok || isSubResource(stepType) {
+		return "", false
+	}
+	return strings.ReplaceAll(parent, "_", " ") + "s", true
+}
+
 // isSubResource checks if the given type is a sub-resource of tables, views, or materialized views
 func isSubResource(objType string) bool {
 	return (strings.HasPrefix(objType, "table.") && objType != "table") ||
@@ -1489,96 +1537,46 @@ func isSubResource(objType string) bool {
 		(strings.HasPrefix(objType, "materialized_view.") && objType != "materialized_view")
 }
 
-// getLastPathComponent extracts the last component from a dot-separated path
+// pathSortKey is what the listing orders paths by: the names joined without
+// the quotes, so a name that has to be quoted sorts by its own letters.
+func pathSortKey(path string) string {
+	return strings.Join(diff.SplitPath(path), ".")
+}
+
+// sortPaths sorts paths in the order of the listing.
+func sortPaths(paths []string) {
+	sort.SliceStable(paths, func(i, j int) bool {
+		return pathSortKey(paths[i]) < pathSortKey(paths[j])
+	})
+}
+
+// getLastPathComponent returns the last name of a path: the name of the
+// object the path leads to.
 func getLastPathComponent(path string) string {
-	parts := strings.Split(path, ".")
-	if len(parts) > 0 {
-		return parts[len(parts)-1]
-	}
-	return path
+	names := diff.SplitPath(path)
+	return names[len(names)-1]
 }
 
-// getObjectNameFromSource extracts the object name from the source object.
-// This preserves object names that contain dots (e.g., "public.idx_users")
-// indexAlterLabel describes an index alteration in the plan summary. An
-// online rewrite normally builds the index again concurrently; when the diff
-// adopted a finished candidate, no build runs and the summary says so. (#672)
-func indexAlterLabel(source diff.DiffSource) string {
-	if indexDiff, ok := source.(*diff.IndexDiff); ok && indexDiff.ReusedCandidate != "" {
-		return "adopt finished candidate"
-	}
-	return "concurrent rebuild"
-}
-
-func getObjectNameFromSource(source diff.DiffSource) string {
-	if source == nil {
+// extractTablePathFromSubResource returns the path of the table, view or
+// materialized view that a sub-resource belongs to.
+func extractTablePathFromSubResource(subResourcePath, subResourceType string) string {
+	if !isSubResource(subResourceType) {
 		return ""
 	}
-	return source.GetObjectName()
-}
-
-// extractTablePathFromSubResource extracts the parent table, view, or materialized view path from a sub-resource path
-func extractTablePathFromSubResource(subResourcePath, subResourceType string) string {
-	if strings.HasPrefix(subResourceType, "table.") {
-		// For sub-resources, the path format depends on the sub-resource type:
-		// - "schema.table.resource_name" -> "schema.table" (indexes, policies, columns)
-		// - "schema.table" -> "schema.table" (RLS, table comments)
-		parts := strings.Split(subResourcePath, ".")
-
-		// Special handling for RLS and table-level changes
-		if subResourceType == "table.rls" || subResourceType == "table.comment" {
-			// For RLS and table comments, the path is already the table path
-			return subResourcePath
-		}
-
-		if len(parts) >= 2 {
-			// For other sub-resources, return the first two parts as table path
-			if len(parts) >= 3 {
-				return parts[0] + "." + parts[1]
-			}
-			// If only 2 parts, it's likely "schema.table" already
-			return subResourcePath
-		}
-	} else if strings.HasPrefix(subResourceType, "view.") {
-		// For view sub-resources, the path format is similar:
-		// - "schema.view.resource_name" -> "schema.view" (indexes, comments)
-		// - "schema.view" -> "schema.view" (view-level comments)
-		parts := strings.Split(subResourcePath, ".")
-
-		// Special handling for view-level changes
-		if subResourceType == "view.comment" {
-			// For view comments, the path is already the view path
-			return subResourcePath
-		}
-
-		if len(parts) >= 2 {
-			// For other sub-resources, return the first two parts as view path
-			if len(parts) >= 3 {
-				return parts[0] + "." + parts[1]
-			}
-			// If only 2 parts, it's likely "schema.view" already
-			return subResourcePath
-		}
-	} else if strings.HasPrefix(subResourceType, "materialized_view.") {
-		// For materialized view sub-resources, the path format is similar:
-		// - "schema.mv.resource_name" -> "schema.mv" (indexes, comments)
-		// - "schema.mv" -> "schema.mv" (materialized view-level comments)
-		parts := strings.Split(subResourcePath, ".")
-
-		// Special handling for materialized view-level changes
-		if subResourceType == "materialized_view.comment" {
-			// For materialized view comments, the path is already the materialized view path
-			return subResourcePath
-		}
-
-		if len(parts) >= 2 {
-			// For other sub-resources, return the first two parts as materialized view path
-			if len(parts) >= 3 {
-				return parts[0] + "." + parts[1]
-			}
-			// If only 2 parts, it's likely "schema.materialized_view" already
-			return subResourcePath
-		}
+	switch subResourceType {
+	case "table.rls", "table.comment", "view.comment", "materialized_view.comment",
+		"table.owner", "view.owner", "materialized_view.owner":
+		// The path is the path of the table or view itself
+		return subResourcePath
+	}
+	// schema.table.name belongs to schema.table; a shorter path is the
+	// table or view itself
+	names := diff.SplitPath(subResourcePath)
+	switch {
+	case len(names) >= 3:
+		return diff.Path(names[0], names[1])
+	case len(names) == 2:
+		return subResourcePath
 	}
 	return ""
 }

@@ -37,8 +37,6 @@ const (
 
 // Inspector builds IR from database queries
 type Inspector struct {
-	// ManageTableStorageParameters includes table WITH options in the schema IR.
-	ManageTableStorageParameters bool
 
 	// DataConfig is the [data] table of pgschema.toml. BuildIR marks the tables
 	// it lists and loads their rows (see loadDataRows). Nil manages no rows.
@@ -94,6 +92,14 @@ type Inspector struct {
 	// not expose cache_size). Populated by buildSequences and applied after the
 	// concurrent build groups complete.
 	identitySequenceCaches map[[3]string]int64
+	// inspectOwners makes BuildIR read owners (see SetInspectOwners).
+	inspectOwners bool
+	// inspectDatabaseOwner makes BuildIR read the owner of the database (see
+	// SetInspectDatabaseOwner).
+	inspectDatabaseOwner bool
+	// clusterConfig is the [cluster] table whose roles and memberships are
+	// read; nil reads none (see SetManagedCluster).
+	clusterConfig *ClusterConfig
 }
 
 // NewInspector creates a new schema inspector with optional ignore configuration
@@ -152,6 +158,10 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 
 	if err := traced(ctx, "shadowed types", func(ctx context.Context) error { return i.buildShadowedTypes(ctx, schema, targetSchema) }); err != nil {
 		return nil, fmt.Errorf("failed to query shadowed types: %w", err)
+	}
+
+	if err := traced(ctx, "shadowed functions", func(ctx context.Context) error { return i.buildShadowedFunctions(ctx, schema, targetSchema) }); err != nil {
+		return nil, fmt.Errorf("failed to query shadowed functions: %w", err)
 	}
 
 	if err := traced(ctx, "schemas", func(ctx context.Context) error { return i.buildSchemas(ctx, schema, targetSchema) }); err != nil {
@@ -279,6 +289,25 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 		return nil, fmt.Errorf("failed to build indexes: %w", err)
 	}
 
+	if i.clusterConfig != nil {
+		if err := traced(ctx, "cluster", func(ctx context.Context) error { return i.buildCluster(ctx, schema) }); err != nil {
+			return nil, err
+		}
+	}
+
+	if i.inspectDatabaseOwner {
+		if err := traced(ctx, "database owner", func(ctx context.Context) error { return i.buildDatabase(ctx, schema) }); err != nil {
+			return nil, err
+		}
+	}
+
+	// Owners go onto objects the steps above created
+	if i.inspectOwners {
+		if err := traced(ctx, "owners", func(ctx context.Context) error { return i.buildOwners(ctx, schema, targetSchema) }); err != nil {
+			return nil, err
+		}
+	}
+
 	// Normalize the IR
 	normalizeIR(schema)
 
@@ -356,6 +385,44 @@ ORDER BY 1`, targetSchema, i.managedSchema)
 		}
 		schema.Metadata.ShadowedTypes = append(schema.Metadata.ShadowedTypes, name)
 		i.shadowedTypes[name] = true
+	}
+	return rows.Err()
+}
+
+// buildShadowedFunctions records the function and procedure names in the
+// inspected and managed schemas of which at least one overload has the name
+// and argument types of a pg_catalog function, such as a public.lower(text).
+// pg_catalog is implicitly first on every search_path, so DROP FUNCTION
+// lower(text) resolves to the built-in, and the drop must name the schema
+// (issue #790). A procedure counts too: DROP PROCEDURE looks the signature up
+// among all routines and stops at the catalog function.
+//
+// The decision is per name, as for operators: the drop is rendered from the
+// normalized parameters, not from the catalog's argument types. Unlike for
+// operators, any shadowed overload marks the name, since qualifying the drop
+// of an overload that is not shadowed is still correct.
+func (i *Inspector) buildShadowedFunctions(ctx context.Context, schema *IR, targetSchema string) error {
+	rows, err := i.db.QueryContext(ctx, `
+SELECT DISTINCT p.proname
+FROM pg_catalog.pg_proc p
+JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname IN ($1, $2)
+  AND EXISTS (
+    SELECT 1 FROM pg_catalog.pg_proc c
+    WHERE c.pronamespace = 'pg_catalog'::regnamespace
+      AND c.proname = p.proname
+      AND c.proargtypes = p.proargtypes)
+ORDER BY 1`, targetSchema, i.managedSchema)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		schema.Metadata.ShadowedFunctions = append(schema.Metadata.ShadowedFunctions, name)
 	}
 	return rows.Err()
 }
@@ -491,11 +558,9 @@ func (i *Inspector) buildTables(ctx context.Context, schema *IR, targetSchema st
 			Policies:    make(map[string]*RLSPolicy),
 		}
 
-		if i.ManageTableStorageParameters {
-			// Catalog order reflects the order of SET operations. Keep fingerprints stable.
-			slices.Sort(table.StorageParameters)
-			t.StorageParameters = table.StorageParameters
-		}
+		// Catalog order reflects the order of SET operations. Keep fingerprints stable.
+		slices.Sort(table.StorageParameters)
+		t.StorageParameters = table.StorageParameters
 		dbSchema.SetTable(tableName, t)
 	}
 
@@ -577,6 +642,9 @@ func (i *Inspector) buildColumns(ctx context.Context, schema *IR, targetSchema s
 
 		if scale := i.safeInterfaceToInt64(col.NumericScale, -1); scale >= 0 {
 			scaleInt := int(scale)
+			if scaleInt > 1000 { // information_schema shows a negative scale as its 11 bits: -2 is 2046
+				scaleInt -= 2048
+			}
 			column.Scale = &scaleInt
 		}
 
@@ -1471,6 +1539,9 @@ func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema
 		// This allows multiple functions with the same name but different signatures
 		functionKey := functionName + "(" + function.GetArguments() + ")"
 		dbSchema.SetFunction(functionKey, function)
+		if i.inspectOwners {
+			function.Owner = fn.FunctionOwner.String
+		}
 	}
 
 	return nil
@@ -1609,6 +1680,34 @@ func splitParameterString(signature string) []string {
 	return params
 }
 
+// multiWordTypeNames are the type names PostgreSQL prints as several words in
+// an argument list (format_type without a type modifier).
+var multiWordTypeNames = map[string]bool{
+	"bit varying":                 true,
+	"character varying":           true,
+	"double precision":            true,
+	"time with time zone":         true,
+	"time without time zone":      true,
+	"timestamp with time zone":    true,
+	"timestamp without time zone": true,
+}
+
+// isMultiWordTypeName reports whether text, a parameter without its mode and
+// default, is one of those types and nothing else, so the parameter has no
+// name. An array of the type counts.
+//
+// The first word cannot be a parameter name instead. PostgreSQL prints a name
+// that is a keyword of a type (bit, character, time, timestamp) in double
+// quotes, and what follows "double" would have to be a type called precision,
+// which it prints quoted for the same reason.
+func isMultiWordTypeName(text string) bool {
+	text = strings.ToLower(text)
+	for strings.HasSuffix(text, "[]") {
+		text = strings.TrimSuffix(text, "[]")
+	}
+	return multiWordTypeNames[text]
+}
+
 // parseParametersFromSignature parses function signature string into Parameter structs
 // Example signature: "order_id integer, discount_percent numeric DEFAULT 0"
 // Or with modes: "IN order_id integer, OUT result integer"
@@ -1658,7 +1757,10 @@ func (i *Inspector) parseParametersFromSignature(signature string, routineSchema
 
 		// Parse name and type from remaining parts
 		remainingParts := parts[startIdx:]
-		if len(remainingParts) >= 2 {
+		if isMultiWordTypeName(strings.Join(remainingParts, " ")) {
+			// Only type, no name: the words are all of one type
+			param.DataType = strings.Join(remainingParts, " ")
+		} else if len(remainingParts) >= 2 {
 			param.Name = remainingParts[0]
 			param.DataType = strings.Join(remainingParts[1:], " ")
 		} else if len(remainingParts) == 1 {
@@ -2035,6 +2137,9 @@ func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchem
 			Definition:          definition,
 			QualifiedDefinition: proc.QualifiedRoutineDefinition.String,
 			Language:            i.safeInterfaceToString(proc.ExternalLanguage),
+			IdentityArguments:   i.stripSameSchemaPrefixFromList(proc.ProcedureIdentityArguments.String, targetSchema),
+			IsSecurityDefiner:   proc.IsSecurityDefiner,
+			SetConfig:           proc.SetConfig,
 			Comment:             comment,
 			Parameters:          parameters,
 		}
@@ -2043,6 +2148,9 @@ func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchem
 		// This allows multiple procedures with the same name but different signatures
 		procedureKey := procedureName + "(" + procedure.GetArguments() + ")"
 		dbSchema.SetProcedure(procedureKey, procedure)
+		if i.inspectOwners {
+			procedure.Owner = proc.ProcedureOwner.String
+		}
 	}
 
 	return nil
@@ -2129,6 +2237,9 @@ func (i *Inspector) buildAggregates(ctx context.Context, schema *IR, targetSchem
 		// mirroring how functions and procedures are keyed.
 		aggregateKey := aggregateName + "(" + identityArgs + ")"
 		dbSchema.SetAggregate(aggregateKey, aggregate)
+		if i.inspectOwners {
+			aggregate.Owner = agg.AggregateOwner.String
+		}
 	}
 
 	return nil

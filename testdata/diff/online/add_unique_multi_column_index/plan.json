@@ -26,7 +26,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.user_profiles.idx_unique_email_org"
+          "path": "public.user_profiles.idx_unique_email_org",
+          "continuation": true
         }
       ]
     }

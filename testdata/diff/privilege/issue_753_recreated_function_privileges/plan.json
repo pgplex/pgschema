@@ -18,7 +18,8 @@
           "sql": "CREATE OR REPLACE FUNCTION get_items()\nRETURNS TABLE(id integer, name text)\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT 1, 'a'\n$$;",
           "type": "function",
           "operation": "alter",
-          "path": "public.get_items"
+          "path": "public.get_items",
+          "continuation": true
         },
         {
           "sql": "REVOKE EXECUTE ON FUNCTION get_items() FROM PUBLIC;",

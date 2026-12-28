@@ -208,7 +208,7 @@ func skipStringOrComment(text string, i int) int {
 		// E'...' is an escape string unless the E ends a longer identifier
 		// (bytes >= 0x80 are identifier characters too).
 		escapeString := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') &&
-			(i < 2 || !(isIdentChar(rune(text[i-2])) || text[i-2] >= 0x80))
+			(i < 2 || !isIdentChar(text[i-2]))
 		for {
 			i++ // skip opening quote
 			closed := false
@@ -444,7 +444,7 @@ func dollarQuoteTag(text string) string {
 		switch {
 		case ch == '$':
 			return text[:i+1]
-		case isIdentStart(rune(ch)) || ch >= 0x80:
+		case isIdentStart(ch):
 		case ch >= '0' && ch <= '9' && i > 1:
 		default:
 			return ""
@@ -476,8 +476,8 @@ func findDollarQuoteOpeningTag(text string) (start, end int) {
 	runStart := -1
 	for i := 0; i < len(text); {
 		ch := text[i]
-		if isIdentChar(rune(ch)) || ch >= 0x80 {
-			inIdentifier := runStart >= 0 && (isIdentStart(rune(text[runStart])) || text[runStart] >= 0x80)
+		if isIdentChar(ch) {
+			inIdentifier := runStart >= 0 && isIdentStart(text[runStart])
 			if ch == '$' && !inIdentifier {
 				if tag := dollarQuoteTag(text[i:]); tag != "" {
 					return i, i + len(tag)

@@ -689,7 +689,7 @@ func (d *tableDataDiff) context(op DiffOperation, key string, changes ...ColumnC
 	return &diffContext{
 		Type:                DiffTypeTableData,
 		Operation:           op,
-		Path:                fmt.Sprintf("%s.%s.%s", d.Table.Schema, d.Table.Name, displayKey(key)),
+		Path:                Path(d.Table.Schema, d.Table.Name, displayKey(key)),
 		Source:              &dataRow{key: displayKey(key), table: d.Table.Name, sets: sets, schema: d.Table.Schema, changes: changes},
 		CanRunInTransaction: true,
 	}

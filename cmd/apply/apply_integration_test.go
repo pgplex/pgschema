@@ -3,7 +3,6 @@ package apply
 import (
 	"context"
 	"database/sql"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1906,28 +1905,6 @@ func TestApplyCommand_LostSessionFails(t *testing.T) {
 	assert.Zero(t, created, "table must not be created in public")
 }
 
-// captureStdout returns what fn prints to standard output.
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-	original := os.Stdout
-	reader, writer, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = writer
-	printed := make(chan string)
-	go func() {
-		data, _ := io.ReadAll(reader)
-		printed <- string(data)
-	}()
-	func() {
-		defer func() {
-			os.Stdout = original
-			writer.Close()
-		}()
-		fn()
-	}()
-	return <-printed
-}
-
 // TestApplyCommand_PlanFileWithRowChanges applies a plan of row changes from
 // a plan file, as apply --plan does. The file has no source diffs, so what
 // apply shows before it asks for approval comes from the steps alone: it must
@@ -1986,8 +1963,8 @@ Tables:
 	require.NoError(t, err, "should load plan from JSON")
 	require.Empty(t, loadedPlan.SourceDiffs)
 
-	printed := captureStdout(t, func() {
-		err = ApplyMigration(&ApplyConfig{
+	printed, err := captureStdout(t, func() error {
+		return ApplyMigration(&ApplyConfig{
 			Host: host, Port: port, DB: dbname, User: user, Password: password,
 			Schema: "public", Plan: loadedPlan, ConfigFile: configFile,
 			AutoApprove: true, NoColor: true, ApplicationName: "pgschema-test",

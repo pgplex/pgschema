@@ -60,37 +60,43 @@
           "sql": "ALTER TABLE ONLY events_archive ADD CONSTRAINT events_archive_pkey PRIMARY KEY (id);",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pkey"
+          "path": "public.events.events_pkey",
+          "continuation": true
         },
         {
           "sql": "ALTER TABLE ONLY events_archive_old ADD CONSTRAINT events_archive_old_pkey PRIMARY KEY (id);",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pkey"
+          "path": "public.events.events_pkey",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX events_archive_pkey ATTACH PARTITION events_archive_old_pkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pkey"
+          "path": "public.events.events_pkey",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX events_pkey ATTACH PARTITION events_archive_pkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pkey"
+          "path": "public.events.events_pkey",
+          "continuation": true
         },
         {
           "sql": "ALTER TABLE ONLY events_leaf ADD CONSTRAINT events_leaf_pkey1 PRIMARY KEY (id);",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pkey"
+          "path": "public.events.events_pkey",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX events_pkey ATTACH PARTITION events_leaf_pkey1;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pkey"
+          "path": "public.events.events_pkey",
+          "continuation": true
         },
         {
           "sql": "ALTER TABLE ONLY events ADD CONSTRAINT events_region_id_key UNIQUE (region, id);",
@@ -102,37 +108,43 @@
           "sql": "ALTER TABLE ONLY events_archive ADD CONSTRAINT events_archive_region_id_key UNIQUE (region, id);",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_region_id_key"
+          "path": "public.events.events_region_id_key",
+          "continuation": true
         },
         {
           "sql": "ALTER TABLE ONLY events_archive_old ADD CONSTRAINT events_archive_old_region_id_key UNIQUE (region, id);",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_region_id_key"
+          "path": "public.events.events_region_id_key",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX events_archive_region_id_key ATTACH PARTITION events_archive_old_region_id_key;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_region_id_key"
+          "path": "public.events.events_region_id_key",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX events_region_id_key ATTACH PARTITION events_archive_region_id_key;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_region_id_key"
+          "path": "public.events.events_region_id_key",
+          "continuation": true
         },
         {
           "sql": "ALTER TABLE ONLY events_leaf ADD CONSTRAINT events_leaf_region_id_key UNIQUE (region, id);",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_region_id_key"
+          "path": "public.events.events_region_id_key",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX events_region_id_key ATTACH PARTITION events_leaf_region_id_key;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_region_id_key"
+          "path": "public.events.events_region_id_key",
+          "continuation": true
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS leaf_notes (\n    event_id integer NOT NULL\n);",

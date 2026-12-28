@@ -1,6 +1,6 @@
 CREATE OR REPLACE FUNCTION is_active(
     boolean,
-    timestamp with time zone
+    timestamptz
 )
 RETURNS boolean
 LANGUAGE plpgsql

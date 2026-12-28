@@ -51,7 +51,8 @@
           "sql": "ALTER TABLE product VALIDATE CONSTRAINT product_name_not_null;",
           "type": "table.column",
           "operation": "alter",
-          "path": "public.product.name"
+          "path": "public.product.name",
+          "continuation": true
         }
       ]
     }

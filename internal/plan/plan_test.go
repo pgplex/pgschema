@@ -643,11 +643,8 @@ func TestRowChanges_AddedColumnHasNoOldValue(t *testing.T) {
 	if listing := planListing(t, p); !strings.HasSuffix(listing, want) {
 		t.Errorf("listing:\n%s\nwant it to end with:\n%s", listing, want)
 	}
-	// A plan read from JSON does not list schema changes (it never did), but
-	// its rows are the same.
-	wantLoaded := strings.Replace(want, "    + region (column)\n", "", 1)
-	if listing := planListing(t, reloaded(t, p)); !strings.HasSuffix(listing, wantLoaded) {
-		t.Errorf("listing read back from JSON:\n%s\nwant it to end with:\n%s", listing, wantLoaded)
+	if listing := planListing(t, reloaded(t, p)); !strings.HasSuffix(listing, want) {
+		t.Errorf("listing read back from JSON:\n%s\nwant it to end with:\n%s", listing, want)
 	}
 }
 
@@ -1118,6 +1115,7 @@ Summary by type:
 
 Tables:
   ~ country
+    + i (index)
     + FR (row)
     + IL (row)
     - XX (row)
@@ -1212,7 +1210,7 @@ func TestRowChanges_PlanFileIsHeldToItsRowDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if listing := planListing(t, loaded); !strings.HasSuffix(listing, "  rows: 1 to drop\n\nTables:\n  ~ country\n    -  (row)\n\n") {
+	if listing := planListing(t, loaded); !strings.HasSuffix(listing, "  rows: 1 to drop\n\nTables:\n  ~ country\n    -  (row)\n  + t\n\n") {
 		t.Errorf("listing:\n%s", listing)
 	}
 }

@@ -26,7 +26,8 @@
           },
           "type": "table.index",
           "operation": "alter",
-          "path": "public.users.idx_users_email"
+          "path": "public.users.idx_users_email",
+          "continuation": true
         }
       ]
     },
@@ -36,13 +37,15 @@
           "sql": "DROP INDEX IF EXISTS idx_users_email;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.users.idx_users_email"
+          "path": "public.users.idx_users_email",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX idx_users_email_pgschema_new RENAME TO idx_users_email;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.users.idx_users_email"
+          "path": "public.users.idx_users_email",
+          "continuation": true
         }
       ]
     },
@@ -66,7 +69,8 @@
           },
           "type": "table.index",
           "operation": "alter",
-          "path": "public.users.idx_users_status"
+          "path": "public.users.idx_users_status",
+          "continuation": true
         }
       ]
     },
@@ -76,13 +80,15 @@
           "sql": "DROP INDEX IF EXISTS idx_users_status;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.users.idx_users_status"
+          "path": "public.users.idx_users_status",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX idx_users_status_pgschema_new RENAME TO idx_users_status;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.users.idx_users_status"
+          "path": "public.users.idx_users_status",
+          "continuation": true
         }
       ]
     }

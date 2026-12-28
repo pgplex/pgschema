@@ -19,7 +19,7 @@ type ExternalDatabase struct {
 	connection         util.ConnectionConfig
 	tempSchema         string   // Temporary schema name with timestamp suffix
 	targetMajorVersion int      // Expected major version (from target database)
-	stubRoles          []string // Roles created for ALTER DEFAULT PRIVILEGES (issue #553)
+	stubRoles          []string // Roles created for the ones the desired state references (issues #450, #553)
 	// targetExtensions is ExternalDatabaseConfig.TargetExtensions, kept for
 	// ApplySchema: getExtensionSchemas(ed.db) only sees what's installed on
 	// the plan database, so without cross-checking against what's actually
@@ -321,23 +321,36 @@ func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql 
 	return nil
 }
 
+// DropDesiredState removes what ApplySchema created: the temporary schema and
+// the stub roles. It is best effort, and Stop repeats it for whatever is left.
+//
+// Call it as soon as the desired state has been inspected. Roles belong to the
+// cluster, so when the plan database shares the target's, a stub is visible to
+// the target too: left until Stop, it would stand in for a role the plan
+// itself creates, fail the plan at apply, and be dropped only afterwards.
+func (ed *ExternalDatabase) DropDesiredState(ctx context.Context) {
+	if ed.db == nil || ed.tempSchema == "" {
+		return
+	}
+	_, _ = ed.db.ExecContext(ctx, fmt.Sprintf("DROP SCHEMA IF EXISTS \"%s\" CASCADE", ed.tempSchema))
+
+	// Only roles we actually created are tracked, so this won't touch
+	// pre-existing ones. A dropped one is forgotten at once: a role of that
+	// name seen later is someone else's.
+	var left []string
+	for _, role := range ed.stubRoles {
+		_, _ = ed.db.ExecContext(ctx, fmt.Sprintf("REVOKE %s FROM %s", quoteIdent(role), quoteIdent(ed.connection.User)))
+		if _, err := ed.db.ExecContext(ctx, fmt.Sprintf("DROP ROLE IF EXISTS %s", quoteIdent(role))); err != nil {
+			left = append(left, role)
+		}
+	}
+	ed.stubRoles = left
+}
+
 // Stop closes the connection and drops the temporary schema (best effort).
 // Errors during cleanup are logged but don't cause failures.
 func (ed *ExternalDatabase) Stop() error {
-	// Drop the temporary schema (best effort - don't fail if this errors)
-	if ed.db != nil && ed.tempSchema != "" {
-		ctx := context.Background()
-		dropSchemaSQL := fmt.Sprintf("DROP SCHEMA IF EXISTS \"%s\" CASCADE", ed.tempSchema)
-		// Ignore errors - this is best effort cleanup
-		_, _ = ed.db.ExecContext(ctx, dropSchemaSQL)
-
-		// Clean up stub roles we created for ALTER DEFAULT PRIVILEGES (issue #553).
-		// Only roles we actually created are tracked, so this won't touch pre-existing roles.
-		for _, role := range ed.stubRoles {
-			_, _ = ed.db.ExecContext(ctx, fmt.Sprintf("REVOKE %s FROM %s", quoteIdent(role), quoteIdent(ed.connection.User)))
-			_, _ = ed.db.ExecContext(ctx, fmt.Sprintf("DROP ROLE IF EXISTS %s", quoteIdent(role)))
-		}
-	}
+	ed.DropDesiredState(context.Background())
 
 	// Close database connection
 	if ed.db != nil {

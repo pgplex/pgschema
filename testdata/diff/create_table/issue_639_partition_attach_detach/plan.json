@@ -154,7 +154,8 @@
           "sql": "ALTER TABLE audit_log VALIDATE CONSTRAINT audit_log_event_id_at_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.audit_log.audit_log_event_id_at_fkey"
+          "path": "public.audit_log.audit_log_event_id_at_fkey",
+          "continuation": true
         }
       ]
     },

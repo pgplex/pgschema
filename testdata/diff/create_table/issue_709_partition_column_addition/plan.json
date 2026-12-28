@@ -78,7 +78,8 @@
           "sql": "ALTER SEQUENCE events_2026_01_ingest_id_seq OWNED BY events_2026_01.ingest_id;",
           "type": "sequence",
           "operation": "create",
-          "path": "public.events_2026_01_ingest_id_seq"
+          "path": "public.events_2026_01_ingest_id_seq",
+          "continuation": true
         },
         {
           "sql": "ALTER TABLE events ATTACH PARTITION events_2026_03 FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');",

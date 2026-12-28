@@ -425,7 +425,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 			return tableName
 		}
 		// Fallback: extract table name from path
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return table name
 		}
 	case diff.DiffTypeViewTrigger:
@@ -434,7 +434,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 			return tableName
 		}
 		// Fallback: extract view name from path
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return view name
 		}
 	case diff.DiffTypeViewComment, diff.DiffTypeViewColumnComment, diff.DiffTypeMaterializedViewColumnComment:
@@ -446,7 +446,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 			}
 		}
 		// Fallback: extract view name from path
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return view name
 		}
 	case diff.DiffTypeMaterializedViewComment:
@@ -458,7 +458,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 			}
 		}
 		// Fallback: extract materialized view name from path
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return materialized view name
 		}
 	case diff.DiffTypeMaterializedViewIndex, diff.DiffTypeMaterializedViewIndexComment:
@@ -470,7 +470,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 			}
 		}
 		// Fallback: extract materialized view name from path (schema.mv.index)
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return materialized view name
 		}
 	case diff.DiffTypeComment:
@@ -489,7 +489,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 		// Fallback: extract parent object name from object path
 		// Path format: "schema.table" or "schema.table.column" for table/column comments
 		// Path format: "schema.view" for view comments
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return parent object name (table/view)
 		}
 	case diff.DiffTypeDefaultPrivilege:
@@ -501,7 +501,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 			}
 		}
 		// Fallback: extract from path (default_privileges.TABLES.grantee)
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return object type
 		}
 	case diff.DiffTypePrivilege:
@@ -513,7 +513,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 			}
 		}
 		// Fallback: extract from path (privileges.TABLE.name.grantee)
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return object type
 		}
 	case diff.DiffTypeRevokedDefaultPrivilege:
@@ -525,7 +525,7 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 			}
 		}
 		// Fallback: extract from path (revoked_default.FUNCTION.name)
-		if parts := strings.Split(step.Path, "."); len(parts) >= 2 {
+		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return object type
 		}
 	case diff.DiffTypeColumnPrivilege:
@@ -577,10 +577,18 @@ func (f *DumpFormatter) getCommentParentDirectory(step diff.Diff) string {
 	return "tables"
 }
 
+// pathParts splits the path of a change on every dot, also on a dot inside a
+// name, as the dump always has: a table named "a.b" goes to the file b.sql.
+// The path itself keeps such a name apart in quotes (see diff.Path), which
+// are taken off first.
+func pathParts(path string) []string {
+	return strings.Split(strings.Join(diff.SplitPath(path), "."), ".")
+}
+
 // getObjectName extracts the object name from the object path
 func (f *DumpFormatter) getObjectName(objectPath string) string {
 	if strings.Contains(objectPath, ".") {
-		parts := strings.Split(objectPath, ".")
+		parts := pathParts(objectPath)
 		// Return the last component
 		return parts[len(parts)-1]
 	}
@@ -656,7 +664,7 @@ func (f *DumpFormatter) formatObjectCommentHeader(step diff.Diff) string {
 // getCommentSchemaName determines the schema name for comment headers
 func (f *DumpFormatter) getCommentSchemaName(path string) string {
 	if strings.Contains(path, ".") {
-		parts := strings.Split(path, ".")
+		parts := pathParts(path)
 		if len(parts) >= 2 && parts[0] == f.targetSchema {
 			// With forced qualification, keep the schema name rather than collapsing
 			// the target schema to "-", so headers match the qualified DDL.

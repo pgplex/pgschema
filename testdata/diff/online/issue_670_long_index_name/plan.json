@@ -26,7 +26,8 @@
           },
           "type": "table.index",
           "operation": "alter",
-          "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+          "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+          "continuation": true
         }
       ]
     },
@@ -36,13 +37,15 @@
           "sql": "DROP INDEX IF EXISTS iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+          "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX \"iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-95791dbc_pgschema_new\" RENAME TO iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+          "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+          "continuation": true
         }
       ]
     }

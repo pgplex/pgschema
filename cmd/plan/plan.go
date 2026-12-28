@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pgplex/pgschema/cmd/util"
@@ -314,7 +315,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Get current state from target database
 	target := config.TargetConfig()
-	currentStateIR, err := projectConfig.InspectDatabase(&target, config.Schema, "")
+	currentStateIR, err := projectConfig.InspectTarget(&target, config.Schema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current state from database: %w", err)
 	}
@@ -345,7 +346,24 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Roles are cluster-global and unmanaged: the provider stubs the ones the
 	// schema references, but only roles the target has (issue #450).
-	if err := validateReferencedRoles(ctx, &target, desiredState); err != nil {
+	if err := validateReferencedRoles(ctx, &target, desiredState, projectConfig.Cluster); err != nil {
+		return nil, err
+	}
+
+	schemaOwner := projectConfig.SchemaOwner()
+	if err := validateOwner(ctx, &target, "schema", schemaOwner, projectConfig.Cluster); err != nil {
+		return nil, err
+	}
+	databaseOwner := projectConfig.DatabaseOwner()
+	if err := validateOwner(ctx, &target, "database", databaseOwner, projectConfig.Cluster); err != nil {
+		return nil, err
+	}
+
+	// Roles and memberships: [cluster] compared with the target's catalogs.
+	// Done before the plan database is touched, so a config the target
+	// cannot satisfy fails early.
+	rolesFirst, rolesLast, err := diff.GenerateClusterMigration(projectConfig.Cluster, currentStateIR.Cluster)
+	if err != nil {
 		return nil, err
 	}
 
@@ -377,6 +395,18 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		return nil, err
 	}
 
+	// The desired owner comes from [schema] owner alone; the plan database's
+	// owners say nothing about the target. The fingerprint above was taken
+	// before this trims the current state.
+	if schemaOwner != "" {
+		applyManagedOwner(currentStateIR, desiredStateIR, config.Schema, schemaOwner)
+	}
+	// By the time the schema's steps run, the database has its new owner, and
+	// so has a schema that belongs to pg_database_owner.
+	if schema, ok := currentStateIR.GetSchema(config.Schema); ok && databaseOwner != "" {
+		schema.DatabaseOwner = databaseOwner
+	}
+
 	// Extract the target database's major version (e.g. "PostgreSQL 18.1" -> 18)
 	// to gate version-specific DDL and rewrites. Zero (unknown) is handled
 	// differently by the two consumers: the diff assumes a current server and
@@ -396,6 +426,12 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err := rejectForeignKeyActions(diff.DataChanges(diffs), currentStateIR, desiredStateIR, config.Schema); err != nil {
 		return nil, err
 	}
+
+	// Roles are created, altered and granted before the schema's steps, which
+	// may grant to them or hand objects to them, and dropped after. The
+	// database changes hands in between: its owner can be one of those roles.
+	databaseSteps := diff.GenerateDatabaseMigration(databaseOwner, currentStateIR.Database)
+	diffs = slices.Concat(rolesFirst, databaseSteps, diffs, rolesLast)
 
 	// Create plan from diffs with fingerprint
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)
@@ -437,6 +473,13 @@ func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres
 
 	if err := warnUnmanagedRows(ctx, warningWriter, &inspection, desiredStateIR, schemaToInspect, projectConfig.Data); err != nil {
 		return nil, "", err
+	}
+
+	// The desired state has been read. Take it down now rather than at Stop:
+	// apply runs the plan before that, and a stub role on the target's own
+	// cluster would be in the way of the role the plan creates.
+	if external, ok := provider.(*postgres.ExternalDatabase); ok {
+		external.DropDesiredState(ctx)
 	}
 
 	// Before the temporary schema is renamed: its name in a row is the trace
@@ -767,11 +810,15 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 		// Procedures
 		for _, proc := range schema.Procedures {
 			proc.Schema = toSchema
+			proc.IdentityArguments = replaceString(proc.IdentityArguments)
 			proc.QualifiedDefinition = remapParsedRoutineBody(proc.QualifiedDefinition, quotedFromSchema, quotedToSchema)
 			if proc.QualifiedDefinition != "" {
 				proc.Definition = proc.QualifiedDefinition
 			} else {
 				proc.Definition = replaceString(proc.Definition)
+			}
+			for i := range proc.SetConfig {
+				proc.SetConfig[i] = replaceString(proc.SetConfig[i])
 			}
 			for _, param := range proc.Parameters {
 				param.DataType = replaceString(param.DataType)

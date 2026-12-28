@@ -124,7 +124,6 @@ func ParseSQLToIRWithData(t *testing.T, embeddedPG *postgres.EmbeddedPostgres, s
 
 	// Inspect the database to get IR
 	inspector := ir.NewInspector(conn, nil)
-	inspector.ManageTableStorageParameters = true
 	inspector.DataConfig = dataConfig
 	irResult, err := inspector.BuildIR(ctx, schema)
 	if err != nil {

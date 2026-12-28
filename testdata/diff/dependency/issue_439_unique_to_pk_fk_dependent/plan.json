@@ -58,7 +58,8 @@
           "sql": "ALTER TABLE case_comments VALIDATE CONSTRAINT case_comments_case_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.case_comments.case_comments_case_id_fkey"
+          "path": "public.case_comments.case_comments_case_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -84,7 +85,8 @@
           "sql": "ALTER TABLE case_notes VALIDATE CONSTRAINT case_notes_case_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.case_notes.case_notes_case_id_fkey"
+          "path": "public.case_notes.case_notes_case_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -104,7 +106,8 @@
           "sql": "ALTER TABLE case_tags VALIDATE CONSTRAINT case_tags_case_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.case_tags.case_tags_case_id_fkey"
+          "path": "public.case_tags.case_tags_case_id_fkey",
+          "continuation": true
         }
       ]
     }

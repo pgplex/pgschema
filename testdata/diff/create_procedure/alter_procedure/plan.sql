@@ -30,6 +30,7 @@ CREATE OR REPLACE PROCEDURE log_event(
     IN message text
 )
 LANGUAGE plpgsql
+SECURITY DEFINER
 AS $$
 BEGIN
     INSERT INTO event_log (message, logged_at) VALUES (message, NOW());
@@ -37,3 +38,31 @@ END;
 $$;
 
 COMMENT ON PROCEDURE log_event(text) IS 'Appends a message to event_log';
+
+CREATE OR REPLACE PROCEDURE refresh_cache()
+LANGUAGE plpgsql
+SET work_mem = '16MB'
+AS $$
+BEGIN
+    NULL;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE restricted_job()
+LANGUAGE sql
+SECURITY DEFINER
+AS $$
+    SELECT 2;
+$$;
+
+CREATE OR REPLACE PROCEDURE run_job()
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    NULL;
+END;
+$$;
+
+REVOKE EXECUTE ON PROCEDURE log_event(IN message text) FROM PUBLIC;
+
+GRANT EXECUTE ON PROCEDURE log_event(IN message text) TO pg_monitor;

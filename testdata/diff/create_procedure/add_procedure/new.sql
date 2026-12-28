@@ -3,6 +3,9 @@ CREATE PROCEDURE example_procedure(
     OUT output_value integer
 )
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET work_mem = '4MB'
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     RAISE NOTICE 'Input value is: %', input_value;

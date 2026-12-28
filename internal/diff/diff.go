@@ -51,6 +51,22 @@ const (
 	DiffTypeColumnPrivilege
 	DiffTypeViewColumnComment
 	DiffTypeMaterializedViewColumnComment
+	// Ownership changes, planned only when [schema] owner is set (see owner.go).
+	DiffTypeSchemaOwner
+	DiffTypeTableOwner
+	DiffTypeViewOwner
+	DiffTypeMaterializedViewOwner
+	DiffTypeFunctionOwner
+	DiffTypeProcedureOwner
+	DiffTypeAggregateOwner
+	DiffTypeSequenceOwner
+	DiffTypeTypeOwner
+	DiffTypeDomainOwner
+	// Cluster-level state, from the [cluster] table (see role.go)
+	DiffTypeRole
+	DiffTypeRoleMembership
+	// Database-level state, from the [database] table (see database.go)
+	DiffTypeDatabaseOwner
 )
 
 // String returns the string representation of DiffType
@@ -126,6 +142,32 @@ func (d DiffType) String() string {
 		return "revoked_default_privilege"
 	case DiffTypeColumnPrivilege:
 		return "column_privilege"
+	case DiffTypeSchemaOwner:
+		return "schema.owner"
+	case DiffTypeTableOwner:
+		return "table.owner"
+	case DiffTypeViewOwner:
+		return "view.owner"
+	case DiffTypeMaterializedViewOwner:
+		return "materialized_view.owner"
+	case DiffTypeFunctionOwner:
+		return "function.owner"
+	case DiffTypeProcedureOwner:
+		return "procedure.owner"
+	case DiffTypeAggregateOwner:
+		return "aggregate.owner"
+	case DiffTypeSequenceOwner:
+		return "sequence.owner"
+	case DiffTypeTypeOwner:
+		return "type.owner"
+	case DiffTypeDomainOwner:
+		return "domain.owner"
+	case DiffTypeRole:
+		return "role"
+	case DiffTypeRoleMembership:
+		return "role.membership"
+	case DiffTypeDatabaseOwner:
+		return "database.owner"
 	default:
 		return "unknown"
 	}
@@ -214,6 +256,32 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeRevokedDefaultPrivilege
 	case "column_privilege":
 		*d = DiffTypeColumnPrivilege
+	case "schema.owner":
+		*d = DiffTypeSchemaOwner
+	case "table.owner":
+		*d = DiffTypeTableOwner
+	case "view.owner":
+		*d = DiffTypeViewOwner
+	case "materialized_view.owner":
+		*d = DiffTypeMaterializedViewOwner
+	case "function.owner":
+		*d = DiffTypeFunctionOwner
+	case "procedure.owner":
+		*d = DiffTypeProcedureOwner
+	case "aggregate.owner":
+		*d = DiffTypeAggregateOwner
+	case "sequence.owner":
+		*d = DiffTypeSequenceOwner
+	case "type.owner":
+		*d = DiffTypeTypeOwner
+	case "domain.owner":
+		*d = DiffTypeDomainOwner
+	case "role":
+		*d = DiffTypeRole
+	case "role.membership":
+		*d = DiffTypeRoleMembership
+	case "database.owner":
+		*d = DiffTypeDatabaseOwner
 	default:
 		return fmt.Errorf("unknown diff type: %s", s)
 	}
@@ -326,6 +394,10 @@ type Diff struct {
 	Operation  DiffOperation  `json:"operation"` // create, alter, drop, replace
 	Path       string         `json:"path"`
 	Source     DiffSource     `json:"-"` // interface; not JSON-serializable (see #305)
+	// Continuation marks a step that carries on a change another step of
+	// the plan lists, so the summary does not list it again: the owner of
+	// an object the plan creates or alters.
+	Continuation bool `json:"continuation,omitempty"`
 }
 
 type ddlDiff struct {
@@ -534,6 +606,12 @@ type tableDiff struct {
 	// PartitionAddedColumns identifies additions propagated from a parent.
 	// Keep them in AddedColumns so dependent objects wait for them to exist.
 	PartitionAddedColumns map[string]bool
+	// PartitionDroppedColumns identifies drops propagated from a parent. They
+	// stay in DroppedColumns because dependent objects go away with them too.
+	PartitionDroppedColumns map[string]bool
+	// AfterPartitionParent is set when the parent's changes reach this
+	// partition, so what it sets itself has to come after them.
+	AfterPartitionParent bool
 	// ConstraintCommentChanges lists constraints whose only change is their
 	// comment; they keep their definition and get COMMENT ON CONSTRAINT (#674).
 	ConstraintCommentChanges []*ConstraintDiff
@@ -1514,6 +1592,8 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		}
 	}
 
+	ownerManaged := managedOwner(newIR, targetSchema) != ""
+
 	// Find added sequences in deterministic order
 	seqKeys := sortedKeys(newSequences)
 	for _, key := range seqKeys {
@@ -1541,7 +1621,12 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// An explicitly created sequence can only be OWNED BY a column that
 			// already exists; if the column is created by this migration, apply
 			// the ownership after all tables and columns are in place.
-			if seq.OwnedByTable != "" && seq.OwnedByColumn != "" && !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
+			//
+			// With a managed owner the ownership always waits: a sequence can
+			// only be attached to a table that has the same owner, and both
+			// get theirs in a step after their CREATE (see owner.go).
+			if seq.OwnedByTable != "" && seq.OwnedByColumn != "" &&
+				(ownerManaged || !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn)) {
 				diff.deferredSequenceOwners = append(diff.deferredSequenceOwners, seq)
 			}
 		}
@@ -1712,6 +1797,14 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			recreatedFunctionPrivileges[fd.Old.Schema+"."+functionPrivilegeObjectName(fd.Old)] = true
 		}
 	}
+	// A parameter change can also force DROP PROCEDURE. Replay its ACL so a
+	// SECURITY DEFINER procedure does not regain default PUBLIC access.
+	recreatedProcedurePrivileges := make(map[string]bool)
+	for _, pd := range diff.modifiedProcedures {
+		if pd.requiresRecreate() {
+			recreatedProcedurePrivileges[pd.Old.Schema+"."+procedurePrivilegeObjectName(pd.Old)] = true
+		}
+	}
 	oldPrivs := make(map[string]*ir.Privilege)
 	newPrivs := make(map[string]*ir.Privilege)
 
@@ -1732,6 +1825,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// recreation; its grants are re-issued after it (#687).
 			if p.ObjectType == ir.PrivilegeObjectTypeFunction &&
 				(pinnedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName] || recreatedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName]) {
+				continue
+			}
+			if p.ObjectType == ir.PrivilegeObjectTypeProcedure && recreatedProcedurePrivileges[dbSchema.Name+"."+p.ObjectName] {
 				continue
 			}
 			// Likewise for a type dropped and created again because its
@@ -1901,6 +1997,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// state makes the desired revoke come back as an addition (#687).
 			if r.ObjectType == ir.PrivilegeObjectTypeFunction &&
 				(pinnedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName] || recreatedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName]) {
+				continue
+			}
+			if r.ObjectType == ir.PrivilegeObjectTypeProcedure && recreatedProcedurePrivileges[dbSchema.Name+"."+r.ObjectName] {
 				continue
 			}
 			// Likewise for a replaced type: the revoke is lost with the drop,
@@ -2107,9 +2206,19 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	for _, name := range append(oldIR.Metadata.ShadowedTypes, newIR.Metadata.ShadowedTypes...) {
 		collector.shadowedTypes[name] = true
 	}
+	collector.shadowedFunctions = make(map[string]bool)
+	for _, name := range append(oldIR.Metadata.ShadowedFunctions, newIR.Metadata.ShadowedFunctions...) {
+		collector.shadowedFunctions[name] = true
+	}
 	diff.partitionIndexes = planPartitionIndexCreation(diff.addedTables, newTables, dump)
 	diff.collectMigrationSQL(targetSchema, collector)
-	return collector.diffs, nil
+	return addOwnershipSteps(collector.diffs, oldIR, newIR, ownerScope{
+		targetSchema:      targetSchema,
+		qualifySchema:     qualifySchema,
+		majorVersion:      targetMajorVersion,
+		shadowedFunctions: collector.shadowedFunctions,
+		shadowedTypes:     collector.shadowedTypes,
+	}), nil
 }
 
 // collectMigrationSQL populates the collector with SQL statements for the diff
@@ -2221,7 +2330,7 @@ func (d *ddlDiff) generatePreDropMaterializedViewsSQL(targetSchema string, colle
 				context := &diffContext{
 					Type:                DiffTypeMaterializedView,
 					Operation:           DiffOperationRecreate,
-					Path:                fmt.Sprintf("%s.%s", viewDiff.Old.Schema, viewDiff.Old.Name),
+					Path:                Path(viewDiff.Old.Schema, viewDiff.Old.Name),
 					Source:              viewDiff.Old,
 					CanRunInTransaction: true,
 				}
@@ -2254,7 +2363,7 @@ func (d *ddlDiff) generatePreDropMaterializedViewsSQL(targetSchema string, colle
 				context := &diffContext{
 					Type:                DiffTypeMaterializedView,
 					Operation:           DiffOperationDrop,
-					Path:                fmt.Sprintf("%s.%s", view.Schema, view.Name),
+					Path:                Path(view.Schema, view.Name),
 					Source:              view,
 					CanRunInTransaction: true,
 				}
@@ -2410,7 +2519,7 @@ func (d *ddlDiff) dropViewAhead(view *ir.View, droppedViews map[string]bool, tar
 	context := &diffContext{
 		Type:                diffType,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", view.Schema, view.Name),
+		Path:                Path(view.Schema, view.Name),
 		Source:              view,
 		CanRunInTransaction: true,
 	}
@@ -3257,9 +3366,16 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 			lateFunctions[functionPrivilegeObjectName(fn)] = true
 		}
 	}
+	lateProcedures := make(map[string]bool)
+	for _, pd := range d.modifiedProcedures {
+		if pd.requiresRecreate() {
+			lateProcedures[procedurePrivilegeObjectName(pd.New)] = true
+		}
+	}
 	var revokesNow []*ir.RevokedDefaultPrivilege
 	for _, r := range d.addedRevokedDefaultPrivs {
-		if r.ObjectType == ir.PrivilegeObjectTypeFunction && lateFunctions[r.ObjectName] {
+		if (r.ObjectType == ir.PrivilegeObjectTypeFunction && lateFunctions[r.ObjectName]) ||
+			(r.ObjectType == ir.PrivilegeObjectTypeProcedure && lateProcedures[r.ObjectName]) {
 			d.revokedDefaultPrivsAwaitingRoutines = append(d.revokedDefaultPrivsAwaitingRoutines, r)
 		} else {
 			revokesNow = append(revokesNow, r)
@@ -3409,7 +3525,7 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// Modifications (which contain REVOKEs) run before creates (which contain GRANTs)
 	// to prevent table-level REVOKEs from undoing column-level GRANTs.
 	// See https://github.com/pgplex/pgschema/issues/324
-	// New REVOKE ... FROM PUBLIC on the functions created only in this phase
+	// New REVOKE ... FROM PUBLIC on the routines created only in this phase
 	// come first (see generateCreateSQL for the rest).
 	generateRevokeDefaultPrivilegesSQL(d.revokedDefaultPrivsAwaitingRoutines, targetSchema, collector)
 	generateModifyPrivilegesSQL(d.modifiedPrivileges, targetSchema, collector)

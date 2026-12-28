@@ -26,7 +26,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.country.country_name_idx"
+          "path": "public.country.country_name_idx",
+          "continuation": true
         }
       ]
     },

@@ -22,7 +22,8 @@
           "sql": "ALTER TABLE audit_log VALIDATE CONSTRAINT audit_log_org_id_actor_member_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.audit_log.audit_log_org_id_actor_member_id_fkey"
+          "path": "public.audit_log.audit_log_org_id_actor_member_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -42,7 +43,8 @@
           "sql": "ALTER TABLE books VALIDATE CONSTRAINT books_author_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.books.books_author_id_fkey"
+          "path": "public.books.books_author_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -62,7 +64,8 @@
           "sql": "ALTER TABLE employees VALIDATE CONSTRAINT employees_department_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.employees.employees_department_id_fkey"
+          "path": "public.employees.employees_department_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -82,7 +85,8 @@
           "sql": "ALTER TABLE nodes VALIDATE CONSTRAINT nodes_parent_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.nodes.nodes_parent_id_fkey"
+          "path": "public.nodes.nodes_parent_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -108,7 +112,8 @@
           "sql": "ALTER TABLE notes VALIDATE CONSTRAINT notes_org_id_author_member_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.notes.notes_org_id_author_member_id_fkey"
+          "path": "public.notes.notes_org_id_author_member_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -128,7 +133,8 @@
           "sql": "ALTER TABLE orders VALIDATE CONSTRAINT orders_customer_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.orders.orders_customer_id_fkey"
+          "path": "public.orders.orders_customer_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -148,7 +154,8 @@
           "sql": "ALTER TABLE orders VALIDATE CONSTRAINT orders_manager_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.orders.orders_manager_id_fkey"
+          "path": "public.orders.orders_manager_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -168,7 +175,8 @@
           "sql": "ALTER TABLE orders VALIDATE CONSTRAINT orders_product_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.orders.orders_product_id_fkey"
+          "path": "public.orders.orders_product_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -188,7 +196,8 @@
           "sql": "ALTER TABLE price_adjustments VALIDATE CONSTRAINT price_adjustments_product_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.price_adjustments.price_adjustments_product_fkey"
+          "path": "public.price_adjustments.price_adjustments_product_fkey",
+          "continuation": true
         }
       ]
     },
@@ -208,7 +217,8 @@
           "sql": "ALTER TABLE products VALIDATE CONSTRAINT products_category_code_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.products.products_category_code_fkey"
+          "path": "public.products.products_category_code_fkey",
+          "continuation": true
         }
       ]
     },
@@ -228,7 +238,8 @@
           "sql": "ALTER TABLE projects VALIDATE CONSTRAINT projects_tenant_id_org_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.projects.projects_tenant_id_org_id_fkey"
+          "path": "public.projects.projects_tenant_id_org_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -254,7 +265,8 @@
           "sql": "ALTER TABLE returns VALIDATE CONSTRAINT returns_region_id_warehouse_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.returns.returns_region_id_warehouse_id_fkey"
+          "path": "public.returns.returns_region_id_warehouse_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -274,7 +286,8 @@
           "sql": "ALTER TABLE shipments VALIDATE CONSTRAINT shipments_region_id_warehouse_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.shipments.shipments_region_id_warehouse_id_fkey"
+          "path": "public.shipments.shipments_region_id_warehouse_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -294,7 +307,8 @@
           "sql": "ALTER TABLE tasks VALIDATE CONSTRAINT tasks_org_id_owner_member_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.tasks.tasks_org_id_owner_member_id_fkey"
+          "path": "public.tasks.tasks_org_id_owner_member_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -314,7 +328,8 @@
           "sql": "ALTER TABLE teams VALIDATE CONSTRAINT teams_manager_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.teams.teams_manager_id_fkey"
+          "path": "public.teams.teams_manager_id_fkey",
+          "continuation": true
         }
       ]
     },
@@ -334,7 +349,8 @@
           "sql": "ALTER TABLE user_profiles VALIDATE CONSTRAINT user_profiles_user_id_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.user_profiles.user_profiles_user_id_fkey"
+          "path": "public.user_profiles.user_profiles_user_id_fkey",
+          "continuation": true
         }
       ]
     }

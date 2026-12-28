@@ -1,0 +1,92 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "d4b2889db7c84cce6af1539d9c102033ce2a2425eae3f3b8fed34fbd103b052d"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE metrics DROP COLUMN legacy;",
+          "type": "table.column",
+          "operation": "drop",
+          "path": "public.metrics.legacy"
+        },
+        {
+          "sql": "ALTER TABLE metrics ALTER COLUMN amount DROP DEFAULT;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.metrics.amount"
+        },
+        {
+          "sql": "ALTER TABLE metrics ALTER COLUMN amount TYPE bigint USING amount::bigint;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.metrics.amount"
+        },
+        {
+          "sql": "ALTER TABLE metrics ALTER COLUMN amount SET DEFAULT 1;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.metrics.amount"
+        },
+        {
+          "sql": "ALTER TABLE metrics\nADD CONSTRAINT metrics_id_check CHECK (id >= 0) NOT VALID;",
+          "type": "table.constraint",
+          "operation": "create",
+          "path": "public.metrics.metrics_id_check"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE metrics VALIDATE CONSTRAINT metrics_id_check;",
+          "type": "table.constraint",
+          "operation": "create",
+          "path": "public.metrics.metrics_id_check",
+          "continuation": true
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE metrics DROP CONSTRAINT metrics_amount_check;",
+          "type": "table.constraint",
+          "operation": "drop",
+          "path": "public.metrics.metrics_amount_check"
+        },
+        {
+          "sql": "ALTER TABLE metrics\nADD CONSTRAINT metrics_amount_check CHECK (amount >= 1) NOT VALID;",
+          "type": "table.constraint",
+          "operation": "create",
+          "path": "public.metrics.metrics_amount_check"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE metrics VALIDATE CONSTRAINT metrics_amount_check;",
+          "type": "table.constraint",
+          "operation": "create",
+          "path": "public.metrics.metrics_amount_check",
+          "continuation": true
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE ONLY a_metrics_low ALTER COLUMN amount SET DEFAULT 5;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.a_metrics_low.amount"
+        }
+      ]
+    }
+  ]
+}

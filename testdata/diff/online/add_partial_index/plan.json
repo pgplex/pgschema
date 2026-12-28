@@ -26,7 +26,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.orders.idx_active_orders_customer_date"
+          "path": "public.orders.idx_active_orders_customer_date",
+          "continuation": true
         }
       ]
     }

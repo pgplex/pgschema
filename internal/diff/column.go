@@ -13,7 +13,7 @@ func (cd *ColumnDiff) collectSQL(table *ir.Table, targetSchema string, collector
 		collector.collect(&diffContext{
 			Type:                DiffTypeTableColumn,
 			Operation:           DiffOperationAlter,
-			Path:                fmt.Sprintf("%s.%s.%s", table.Schema, table.Name, cd.New.Name),
+			Path:                Path(table.Schema, table.Name, cd.New.Name),
 			Source:              cd,
 			CanRunInTransaction: true,
 		}, stmt)

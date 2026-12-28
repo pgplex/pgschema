@@ -28,7 +28,7 @@ func generateCreateViewsSQL(views []*ir.View, targetSchema string, collector *di
 		context := &diffContext{
 			Type:                diffType,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s", view.Schema, view.Name),
+			Path:                Path(view.Schema, view.Name),
 			Source:              view,
 			CanRunInTransaction: true,
 		}
@@ -47,7 +47,7 @@ func generateCreateViewsSQL(views []*ir.View, targetSchema string, collector *di
 				context := &diffContext{
 					Type:                commentType,
 					Operation:           DiffOperationCreate,
-					Path:                fmt.Sprintf("%s.%s", view.Schema, view.Name),
+					Path:                Path(view.Schema, view.Name),
 					Source:              view,
 					CanRunInTransaction: true,
 				}
@@ -60,7 +60,7 @@ func generateCreateViewsSQL(views []*ir.View, targetSchema string, collector *di
 				context := &diffContext{
 					Type:                commentType,
 					Operation:           DiffOperationCreate,
-					Path:                fmt.Sprintf("%s.%s", view.Schema, view.Name),
+					Path:                Path(view.Schema, view.Name),
 					Source:              view,
 					CanRunInTransaction: true,
 				}
@@ -170,7 +170,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 				depContext := &diffContext{
 					Type:                depDiffType,
 					Operation:           DiffOperationRecreate,
-					Path:                fmt.Sprintf("%s.%s", depView.Schema, depView.Name),
+					Path:                Path(depView.Schema, depView.Name),
 					Source:              depView,
 					CanRunInTransaction: true,
 				}
@@ -194,7 +194,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 				context := &diffContext{
 					Type:                diffType,
 					Operation:           DiffOperationCreate,
-					Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+					Path:                Path(diff.New.Schema, diff.New.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -224,7 +224,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 				context := &diffContext{
 					Type:                diffType,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+					Path:                Path(diff.New.Schema, diff.New.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -245,7 +245,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 				commentContext := &diffContext{
 					Type:                commentType,
 					Operation:           DiffOperationCreate,
-					Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+					Path:                Path(diff.New.Schema, diff.New.Name),
 					Source:              diff.New,
 					CanRunInTransaction: true,
 				}
@@ -345,7 +345,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 				context := &diffContext{
 					Type:                diffType,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+					Path:                Path(diff.New.Schema, diff.New.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -380,7 +380,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 			context := &diffContext{
 				Type:                diffType,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+				Path:                Path(diff.New.Schema, diff.New.Name),
 				Source:              diff,
 				CanRunInTransaction: true,
 			}
@@ -405,7 +405,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 				context := &diffContext{
 					Type:                commentType,
 					Operation:           DiffOperationCreate,
-					Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+					Path:                Path(diff.New.Schema, diff.New.Name),
 					Source:              diff.New,
 					CanRunInTransaction: true,
 				}
@@ -450,7 +450,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 					dropContext := &diffContext{
 						Type:                DiffTypeViewTrigger,
 						Operation:           DiffOperationDrop,
-						Path:                fmt.Sprintf("%s.%s.%s", diff.New.Schema, diff.New.Name, triggerDiff.Old.Name),
+						Path:                Path(diff.New.Schema, diff.New.Name, triggerDiff.Old.Name),
 						Source:              triggerDiff.Old,
 						CanRunInTransaction: true,
 					}
@@ -460,7 +460,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 					createContext := &diffContext{
 						Type:                DiffTypeViewTrigger,
 						Operation:           DiffOperationCreate,
-						Path:                fmt.Sprintf("%s.%s.%s", diff.New.Schema, diff.New.Name, triggerDiff.New.Name),
+						Path:                Path(diff.New.Schema, diff.New.Name, triggerDiff.New.Name),
 						Source:              triggerDiff.New,
 						CanRunInTransaction: true,
 					}
@@ -470,7 +470,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 					context := &diffContext{
 						Type:                DiffTypeViewTrigger,
 						Operation:           DiffOperationAlter,
-						Path:                fmt.Sprintf("%s.%s.%s", diff.New.Schema, diff.New.Name, triggerDiff.New.Name),
+						Path:                Path(diff.New.Schema, diff.New.Name, triggerDiff.New.Name),
 						Source:              triggerDiff.New,
 						CanRunInTransaction: true,
 					}
@@ -521,7 +521,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 		depContext := &diffContext{
 			Type:                depDiffType,
 			Operation:           DiffOperationRecreate,
-			Path:                fmt.Sprintf("%s.%s", depView.Schema, depView.Name),
+			Path:                Path(depView.Schema, depView.Name),
 			Source:              depView,
 			CanRunInTransaction: true,
 		}
@@ -539,7 +539,7 @@ func generateModifyViewsSQL(diffs []*viewDiff, targetSchema string, collector *d
 			commentContext := &diffContext{
 				Type:                depCommentType,
 				Operation:           DiffOperationCreate,
-				Path:                fmt.Sprintf("%s.%s", depView.Schema, depView.Name),
+				Path:                Path(depView.Schema, depView.Name),
 				Source:              depView,
 				CanRunInTransaction: true,
 			}
@@ -604,7 +604,7 @@ func generateViewColumnCommentsSQL(oldView, newView *ir.View, targetSchema strin
 		context := &diffContext{
 			Type:                diffType,
 			Operation:           operation,
-			Path:                fmt.Sprintf("%s.%s.%s", newView.Schema, newView.Name, column),
+			Path:                Path(newView.Schema, newView.Name, column),
 			Source:              newView,
 			CanRunInTransaction: true,
 		}
@@ -632,7 +632,7 @@ func generateDropViewsSQL(views []*ir.View, targetSchema string, collector *diff
 		context := &diffContext{
 			Type:                diffType,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s", view.Schema, view.Name),
+			Path:                Path(view.Schema, view.Name),
 			Source:              view,
 			CanRunInTransaction: true,
 		}
@@ -687,7 +687,7 @@ func generateViewOptionChangesSQL(diff *viewDiff, targetSchema string, collector
 		collector.collect(&diffContext{
 			Type:                diffType,
 			Operation:           DiffOperationAlter,
-			Path:                fmt.Sprintf("%s.%s", diff.New.Schema, diff.New.Name),
+			Path:                Path(diff.New.Schema, diff.New.Name),
 			Source:              diff,
 			CanRunInTransaction: true,
 		}, fmt.Sprintf("ALTER %s %s %s;", viewKeyword, viewName, change))

@@ -1,0 +1,78 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "32f617c096ecef385329d78d86fa0ead78780ed49c16239dd81d79c9fb596572"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_docs_title_pgschema_new ON docs USING gist (title tsvector_ops (siglen='200'));",
+          "type": "table.index",
+          "operation": "alter",
+          "path": "public.docs.idx_docs_title"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'idx_docs_title_pgschema_new'\n  AND n.nspname = 'public';",
+          "directive": {
+            "type": "wait",
+            "message": "Creating index idx_docs_title_pgschema_new"
+          },
+          "type": "table.index",
+          "operation": "alter",
+          "path": "public.docs.idx_docs_title",
+          "continuation": true
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "DROP INDEX IF EXISTS idx_docs_title;",
+          "type": "table.index",
+          "operation": "alter",
+          "path": "public.docs.idx_docs_title",
+          "continuation": true
+        },
+        {
+          "sql": "ALTER INDEX idx_docs_title_pgschema_new RENAME TO idx_docs_title;",
+          "type": "table.index",
+          "operation": "alter",
+          "path": "public.docs.idx_docs_title",
+          "continuation": true
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_docs_body ON docs USING gist (body tsvector_ops (siglen='100'), title);",
+          "type": "table.index",
+          "operation": "create",
+          "path": "public.docs.idx_docs_body"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'idx_docs_body'\n  AND n.nspname = 'public';",
+          "directive": {
+            "type": "wait",
+            "message": "Creating index idx_docs_body"
+          },
+          "type": "table.index",
+          "operation": "create",
+          "path": "public.docs.idx_docs_body",
+          "continuation": true
+        }
+      ]
+    }
+  ]
+}

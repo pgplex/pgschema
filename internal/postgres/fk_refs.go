@@ -249,7 +249,8 @@ func walkSQLCodePreservingStringsAndComments(text string, fn func(code string)) 
 }
 
 // walkSQLCodeSpans reports the [start, end) byte ranges of text that are code,
-// i.e. outside string literals and comments.
+// i.e. outside string literals and comments. A double-quoted identifier is code:
+// an apostrophe, -- or /* inside it opens nothing.
 func walkSQLCodeSpans(text string, fn func(start, end int)) {
 	i := 0
 	segStart := 0
@@ -263,55 +264,14 @@ func walkSQLCodeSpans(text string, fn func(start, end int)) {
 	for i < len(text) {
 		ch := text[i]
 
-		if ch == '\'' {
-			flushCode(i)
-			// E'...' escape strings also end-escape a quote with a backslash.
-			escapeString := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') &&
-				(i == 1 || !isIdentChar(rune(text[i-2])))
-			i++
-			for i < len(text) {
-				if escapeString && text[i] == '\\' && i+1 < len(text) {
-					i += 2
-					continue
-				}
-				if text[i] == '\'' {
-					if i+1 < len(text) && text[i+1] == '\'' {
-						i += 2
-					} else {
-						i++
-						break
-					}
-				} else {
-					i++
-				}
-			}
-			segStart = i
+		if ch == '"' {
+			i = skipQuotedIdentifier(text, i)
 			continue
 		}
 
-		if ch == '-' && i+1 < len(text) && text[i+1] == '-' {
+		if next := skipStringOrComment(text, i); next > i {
 			flushCode(i)
-			i += 2
-			for i < len(text) && text[i] != '\n' {
-				i++
-			}
-			if i < len(text) {
-				i++
-			}
-			segStart = i
-			continue
-		}
-
-		if ch == '/' && i+1 < len(text) && text[i+1] == '*' {
-			flushCode(i)
-			i += 2
-			for i < len(text) {
-				if text[i] == '*' && i+1 < len(text) && text[i+1] == '/' {
-					i += 2
-					break
-				}
-				i++
-			}
+			i = next
 			segStart = i
 			continue
 		}
@@ -340,10 +300,10 @@ func hasKeywordAt(s string, i int, keyword string) bool {
 	if !strings.EqualFold(s[i:i+n], keyword) {
 		return false
 	}
-	if i > 0 && isIdentChar(rune(s[i-1])) {
+	if i > 0 && isIdentChar(s[i-1]) {
 		return false
 	}
-	if i+n < len(s) && isIdentChar(rune(s[i+n])) {
+	if i+n < len(s) && isIdentChar(s[i+n]) {
 		return false
 	}
 	return true
@@ -422,21 +382,35 @@ func parseUnquotedIdent(s string, i int) (string, int, bool) {
 	if i >= len(s) {
 		return "", i, false
 	}
-	if !isIdentStart(rune(s[i])) {
+	if !isIdentStart(s[i]) {
 		return "", i, false
 	}
 	start := i
 	i++
-	for i < len(s) && isIdentChar(rune(s[i])) {
+	for i < len(s) && isIdentChar(s[i]) {
 		i++
 	}
-	return strings.ToLower(s[start:i]), i, true
+	return lowerASCII(s[start:i]), i, true
 }
 
-func isIdentStart(r rune) bool {
-	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || r == '_'
+// lowerASCII folds an unquoted identifier the way PostgreSQL does in a
+// multi-byte encoding such as UTF-8: A to Z only, so É stays É.
+func lowerASCII(s string) string {
+	out := []byte(s)
+	for i, c := range out {
+		if c >= 'A' && c <= 'Z' {
+			out[i] = c + ('a' - 'A')
+		}
+	}
+	return string(out)
 }
 
-func isIdentChar(r rune) bool {
-	return isIdentStart(r) || (r >= '0' && r <= '9') || r == '$'
+// isIdentStart and isIdentChar follow ident_start and ident_cont in scan.l:
+// every byte of a character outside ASCII is part of an identifier.
+func isIdentStart(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_' || b >= 0x80
+}
+
+func isIdentChar(b byte) bool {
+	return isIdentStart(b) || (b >= '0' && b <= '9') || b == '$'
 }

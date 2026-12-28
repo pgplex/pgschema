@@ -15,7 +15,11 @@ import (
 // pgschema, so plan stubs the referenced ones in its throwaway database (issue
 // #450) — but stubbing a role the target lacks would only move the failure to
 // apply time, with a worse message.
-func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, desiredSQL string) error {
+//
+// A role [cluster] declares present counts as there: the plan creates it
+// before the schema's steps. One it declares absent does not, though the
+// target still has it: the same plan drops it.
+func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, desiredSQL string, cluster *ir.ClusterConfig) error {
 	referenced := postgres.ExtractReferencedRoles(desiredSQL)
 	if len(referenced) == 0 {
 		return nil
@@ -46,7 +50,10 @@ func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, de
 
 	var missing []string
 	for _, role := range referenced {
-		if !existing[role] {
+		if cluster.Retires(role) {
+			return fmt.Errorf("role %s is referenced by the schema, but cluster.roles.%s in pgschema.toml declares it absent; remove the references before retiring the role", ir.QuoteIdentifier(role), role)
+		}
+		if !existing[role] && !cluster.Creates(role) {
 			missing = append(missing, ir.QuoteIdentifier(role))
 		}
 	}
@@ -54,8 +61,8 @@ func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, de
 	case 0:
 		return nil
 	case 1:
-		return fmt.Errorf("role %s is referenced by the schema but does not exist on the target database; pgschema does not manage roles, create it on the target first, see https://www.pgschema.com/cli/plan-db", missing[0])
+		return fmt.Errorf("role %s is referenced by the schema but does not exist on the target database; create it on the target first, or declare it under [cluster] in pgschema.toml, see https://www.pgschema.com/cli/roles", missing[0])
 	default:
-		return fmt.Errorf("roles %s are referenced by the schema but do not exist on the target database; pgschema does not manage roles, create them on the target first, see https://www.pgschema.com/cli/plan-db", strings.Join(missing, ", "))
+		return fmt.Errorf("roles %s are referenced by the schema but do not exist on the target database; create them on the target first, or declare them under [cluster] in pgschema.toml, see https://www.pgschema.com/cli/roles", strings.Join(missing, ", "))
 	}
 }
