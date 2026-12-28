@@ -195,7 +195,7 @@ func TestExternalDatabase_CleanupOnError(t *testing.T) {
 
 	// Apply some SQL to create the schema
 	ctx := context.Background()
-	err = extDB.ApplySchema(ctx, "public", "CREATE TABLE test (id INT);")
+	err = extDB.ApplySchema(ctx, "public", "CREATE TABLE test (id INT);", "")
 	require.NoError(t, err)
 
 	// Verify schema exists by checking connection details
