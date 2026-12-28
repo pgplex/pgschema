@@ -1,11 +1,14 @@
 package ir
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"hash"
 	"io"
+
+	"github.com/pgplex/pgschema/ir/queries"
 )
 
 // RowDigest covers every row in primary key order, projected onto the columns
@@ -43,4 +46,17 @@ func HashRows(h hash.Hash, rows []*Row, indexes []int) {
 			io.WriteString(h, *value)
 		}
 	}
+}
+
+// ReadRowDigest reads the guard projection under the table lock. The first
+// keyCount columns are the primary key, in index order.
+func ReadRowDigest(ctx context.Context, db queries.DBTX, schema, table string, columns []string, keyCount int) (string, error) {
+	if keyCount < 1 || keyCount > len(columns) {
+		return "", fmt.Errorf("invalid primary key for table %q", table)
+	}
+	rows, err := readRows(ctx, db, table, rowQuery(schema, table, columns, columns[:keyCount]), len(columns))
+	if err != nil {
+		return "", err
+	}
+	return RowDigest(rows, nil), nil
 }

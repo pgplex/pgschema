@@ -1457,6 +1457,68 @@ func (q *Queries) GetConstraintsForSchema(ctx context.Context, dollar_1 sql.Null
 	return items, nil
 }
 
+const getDataTableState = `-- name: GetDataTableState :many
+SELECT
+    t.relname AS table_name,
+    t.relkind::pg_catalog.varchar AS kind, t.relispartition,
+    EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = t.oid) AS has_children,
+    ARRAY(
+        SELECT a.attname FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid = t.oid AND NOT a.attisdropped AND a.attgenerated <> ''
+        ORDER BY a.attnum
+    )::pg_catalog.varchar[] AS generated_columns
+FROM pg_catalog.pg_class t
+JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+WHERE n.nspname = $1::pg_catalog.varchar
+  AND t.relname = ANY($2::pg_catalog.varchar[])
+ORDER BY t.relname
+`
+
+type GetDataTableStateParams struct {
+	TableSchema string   `db:"table_schema" json:"table_schema"`
+	TableNames  []string `db:"table_names" json:"table_names"`
+}
+
+type GetDataTableStateRow struct {
+	TableName        string   `db:"table_name" json:"table_name"`
+	Kind             string   `db:"kind" json:"kind"`
+	Relispartition   bool     `db:"relispartition" json:"relispartition"`
+	HasChildren      bool     `db:"has_children" json:"has_children"`
+	GeneratedColumns []string `db:"generated_columns" json:"generated_columns"`
+}
+
+// Recheck the tables under lock. A newly attached partition can be reached
+// through foreign keys on its parent, and an UPDATE can change a generated
+// column that did not exist when the plan was made.
+func (q *Queries) GetDataTableState(ctx context.Context, arg GetDataTableStateParams) ([]GetDataTableStateRow, error) {
+	rows, err := q.db.QueryContext(ctx, getDataTableState, arg.TableSchema, pq.Array(arg.TableNames))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetDataTableStateRow
+	for rows.Next() {
+		var i GetDataTableStateRow
+		if err := rows.Scan(
+			&i.TableName,
+			&i.Kind,
+			&i.Relispartition,
+			&i.HasChildren,
+			pq.Array(&i.GeneratedColumns),
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getDefaultPrivilegesForSchema = `-- name: GetDefaultPrivilegesForSchema :many
 WITH acl_expanded AS (
     SELECT
