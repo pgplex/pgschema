@@ -122,7 +122,7 @@ func TestRowQuery(t *testing.T) {
 				Constraints:        primaryKey(&ConstraintColumn{Name: "code", Position: 1}),
 				IgnoredDataColumns: []string{"updated_at"},
 			},
-			want: `SELECT code::pg_catalog.text, name::pg_catalog.text FROM public.country ORDER BY country.code`,
+			want: `SELECT code::pg_catalog.text, name::pg_catalog.text FROM ONLY public.country ORDER BY country.code`,
 		},
 		{
 			name: "composite key orders by key order",
@@ -139,7 +139,7 @@ func TestRowQuery(t *testing.T) {
 					&ConstraintColumn{Name: "b", Position: 1},
 				),
 			},
-			want: `SELECT a::pg_catalog.text, b::pg_catalog.text, label::pg_catalog.text FROM public.pair ORDER BY pair.b, pair.a`,
+			want: `SELECT a::pg_catalog.text, b::pg_catalog.text, label::pg_catalog.text FROM ONLY public.pair ORDER BY pair.b, pair.a`,
 		},
 		{
 			name: "identifiers are quoted",
@@ -152,7 +152,7 @@ func TestRowQuery(t *testing.T) {
 				},
 				Constraints: primaryKey(&ConstraintColumn{Name: "select", Position: 1}),
 			},
-			want: `SELECT "select"::pg_catalog.text, "Display Name"::pg_catalog.text FROM "Tenant-1"."Order" ORDER BY "Order"."select"`,
+			want: `SELECT "select"::pg_catalog.text, "Display Name"::pg_catalog.text FROM ONLY "Tenant-1"."Order" ORDER BY "Order"."select"`,
 		},
 		{
 			name: "an ignored key column still orders the rows",
@@ -166,7 +166,7 @@ func TestRowQuery(t *testing.T) {
 				Constraints:        primaryKey(&ConstraintColumn{Name: "id", Position: 1}),
 				IgnoredDataColumns: []string{"id"},
 			},
-			want: `SELECT enabled::pg_catalog.text FROM public.flag ORDER BY flag.id`,
+			want: `SELECT enabled::pg_catalog.text FROM ONLY public.flag ORDER BY flag.id`,
 		},
 	}
 	for _, tt := range tests {

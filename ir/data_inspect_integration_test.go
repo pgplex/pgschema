@@ -146,6 +146,28 @@ INSERT INTO tax_rate (a, b, label) VALUES
 	}, rowText(taxRate.Rows))
 }
 
+func TestInspectData_InheritedRows(t *testing.T) {
+	conn := dataDatabase(t)
+	execSQL(t, conn, `
+CREATE TABLE parent (id integer PRIMARY KEY, label text);
+CREATE TABLE child (PRIMARY KEY (id)) INHERITS (parent);
+INSERT INTO parent VALUES (1, 'parent');
+INSERT INTO child VALUES (1, 'child');
+`)
+
+	for _, cfg := range []*ir.DataConfig{listed("parent"), listed("parent", "child")} {
+		db, err := inspectData(conn, "public", cfg)
+		require.NoError(t, err)
+		require.Equal(t, [][]any{{"1", "parent"}}, rowText(dataTable(t, db, "public", "parent").Rows))
+		child := dataTable(t, db, "public", "child")
+		if cfg.IsDataTable("child") {
+			require.Equal(t, [][]any{{"1", "child"}}, rowText(child.Rows))
+		} else {
+			require.Nil(t, child.Rows)
+		}
+	}
+}
+
 func TestInspectData_UnlistedTable(t *testing.T) {
 	conn := dataDatabase(t)
 	execSQL(t, conn, countrySQL+`
