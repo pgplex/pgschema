@@ -106,7 +106,8 @@
           "sql": "ALTER TABLE events VALIDATE CONSTRAINT events_region_fk;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_region_fk"
+          "path": "public.events.events_region_fk",
+          "continuation": true
         }
       ]
     },

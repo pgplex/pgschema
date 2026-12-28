@@ -124,7 +124,8 @@
           "sql": "ALTER TABLE alerts VALIDATE CONSTRAINT alerts_priority_not_null;",
           "type": "table.column",
           "operation": "alter",
-          "path": "public.alerts.priority"
+          "path": "public.alerts.priority",
+          "continuation": true
         }
       ]
     },
@@ -156,7 +157,8 @@
           "sql": "ALTER TABLE events VALIDATE CONSTRAINT events_pop_check;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.events.events_pop_check"
+          "path": "public.events.events_pop_check",
+          "continuation": true
         }
       ]
     },
@@ -190,7 +192,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.alerts.alerts_country_idx"
+          "path": "public.alerts.alerts_country_idx",
+          "continuation": true
         }
       ]
     },
@@ -336,7 +339,8 @@
           "sql": "ALTER TABLE users VALIDATE CONSTRAINT users_email_not_null;",
           "type": "table.column",
           "operation": "alter",
-          "path": "public.users.email"
+          "path": "public.users.email",
+          "continuation": true
         }
       ]
     },
@@ -362,7 +366,8 @@
           "sql": "ALTER TABLE villages VALIDATE CONSTRAINT villages_population_not_null;",
           "type": "table.column",
           "operation": "alter",
-          "path": "public.villages.population"
+          "path": "public.villages.population",
+          "continuation": true
         }
       ]
     },
@@ -414,7 +419,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.a_leaf.a_leaf_region_idx"
+          "path": "public.a_leaf.a_leaf_region_idx",
+          "continuation": true
         }
       ]
     },
@@ -454,7 +460,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.a_spoke.a_spoke_region_idx"
+          "path": "public.a_spoke.a_spoke_region_idx",
+          "continuation": true
         }
       ]
     },
@@ -522,7 +529,8 @@
           "sql": "ALTER TABLE archived_gauge_readings VALIDATE CONSTRAINT gauge_readings_value_check;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.archived_gauge_readings.gauge_readings_value_check"
+          "path": "public.archived_gauge_readings.gauge_readings_value_check",
+          "continuation": true
         }
       ]
     },
@@ -548,7 +556,8 @@
           "sql": "ALTER TABLE attach_child VALIDATE CONSTRAINT attach_parent_pop_check;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.attach_child.attach_parent_pop_check"
+          "path": "public.attach_child.attach_parent_pop_check",
+          "continuation": true
         }
       ]
     },
@@ -580,7 +589,8 @@
           "sql": "ALTER TABLE moving_child VALIDATE CONSTRAINT base_b_id_check;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.moving_child.base_b_id_check"
+          "path": "public.moving_child.base_b_id_check",
+          "continuation": true
         }
       ]
     },
@@ -612,7 +622,8 @@
           "sql": "ALTER TABLE z_hub VALIDATE CONSTRAINT z_hub_favorite_uid_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.z_hub.z_hub_favorite_uid_fkey"
+          "path": "public.z_hub.z_hub_favorite_uid_fkey",
+          "continuation": true
         }
       ]
     }

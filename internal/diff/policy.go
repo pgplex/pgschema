@@ -33,7 +33,7 @@ func generateCreatePoliciesSQL(policies []*ir.RLSPolicy, targetSchema string, co
 		context := &diffContext{
 			Type:                DiffTypeTablePolicy,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", policy.Schema, policy.Table, policy.Name),
+			Path:                Path(policy.Schema, policy.Table, policy.Name),
 			Source:              policy,
 			CanRunInTransaction: true,
 		}
@@ -59,7 +59,7 @@ func generateRLSChangesSQL(changes []*rlsChange, targetSchema string, collector 
 			context := &diffContext{
 				Type:                DiffTypeTableRLS,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", change.Table.Schema, change.Table.Name),
+				Path:                Path(change.Table.Schema, change.Table.Name),
 				Source:              change,
 				CanRunInTransaction: true,
 			}
@@ -79,7 +79,7 @@ func generateRLSChangesSQL(changes []*rlsChange, targetSchema string, collector 
 			context := &diffContext{
 				Type:                DiffTypeTableRLS,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", change.Table.Schema, change.Table.Name),
+				Path:                Path(change.Table.Schema, change.Table.Name),
 				Source:              change,
 				CanRunInTransaction: true,
 			}

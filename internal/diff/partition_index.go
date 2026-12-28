@@ -421,7 +421,7 @@ func (p *partitionIndexCreationPlan) generateReadyConstraintSQL(targetSchema str
 			p.appendConstraintFamily(&statements, table, constraint, targetSchema, collector.qualifySchema)
 			collector.collectStatements(&diffContext{
 				Type: DiffTypeTableConstraint, Operation: DiffOperationCreate,
-				Path:   fmt.Sprintf("%s.%s.%s", table.Schema, table.Name, constraint.Name),
+				Path:   Path(table.Schema, table.Name, constraint.Name),
 				Source: constraint, CanRunInTransaction: true,
 			}, statements)
 		}
@@ -539,7 +539,7 @@ func (p *partitionIndexCreationPlan) generateSQL(targetSchema string, collector 
 				qualifyEntityNameMode(child.Schema, child.Name, targetSchema, collector.qualifySchema))
 			collector.collect(&diffContext{
 				Type: DiffTypeTableIndex, Operation: DiffOperationAttach,
-				Path:   fmt.Sprintf("%s.%s.%s", index.Schema, index.Table, index.Name),
+				Path:   Path(index.Schema, index.Table, index.Name),
 				Source: index, CanRunInTransaction: true,
 			}, sql)
 		}

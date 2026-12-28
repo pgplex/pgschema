@@ -66,7 +66,7 @@ func generateCreateAggregatesSQL(aggregates []*ir.Aggregate, targetSchema string
 		context := &diffContext{
 			Type:                DiffTypeAggregate,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s", aggregate.Schema, aggregate.Name),
+			Path:                Path(aggregate.Schema, aggregate.Name),
 			Source:              aggregate,
 			CanRunInTransaction: true,
 		}
@@ -100,7 +100,7 @@ func generateModifyAggregatesSQL(diffs []*aggregateDiff, targetSchema string, co
 		alterContext := &diffContext{
 			Type:                DiffTypeAggregate,
 			Operation:           DiffOperationAlter,
-			Path:                fmt.Sprintf("%s.%s", newAgg.Schema, newAgg.Name),
+			Path:                Path(newAgg.Schema, newAgg.Name),
 			Source:              diff,
 			CanRunInTransaction: true,
 		}
@@ -134,7 +134,7 @@ func generateDropAggregatesSQL(aggregates []*ir.Aggregate, targetSchema string, 
 		context := &diffContext{
 			Type:                DiffTypeAggregate,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s", aggregate.Schema, aggregate.Name),
+			Path:                Path(aggregate.Schema, aggregate.Name),
 			Source:              aggregate,
 			CanRunInTransaction: true,
 		}
@@ -258,7 +258,7 @@ func generateAggregateComment(aggregate *ir.Aggregate, targetSchema string, oper
 	context := &diffContext{
 		Type:                DiffTypeAggregate,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", aggregate.Schema, aggregate.Name),
+		Path:                Path(aggregate.Schema, aggregate.Name),
 		Source:              aggregate,
 		CanRunInTransaction: true,
 	}

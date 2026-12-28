@@ -22,7 +22,8 @@
           "sql": "ALTER TABLE parent_base VALIDATE CONSTRAINT no_direct_insert;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.parent_base.no_direct_insert"
+          "path": "public.parent_base.no_direct_insert",
+          "continuation": true
         }
       ]
     }

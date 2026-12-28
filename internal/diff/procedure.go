@@ -24,7 +24,7 @@ func generateCreateProceduresSQL(procedures []*ir.Procedure, targetSchema string
 		context := &diffContext{
 			Type:                DiffTypeProcedure,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s", procedure.Schema, procedure.Name),
+			Path:                Path(procedure.Schema, procedure.Name),
 			Source:              procedure,
 			CanRunInTransaction: true,
 		}
@@ -76,7 +76,7 @@ func generateModifyProceduresSQL(diffs []*procedureDiff, targetSchema string, co
 		alterContext := &diffContext{
 			Type:                DiffTypeProcedure,
 			Operation:           DiffOperationAlter,
-			Path:                fmt.Sprintf("%s.%s", newProc.Schema, newProc.Name),
+			Path:                Path(newProc.Schema, newProc.Name),
 			Source:              diff,
 			CanRunInTransaction: true,
 		}
@@ -123,7 +123,7 @@ func generateDropProceduresSQL(procedures []*ir.Procedure, targetSchema string, 
 		context := &diffContext{
 			Type:                DiffTypeProcedure,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s", procedure.Schema, procedure.Name),
+			Path:                Path(procedure.Schema, procedure.Name),
 			Source:              procedure,
 			CanRunInTransaction: true,
 		}
@@ -355,7 +355,7 @@ func generateProcedureComment(
 	context := &diffContext{
 		Type:                diffType,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", procedure.Schema, procedure.Name),
+		Path:                Path(procedure.Schema, procedure.Name),
 		Source:              procedure,
 		CanRunInTransaction: true,
 	}

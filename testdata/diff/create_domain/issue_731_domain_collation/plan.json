@@ -24,7 +24,8 @@
           "sql": "COMMENT ON DOMAIN short_code IS 'Short codes for lookup keys.';",
           "type": "domain",
           "operation": "create",
-          "path": "public.short_code"
+          "path": "public.short_code",
+          "continuation": true
         },
         {
           "sql": "REVOKE USAGE ON TYPE short_code FROM PUBLIC;",

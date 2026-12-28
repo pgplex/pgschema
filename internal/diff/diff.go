@@ -2189,7 +2189,7 @@ func (d *ddlDiff) generatePreDropMaterializedViewsSQL(targetSchema string, colle
 				context := &diffContext{
 					Type:                DiffTypeMaterializedView,
 					Operation:           DiffOperationRecreate,
-					Path:                fmt.Sprintf("%s.%s", viewDiff.Old.Schema, viewDiff.Old.Name),
+					Path:                Path(viewDiff.Old.Schema, viewDiff.Old.Name),
 					Source:              viewDiff.Old,
 					CanRunInTransaction: true,
 				}
@@ -2222,7 +2222,7 @@ func (d *ddlDiff) generatePreDropMaterializedViewsSQL(targetSchema string, colle
 				context := &diffContext{
 					Type:                DiffTypeMaterializedView,
 					Operation:           DiffOperationDrop,
-					Path:                fmt.Sprintf("%s.%s", view.Schema, view.Name),
+					Path:                Path(view.Schema, view.Name),
 					Source:              view,
 					CanRunInTransaction: true,
 				}
@@ -2378,7 +2378,7 @@ func (d *ddlDiff) dropViewAhead(view *ir.View, droppedViews map[string]bool, tar
 	context := &diffContext{
 		Type:                diffType,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", view.Schema, view.Name),
+		Path:                Path(view.Schema, view.Name),
 		Source:              view,
 		CanRunInTransaction: true,
 	}

@@ -26,7 +26,8 @@
           },
           "type": "materialized_view.index",
           "operation": "alter",
-          "path": "public.user_summary.idx_user_summary_email"
+          "path": "public.user_summary.idx_user_summary_email",
+          "continuation": true
         }
       ]
     },
@@ -36,13 +37,15 @@
           "sql": "DROP INDEX IF EXISTS idx_user_summary_email;",
           "type": "materialized_view.index",
           "operation": "alter",
-          "path": "public.user_summary.idx_user_summary_email"
+          "path": "public.user_summary.idx_user_summary_email",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX idx_user_summary_email_pgschema_new RENAME TO idx_user_summary_email;",
           "type": "materialized_view.index",
           "operation": "alter",
-          "path": "public.user_summary.idx_user_summary_email"
+          "path": "public.user_summary.idx_user_summary_email",
+          "continuation": true
         }
       ]
     }

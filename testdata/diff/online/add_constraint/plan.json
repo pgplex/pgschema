@@ -22,7 +22,8 @@
           "sql": "ALTER TABLE orders VALIDATE CONSTRAINT check_amount_positive;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.orders.check_amount_positive"
+          "path": "public.orders.check_amount_positive",
+          "continuation": true
         }
       ]
     },
@@ -42,7 +43,8 @@
           "sql": "ALTER TABLE orders VALIDATE CONSTRAINT check_valid_status;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.orders.check_valid_status"
+          "path": "public.orders.check_valid_status",
+          "continuation": true
         }
       ]
     }

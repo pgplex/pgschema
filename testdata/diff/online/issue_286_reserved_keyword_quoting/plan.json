@@ -36,7 +36,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.order.IDX_order_tenant_order_number"
+          "path": "public.order.IDX_order_tenant_order_number",
+          "continuation": true
         }
       ]
     }

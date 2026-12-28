@@ -24,7 +24,8 @@
           "sql": "COMMENT ON PROCEDURE process_payment(integer, numeric, text) IS 'Marks an order as paid';",
           "type": "procedure",
           "operation": "create",
-          "path": "public.process_payment"
+          "path": "public.process_payment",
+          "continuation": true
         },
         {
           "sql": "DROP PROCEDURE IF EXISTS log_event(IN message text);",
@@ -36,7 +37,8 @@
           "sql": "CREATE OR REPLACE PROCEDURE log_event(\n    IN message text\n)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n    INSERT INTO event_log (message, logged_at) VALUES (message, NOW());\nEND;\n$$;",
           "type": "procedure",
           "operation": "alter",
-          "path": "public.log_event"
+          "path": "public.log_event",
+          "continuation": true
         },
         {
           "sql": "COMMENT ON PROCEDURE log_event(text) IS 'Appends a message to event_log';",
