@@ -26,13 +26,15 @@ const (
 
 	// configDocsURL documents the file format; appended to load errors.
 	configDocsURL = "https://www.pgschema.com/cli/ignore"
+
+	// removedStorageParametersKey is the opt-in that table storage parameters
+	// shipped behind in pgschema 2.1.0. They are always managed now.
+	removedStorageParametersKey = "manage_table_storage_parameters"
 )
 
-// Config represents the structure of pgschema.toml.
+// Config represents the structure of pgschema.toml. Each top-level TOML table
+// maps to one field.
 type Config struct {
-	// ManageTableStorageParameters includes table WITH options in dumps, plans and fingerprints.
-	ManageTableStorageParameters bool `toml:"manage_table_storage_parameters"`
-
 	// Ignore lists the objects excluded from dump, plan, and apply. It is nil
 	// when the file has no [ignore] table.
 	Ignore *ir.IgnoreConfig `toml:"ignore,omitempty"`
@@ -125,6 +127,13 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 		keys := make([]string, len(undecoded))
 		for i, key := range undecoded {
 			keys[i] = key.String()
+			// Not skipped silently: with the key set to false, the next plan
+			// starts to RESET settings the schema files do not declare.
+			if keys[i] == removedStorageParametersKey {
+				return nil, fmt.Errorf("%s in %s is no longer supported: table storage parameters are always managed, delete the key. "+
+					"If tables have settings that are not in your schema files, copy them from `pgschema dump` first, or the next plan resets them",
+					removedStorageParametersKey, filePath)
+			}
 		}
 		return nil, fmt.Errorf("unknown key(s) in %s: %s (see %s)", filePath, strings.Join(keys, ", "), configDocsURL)
 	}

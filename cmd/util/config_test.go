@@ -209,6 +209,28 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 	}
 }
 
+// The opt-in that table storage parameters shipped behind is gone. A leftover
+// key must say so, whatever its value: with false, the next plan would start
+// to RESET settings without a word.
+func TestLoadConfig_RemovedStorageParametersKey(t *testing.T) {
+	for _, value := range []string{"true", "false"} {
+		t.Run(value, func(t *testing.T) {
+			config, err := LoadConfig(writeConfig(t, "manage_table_storage_parameters = "+value+"\n"))
+			if err == nil {
+				t.Fatal("LoadConfig() should return error for the removed key")
+			}
+			for _, want := range []string{"manage_table_storage_parameters", "no longer supported", "pgschema dump"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should mention %q", err.Error(), want)
+				}
+			}
+			if config != nil {
+				t.Error("LoadConfig() should return nil config for the removed key")
+			}
+		})
+	}
+}
+
 // A .pgschemaignore renamed to pgschema.toml with only the section headers
 // prefixed must fail rather than load with nothing ignored.
 func TestLoadConfig_LegacyNestedSection(t *testing.T) {
