@@ -26,6 +26,11 @@ func TestDataMigrationConstraints(t *testing.T) {
 			CREATE UNIQUE INDEX quantity ON item(qty);
 			COMMENT ON INDEX quantity IS 'quantity';
 			INSERT INTO item VALUES (1,1),(2,2);`},
+		{"make index unique", base + `CREATE INDEX quantity ON item(qty);`,
+			`CREATE TABLE item (id int PRIMARY KEY, qty int);
+			CREATE UNIQUE INDEX quantity ON item(qty);
+			COMMENT ON INDEX quantity IS 'quantity';
+			INSERT INTO item VALUES (1,1),(2,2);`},
 		{"foreign key", base, `CREATE TABLE parent (id int PRIMARY KEY);
 			INSERT INTO parent VALUES (10);
 			CREATE TABLE item (id int PRIMARY KEY, qty int REFERENCES parent(id));
