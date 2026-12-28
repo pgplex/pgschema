@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	planCmd "github.com/pgplex/pgschema/cmd/plan"
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/internal/fingerprint"
 	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/internal/postgres"
@@ -206,6 +207,14 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		}
 	}
 
+	// A saved plan can be applied by another role than the one that made it
+	if err := refuseConnectedRoleChange(migrationPlan, &target); err != nil {
+		return err
+	}
+	if err := refuseForbiddenOwnerChange(migrationPlan, &target); err != nil {
+		return err
+	}
+
 	// Check if there are any changes to apply by examining the plan diffs
 	if !migrationPlan.HasAnyChanges() {
 		fmt.Println("No changes to apply. Database schema is already up to date.")
@@ -270,15 +279,24 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		return fmt.Errorf("failed to disable check_function_bodies: %w", err)
 	}
 
-	// Set search_path to target schema for unqualified table references
-	if config.Schema != "" && config.Schema != "public" {
-		quotedSchema := ir.QuoteIdentifier(config.Schema)
-		searchPathSQL := fmt.Sprintf("SET search_path TO %s, public", quotedSchema)
-		_, err = util.ExecContextWithLogging(ctx, conn, searchPathSQL, "set search_path to target schema")
-		if err != nil {
-			return fmt.Errorf("failed to set search_path to target schema '%s': %w", config.Schema, err)
-		}
-		fmt.Printf("Set search_path to: %s, public\n", quotedSchema)
+	// Set search_path to the target schema, with public as fallback. The plan
+	// leaves the objects of the target schema unqualified, and they were read
+	// from that schema by name. This is set for public too: the session starts
+	// with the search_path of the role or the database, and with another
+	// schema ahead of public there the statements would run in that schema.
+	targetSchema := config.Schema
+	if targetSchema == "" {
+		targetSchema = "public"
+	}
+	searchPath := "public"
+	if targetSchema != "public" {
+		searchPath = ir.QuoteIdentifier(targetSchema) + ", public"
+	}
+	if _, err = util.ExecContextWithLogging(ctx, conn, "SET search_path TO "+searchPath, "set search_path to target schema"); err != nil {
+		return fmt.Errorf("failed to set search_path to target schema '%s': %w", targetSchema, err)
+	}
+	if targetSchema != "public" {
+		fmt.Printf("Set search_path to: %s\n", searchPath)
 	}
 
 	// Generate SQL statements from the plan
@@ -433,10 +451,45 @@ func RunApply(cmd *cobra.Command, args []string) error {
 	return ApplyMigration(config, provider)
 }
 
+// refuseConnectedRoleChange rejects a plan that alters or drops the role
+// applying it. Plan refuses this for the role that plans; the check is repeated
+// here because the applying role can be a different one. PostgreSQL does not
+// drop the current user, and a role that alters itself can end up unable to
+// finish the plan.
+func refuseConnectedRoleChange(migrationPlan *plan.Plan, target *util.ConnectionConfig) error {
+	var roleChanges []plan.Step
+	for _, group := range migrationPlan.Groups {
+		for _, step := range group.Steps {
+			if step.Type == diff.DiffTypeRole.String() && step.Operation != diff.DiffOperationCreate.String() {
+				roleChanges = append(roleChanges, step)
+			}
+		}
+	}
+	if len(roleChanges) == 0 {
+		return nil
+	}
+
+	conn, err := util.Connect(target)
+	if err != nil {
+		return fmt.Errorf("connect to check the applying role: %w", err)
+	}
+	defer conn.Close()
+	var currentUser string
+	if err := conn.QueryRowContext(context.Background(), "SELECT current_user").Scan(&currentUser); err != nil {
+		return fmt.Errorf("check the applying role: %w", err)
+	}
+	for _, step := range roleChanges {
+		if diff.IsConnectedRoleChange(step.Type, step.Operation, step.Path, currentUser) {
+			return fmt.Errorf("the plan would %s role %s, which is the role applying it; apply as another role", step.Operation, ir.QuoteIdentifier(currentUser))
+		}
+	}
+	return nil
+}
+
 // validateSchemaFingerprint validates that the current database schema matches the expected fingerprint
 func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.ConnectionConfig, schema string, projectConfig *util.Config) error {
 	// Inspect the same schema properties used during planning.
-	currentStateIR, err := projectConfig.InspectDatabase(target, schema, "")
+	currentStateIR, err := projectConfig.InspectTarget(target, schema)
 	if err != nil {
 		return fmt.Errorf("failed to get current database state for fingerprint validation: %w", err)
 	}

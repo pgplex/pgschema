@@ -36,6 +36,82 @@ ALTER TYPE mood OWNER TO "Mixed Role";`,
 			gone: []string{"OWNER TO"},
 		},
 		{
+			name: "role statements and membership grants",
+			sql: `CREATE ROLE app_owner NOLOGIN;
+create user app_login password 'secret';
+ALTER GROUP app_team ADD USER app_login;
+ALTER ROLE app_login SET search_path TO app;
+DROP ROLE IF EXISTS app_legacy;
+GRANT app_owner, app_team TO app_login WITH ADMIN OPTION;
+REVOKE ADMIN OPTION FOR app_owner FROM app_login;
+GRANT "on" TO app_login;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectRole, SQL: `CREATE ROLE app_owner NOLOGIN`},
+				{Kind: NoEffectRole, SQL: `create user app_login password`},
+				{Kind: NoEffectRole, SQL: `ALTER GROUP app_team ADD USER app_login`},
+				{Kind: NoEffectRole, SQL: `ALTER ROLE app_login SET search_path TO app`},
+				{Kind: NoEffectRole, SQL: `DROP ROLE IF EXISTS app_legacy`},
+				{Kind: NoEffectRole, SQL: `GRANT app_owner, app_team TO app_login WITH ADMIN OPTION`},
+				{Kind: NoEffectRole, SQL: `REVOKE ADMIN OPTION FOR app_owner FROM app_login`},
+				{Kind: NoEffectRole, SQL: `GRANT "on" TO app_login`},
+			},
+			gone: []string{"app_owner", "app_login", "app_legacy"},
+		},
+		{
+			name: "a role named mapping is not a user mapping",
+			sql: `CREATE USER mapping;
+ALTER USER mapping NOLOGIN;
+DROP USER mapping, app_login;
+CREATE USER MAPPING IF NOT EXISTS FOR app_login SERVER files;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectRole, SQL: `CREATE USER mapping`},
+				{Kind: NoEffectRole, SQL: `ALTER USER mapping NOLOGIN`},
+				{Kind: NoEffectRole, SQL: `DROP USER mapping, app_login`},
+			},
+			kept: []string{"CREATE USER MAPPING IF NOT EXISTS FOR app_login SERVER files;"},
+		},
+		{
+			name: "names with letters outside ASCII are one identifier",
+			sql: `GRANT léon TO bob;
+REVOKE Éon FROM bob;
+GRANT SELECT ON item TO léon;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectRole, SQL: `GRANT léon TO bob`},
+				{Kind: NoEffectRole, SQL: `REVOKE Éon FROM bob`},
+			},
+			kept: []string{"GRANT SELECT ON item TO léon;"},
+		},
+		{
+			name: "a nested block comment ends at its own end",
+			sql: `/* outer /* inner */ still outer */ DROP ROLE retired;
+/* outer /* inner */ ALTER TABLE item OWNER TO nobody; */
+CREATE TABLE item (id int);`,
+			want: []NoEffectStatement{{Kind: NoEffectRole, SQL: `DROP ROLE retired`}},
+			kept: []string{"/* outer /* inner */ still outer */", "ALTER TABLE item OWNER TO nobody; */", "CREATE TABLE item (id int);"},
+			gone: []string{"DROP ROLE"},
+		},
+		{
+			name: "object grants and user mappings are not role statements",
+			sql: `GRANT SELECT ON item TO app_login;
+GRANT SELECT (id, note), UPDATE (note) ON TABLE item TO app_login;
+REVOKE ALL ON SEQUENCE counter FROM PUBLIC;
+GRANT USAGE ON SCHEMA app TO app_login;
+CREATE USER MAPPING FOR app_login SERVER files;
+ALTER USER MAPPING FOR app_login SERVER files OPTIONS (SET password 'x');
+DROP USER MAPPING IF EXISTS FOR app_login SERVER files;
+CREATE TABLE "role" ("user" text);`,
+			kept: []string{
+				"GRANT SELECT ON item TO app_login;",
+				"GRANT SELECT (id, note), UPDATE (note) ON TABLE item TO app_login;",
+				"REVOKE ALL ON SEQUENCE counter FROM PUBLIC;",
+				"GRANT USAGE ON SCHEMA app TO app_login;",
+				"CREATE USER MAPPING FOR app_login SERVER files;",
+				"ALTER USER MAPPING FOR app_login SERVER files OPTIONS (SET password 'x');",
+				"DROP USER MAPPING IF EXISTS FOR app_login SERVER files;",
+				`CREATE TABLE "role" ("user" text);`,
+			},
+		},
+		{
 			name: "global default privileges, schema-scoped form is kept",
 			sql: `ALTER DEFAULT PRIVILEGES FOR ROLE eval_owner
   GRANT SELECT ON TABLES TO eval_reader;
@@ -126,11 +202,68 @@ CREATE INDEX idx ON item (id);`,
 			gone: []string{"eval_other"},
 		},
 		{
-			name: "objects outside the schema are left alone",
+			// Both name their object, so on an external plan database they would
+			// change a real schema's or database's owner.
+			name: "schema and database owner",
 			sql: `ALTER SCHEMA app OWNER TO eval_other;
-ALTER DATABASE app OWNER TO eval_other;`,
+ALTER DATABASE app OWNER TO eval_other;
+alter schema "App Schema" owner to CURRENT_USER;
+ALTER DATABASE owner OWNER TO "Eval Other";`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectOwner, SQL: `ALTER SCHEMA app OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER DATABASE app OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `alter schema "App Schema" owner to CURRENT_USER`},
+				{Kind: NoEffectOwner, SQL: `ALTER DATABASE owner OWNER TO "Eval Other"`},
+			},
+			gone: []string{"OWNER TO", "owner to", "eval_other", "Eval Other"},
+		},
+		{
+			name: "other schema and database statements are kept",
+			sql: `ALTER SCHEMA app RENAME TO owner;
+ALTER SCHEMA owner RENAME TO app;
+ALTER DATABASE app SET search_path TO owner, public;
+ALTER DATABASE app SET app.owner TO alice;
+ALTER DATABASE app RENAME TO owner;
+ALTER TABLESPACE fast OWNER TO eval_other;`,
 			want: nil,
-			kept: []string{"ALTER SCHEMA app OWNER TO", "ALTER DATABASE app OWNER TO"},
+			kept: []string{
+				"ALTER SCHEMA app RENAME TO owner;",
+				"ALTER SCHEMA owner RENAME TO app;",
+				"ALTER DATABASE app SET search_path TO owner, public;",
+				"ALTER DATABASE app SET app.owner TO alice;",
+				"ALTER DATABASE app RENAME TO owner;",
+				"ALTER TABLESPACE fast OWNER TO eval_other;",
+			},
+		},
+		{
+			// rename and attribute are unreserved, so they are valid unquoted
+			// names; for an object kind they introduce a name instead.
+			name: "schema or database named like a rename keyword",
+			sql: `ALTER DATABASE rename OWNER TO next_owner;
+ALTER SCHEMA attribute OWNER TO next_owner;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectOwner, SQL: `ALTER DATABASE rename OWNER TO next_owner`},
+				{Kind: NoEffectOwner, SQL: `ALTER SCHEMA attribute OWNER TO next_owner`},
+			},
+			gone: []string{"next_owner"},
+		},
+		{
+			// Inside a quoted identifier an apostrophe opens no string and --
+			// or /* no comment, so the statements after it are still scanned.
+			name: "string and comment openers inside a quoted identifier",
+			sql: `CREATE TABLE "O'Brien" (id int);
+ALTER SCHEMA public OWNER TO next_owner;
+ALTER SCHEMA "my--schema" OWNER TO next_owner;
+ALTER TABLE "a/*b" OWNER TO next_owner;
+ALTER DATABASE "it's" OWNER TO next_owner;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectOwner, SQL: `ALTER SCHEMA public OWNER TO next_owner`},
+				{Kind: NoEffectOwner, SQL: `ALTER SCHEMA "my--schema" OWNER TO next_owner`},
+				{Kind: NoEffectOwner, SQL: `ALTER TABLE "a/*b" OWNER TO next_owner`},
+				{Kind: NoEffectOwner, SQL: `ALTER DATABASE "it's" OWNER TO next_owner`},
+			},
+			kept: []string{`CREATE TABLE "O'Brien" (id int);`},
+			gone: []string{"next_owner"},
 		},
 		{
 			name: "semicolon inside a quoted identifier does not split",

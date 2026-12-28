@@ -28,7 +28,7 @@ Tables:
   + example
   + holder
   + holder_audit
-  + archive
+  + replay.archive
   + stored_results
   + text
 

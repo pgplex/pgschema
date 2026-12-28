@@ -35,7 +35,7 @@ func generateRewrite(d diff.Diff, newlyCreatedTables map[string]bool, newlyCreat
 		case diff.DiffOperationCreate:
 			if index, ok := d.Source.(*ir.Index); ok {
 				// Skip rewrite for indexes on newly created tables
-				tableKey := index.Schema + "." + index.Table
+				tableKey := diff.Path(index.Schema, index.Table)
 				if newlyCreatedTables[tableKey] {
 					return nil // No rewrite needed for indexes on new tables
 				}
@@ -55,7 +55,7 @@ func generateRewrite(d diff.Diff, newlyCreatedTables map[string]bool, newlyCreat
 		case diff.DiffOperationCreate:
 			if index, ok := d.Source.(*ir.Index); ok {
 				// Skip rewrite for indexes on newly created materialized views
-				mvKey := index.Schema + "." + index.Table
+				mvKey := diff.Path(index.Schema, index.Table)
 				if newlyCreatedMaterializedViews[mvKey] {
 					return nil // No rewrite needed for indexes on new materialized views
 				}
@@ -74,7 +74,7 @@ func generateRewrite(d diff.Diff, newlyCreatedTables map[string]bool, newlyCreat
 		if d.Operation == diff.DiffOperationCreate {
 			if constraint, ok := d.Source.(*ir.Constraint); ok {
 				// Skip rewrite for constraints on newly created tables
-				tableKey := constraint.Schema + "." + constraint.Table
+				tableKey := diff.Path(constraint.Schema, constraint.Table)
 				if newlyCreatedTables[tableKey] {
 					return nil // No rewrite needed for constraints on new tables
 				}
@@ -375,7 +375,7 @@ func generateForeignKeyRewrite(constraint *ir.Constraint) []RewriteStep {
 // generateColumnNotNullRewrite generates rewrite steps for SET NOT NULL operations
 func generateColumnNotNullRewrite(_ *diff.ColumnDiff, path string, targetMajorVersion int, currentIR *ir.IR) []RewriteStep {
 	// Parse path (schema.table.column) to extract schema, table, and column names
-	parts := strings.Split(path, ".")
+	parts := diff.SplitPath(path)
 	if len(parts) != 3 {
 		// Fallback: should not happen, but return empty if path format is unexpected
 		return nil
@@ -465,7 +465,7 @@ func generateColumnNotNullRewrite(_ *diff.ColumnDiff, path string, targetMajorVe
 // It syncs the identity sequence with existing data to prevent conflicts
 func generateColumnIdentityRewrite(columnDiff *diff.ColumnDiff, path string) []RewriteStep {
 	// Parse path (schema.table.column) to extract schema, table, and column names
-	parts := strings.Split(path, ".")
+	parts := diff.SplitPath(path)
 	if len(parts) != 3 {
 		return nil
 	}

@@ -142,7 +142,7 @@ func generateCreateTriggersSQL(triggers []*ir.Trigger, targetSchema string, coll
 		context := &diffContext{
 			Type:                DiffTypeTableTrigger,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", trigger.Schema, trigger.Table, trigger.Name),
+			Path:                Path(trigger.Schema, trigger.Table, trigger.Name),
 			Source:              trigger,
 			CanRunInTransaction: true,
 		}
@@ -186,7 +186,7 @@ func generateDropTriggersFromModifiedTables(tables []*tableDiff, targetSchema st
 		context := &diffContext{
 			Type:                DiffTypeTableTrigger,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", trigger.Schema, trigger.Table, trigger.Name),
+			Path:                Path(trigger.Schema, trigger.Table, trigger.Name),
 			Source:              trigger,
 			CanRunInTransaction: true,
 		}
@@ -226,7 +226,7 @@ func generateDropTriggersFromModifiedViews(views []*viewDiff, targetSchema strin
 		context := &diffContext{
 			Type:                DiffTypeViewTrigger,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", trigger.Schema, trigger.Table, trigger.Name),
+			Path:                Path(trigger.Schema, trigger.Table, trigger.Name),
 			Source:              trigger,
 			CanRunInTransaction: true,
 		}
@@ -263,7 +263,7 @@ func generateDropTriggersFromDroppedTables(tables []*ir.Table, targetSchema stri
 		context := &diffContext{
 			Type:                DiffTypeTableTrigger,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", trigger.Schema, trigger.Table, trigger.Name),
+			Path:                Path(trigger.Schema, trigger.Table, trigger.Name),
 			Source:              trigger,
 			CanRunInTransaction: true,
 		}
@@ -303,7 +303,7 @@ func generateDropTriggersFromDroppedViews(views []*ir.View, targetSchema string,
 		context := &diffContext{
 			Type:                DiffTypeViewTrigger,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s.%s", trigger.Schema, trigger.Table, trigger.Name),
+			Path:                Path(trigger.Schema, trigger.Table, trigger.Name),
 			Source:              trigger,
 			CanRunInTransaction: true,
 		}
@@ -400,7 +400,7 @@ func generateCreateViewTriggersSQL(triggers []*ir.Trigger, targetSchema string, 
 		context := &diffContext{
 			Type:                DiffTypeViewTrigger,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s.%s", trigger.Schema, trigger.Table, trigger.Name),
+			Path:                Path(trigger.Schema, trigger.Table, trigger.Name),
 			Source:              trigger,
 			CanRunInTransaction: true,
 		}
@@ -429,7 +429,7 @@ func generateTriggerComment(trigger *ir.Trigger, schema, table, targetSchema str
 	context := &diffContext{
 		Type:                diffType,
 		Operation:           DiffOperationAlter,
-		Path:                fmt.Sprintf("%s.%s.%s", schema, table, trigger.Name),
+		Path:                Path(schema, table, trigger.Name),
 		Source:              trigger,
 		CanRunInTransaction: true,
 	}
@@ -452,7 +452,7 @@ func generateTriggerEnabledState(trigger *ir.Trigger, schema, table, targetSchem
 	context := &diffContext{
 		Type:                diffType,
 		Operation:           DiffOperationAlter,
-		Path:                fmt.Sprintf("%s.%s.%s", schema, table, trigger.Name),
+		Path:                Path(schema, table, trigger.Name),
 		Source:              trigger,
 		CanRunInTransaction: true,
 	}

@@ -20,22 +20,67 @@ const (
 	// configFlagName is the flag that selects a configuration file.
 	configFlagName = "config"
 
-	// legacyIgnoreFileName is the standalone ignore file that the [ignore] table
-	// of pgschema.toml replaced.
-	legacyIgnoreFileName = ".pgschemaignore"
-
 	// configDocsURL documents the file format; appended to load errors.
 	configDocsURL = "https://www.pgschema.com/cli/ignore"
+
+	// clusterDocsURL documents the [cluster] table.
+	clusterDocsURL = "https://www.pgschema.com/cli/roles"
+
+	// removedStorageParametersKey is the opt-in that table storage parameters
+	// shipped behind in pgschema 2.1.0. They are always managed now.
+	removedStorageParametersKey = "manage_table_storage_parameters"
 )
 
-// Config represents the structure of pgschema.toml.
+// Config represents the structure of pgschema.toml. Each top-level TOML table
+// maps to one field.
 type Config struct {
-	// ManageTableStorageParameters includes table WITH options in dumps, plans and fingerprints.
-	ManageTableStorageParameters bool `toml:"manage_table_storage_parameters"`
-
 	// Ignore lists the objects excluded from dump, plan, and apply. It is nil
 	// when the file has no [ignore] table.
 	Ignore *ir.IgnoreConfig `toml:"ignore,omitempty"`
+
+	// Schema holds the settings of the schema a run targets. It is nil when
+	// the file has no [schema] table.
+	Schema *SchemaConfig `toml:"schema,omitempty"`
+
+	// Cluster holds the roles pgschema manages. It is nil when the file has
+	// no [cluster] table, and roles are then not managed.
+	Cluster *ir.ClusterConfig `toml:"cluster,omitempty"`
+
+	// Database holds the settings of the database a run targets. It is nil
+	// when the file has no [database] table.
+	Database *DatabaseConfig `toml:"database,omitempty"`
+}
+
+// DatabaseConfig is the [database] table.
+type DatabaseConfig struct {
+	// Owner is the role that owns the database. Empty means the database's
+	// owner is not managed.
+	Owner string `toml:"owner,omitempty"`
+}
+
+// SchemaConfig is the [schema] table.
+type SchemaConfig struct {
+	// Owner is the role that owns the schema and every object pgschema manages
+	// in it. Empty means ownership is not managed.
+	Owner string `toml:"owner,omitempty"`
+}
+
+// SchemaOwner returns the role [schema] owner names, or "" when ownership is
+// not managed.
+func (project Config) SchemaOwner() string {
+	if project.Schema == nil {
+		return ""
+	}
+	return project.Schema.Owner
+}
+
+// DatabaseOwner returns the role [database] owner names, or "" when the
+// database's owner is not managed.
+func (project Config) DatabaseOwner() string {
+	if project.Database == nil {
+		return ""
+	}
+	return project.Database.Owner
 }
 
 // AddConfigFlag registers --config on a command.
@@ -81,27 +126,9 @@ func LoadConfig(path string) (*Config, error) {
 // loadConfigFile loads filePath. When required is false, a missing file yields
 // an empty Config.
 func loadConfigFile(filePath string, required bool) (*Config, error) {
-	// A leftover .pgschemaignore must not be skipped silently: the objects it
-	// used to hide would show up in the next plan as objects to drop.
-	// Split, not Dir or Abs: those clean the path, and collapsing "link/.."
-	// names a different directory than the one the config is read from when
-	// link is a symlink.
-	// Lstat, not Stat: a dangling or unreadable symlink is still a leftover
-	// entry, and any lookup failure other than "not found" must stop the
-	// command rather than be read as "no legacy file".
-	dir, _ := filepath.Split(filePath)
-	legacyPath := dir + legacyIgnoreFileName
-	if _, err := os.Lstat(legacyPath); err == nil {
-		return nil, fmt.Errorf("%s is no longer supported as of pgschema 2.0.0: move its rules into the [ignore] table of %s and delete it. "+
-			"Each section such as `[tables]` with `patterns = [...]` becomes a `tables = [...]` key under `[ignore]`, "+
-			"see %s", legacyPath, filePath, configDocsURL)
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("failed to check for a leftover %s: %w", legacyIgnoreFileName, err)
-	}
-
 	// Only the default file may be absent. A required file goes straight to the
 	// decode below, which fails if it is missing.
-	// Lstat again: only a missing entry means "no config". A dangling symlink
+	// Lstat, not Stat: only a missing entry means "no config". A dangling symlink
 	// falls through to the decode and fails there, rather than loading as an
 	// empty config with nothing ignored.
 	if !required {
@@ -125,8 +152,37 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 		keys := make([]string, len(undecoded))
 		for i, key := range undecoded {
 			keys[i] = key.String()
+			// Not skipped silently: with the key set to false, the next plan
+			// starts to RESET settings the schema files do not declare.
+			if keys[i] == removedStorageParametersKey {
+				return nil, fmt.Errorf("%s in %s is no longer supported: table storage parameters are always managed, delete the key. "+
+					"If tables have settings that are not in your schema files, copy them from `pgschema dump` first, or the next plan resets them",
+					removedStorageParametersKey, filePath)
+			}
 		}
 		return nil, fmt.Errorf("unknown key(s) in %s: %s (see %s)", filePath, strings.Join(keys, ", "), configDocsURL)
+	}
+
+	// An empty owner is not "unmanaged": with owner = "$UNSET" expanded by a
+	// template, the run would silently stop managing ownership.
+	owners := []struct{ table, name string }{
+		{"schema", config.SchemaOwner()},
+		{"database", config.DatabaseOwner()},
+	}
+	for _, owner := range owners {
+		if md.IsDefined(owner.table, "owner") && owner.name == "" {
+			return nil, fmt.Errorf("%s.owner in %s is empty: name a role, or delete the key to leave ownership unmanaged", owner.table, filePath)
+		}
+	}
+
+	if err := config.Cluster.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w (see %s)", filePath, err, clusterDocsURL)
+	}
+	// A role being dropped cannot be the owner the same run hands things to.
+	for _, owner := range owners {
+		if config.Cluster.Retires(owner.name) {
+			return nil, fmt.Errorf("%s: %s.owner names %s, which cluster.roles.%s declares absent", filePath, owner.table, owner.name, owner.name)
+		}
 	}
 
 	logger.Get().Debug("loaded config file", "file", filePath)

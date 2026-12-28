@@ -60,7 +60,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.audit.idx_audit_operation"
+          "path": "public.audit.idx_audit_operation",
+          "continuation": true
         }
       ]
     },
@@ -84,7 +85,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.audit.idx_audit_username"
+          "path": "public.audit.idx_audit_username",
+          "continuation": true
         }
       ]
     },

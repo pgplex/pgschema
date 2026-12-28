@@ -132,6 +132,7 @@ WITH column_base AS (
                 -- for non-array fixed-length types like name (typelem points to char).
                 -- Use format_type to preserve typmod for element types (e.g., varchar(128)[] for character varying(128)[])
                 CASE
+                    WHEN et.oid = '"char"'::regtype THEN '"char"'  -- unquoted, char means character(1)
                     WHEN en.nspname = 'pg_catalog' THEN et.typname::text
                     ELSE quote_ident(en.nspname) || '.' || quote_ident(et.typname)
                 END || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '') || '[]'
@@ -147,6 +148,7 @@ WITH column_base AS (
                         format_type(a.atttypid, a.atttypmod)
                     WHEN dn.nspname = 'pg_catalog' AND a.atttypmod >= 0 AND dt.typname IN ('timestamp', 'timestamptz', 'time', 'timetz', 'bit', 'varbit') THEN
                         c.udt_name::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                    WHEN dt.oid = '"char"'::regtype THEN '"char"'  -- unquoted, char means character(1)
                     WHEN dn.nspname = 'pg_catalog' THEN c.udt_name::text
                     WHEN dn.nspname = c.table_schema THEN
                         quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
@@ -292,6 +294,7 @@ WITH column_base AS (
                 -- for non-array fixed-length types like name (typelem points to char).
                 -- Use format_type to preserve typmod for element types (e.g., varchar(128)[] for character varying(128)[])
                 CASE
+                    WHEN et.oid = '"char"'::regtype THEN '"char"'  -- unquoted, char means character(1)
                     WHEN en.nspname = 'pg_catalog' THEN et.typname::text
                     ELSE quote_ident(en.nspname) || '.' || quote_ident(et.typname)
                 END || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '') || '[]'
@@ -307,6 +310,7 @@ WITH column_base AS (
                         format_type(a.atttypid, a.atttypmod)
                     WHEN dn.nspname = 'pg_catalog' AND a.atttypmod >= 0 AND dt.typname IN ('timestamp', 'timestamptz', 'time', 'timetz', 'bit', 'varbit') THEN
                         c.udt_name::text || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
+                    WHEN dt.oid = '"char"'::regtype THEN '"char"'  -- unquoted, char means character(1)
                     WHEN dn.nspname = 'pg_catalog' THEN c.udt_name::text
                     WHEN dn.nspname = c.table_schema THEN
                         quote_ident(dt.typname) || COALESCE(substring(format_type(a.atttypid, a.atttypmod) FROM '\([^)]*\)'), '')
@@ -663,13 +667,20 @@ WITH index_base AS (
         ) as column_null_orderings,
         ARRAY(
             SELECT CASE
-                WHEN opc.opcdefault THEN ''  -- Omit default operator classes
+                WHEN opc.opcdefault AND ia.attoptions IS NULL THEN ''  -- Omit default operator classes
                 WHEN opn.nspname IN ('pg_catalog', n.nspname) THEN quote_ident(opc.opcname)
                 ELSE quote_ident(opn.nspname) || '.' || quote_ident(opc.opcname)
-            END
+            END || COALESCE(
+                -- Operator class parameters, e.g. gist_trgm_ops (siglen='32')
+                (SELECT ' (' || string_agg(quote_ident(option_name) || '=' || quote_literal(option_value), ', ' ORDER BY option_name) || ')'
+                 FROM pg_options_to_table(ia.attoptions)),
+                ''
+            )
             FROM generate_series(1, idx.indnkeyatts) k
             LEFT JOIN pg_opclass opc ON opc.oid = idx.indclass[k-1]
             LEFT JOIN pg_namespace opn ON opn.oid = opc.opcnamespace
+            LEFT JOIN pg_attribute ia ON ia.attrelid = idx.indexrelid AND ia.attnum = k
+            ORDER BY k
         ) as column_opclasses,
         ARRAY(
             -- Explicit collation, only when it differs from the collation of the column
@@ -879,7 +890,9 @@ SELECT
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
     oidvectortypes(p.proargtypes) AS procedure_arguments,
-    pg_get_function_arguments(p.oid) AS procedure_signature
+    pg_get_function_arguments(p.oid) AS procedure_signature,
+    p.prosecdef AS is_security_definer,
+    COALESCE(p.proconfig, '{}') AS set_config
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
@@ -1821,6 +1834,8 @@ SELECT
     pg_get_function_arguments(deparse.oid) AS function_signature,
     -- Identity form of the arguments, as the privilege queries name a function
     pg_get_function_identity_arguments(deparse.oid) AS function_identity_arguments,
+    -- Read only when ownership is managed ([schema] owner)
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS function_owner,
     CASE p.provolatile
         WHEN 'i' THEN 'IMMUTABLE'
         WHEN 's' THEN 'STABLE'
@@ -1894,7 +1909,12 @@ SELECT
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
     deparse.arguments AS procedure_arguments,
-    pg_get_function_arguments(deparse.oid) AS procedure_signature
+    pg_get_function_arguments(deparse.oid) AS procedure_signature,
+    pg_get_function_identity_arguments(deparse.oid) AS procedure_identity_arguments,
+    -- Read only when ownership is managed ([schema] owner)
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner,
+    p.prosecdef AS is_security_definer,
+    COALESCE(p.proconfig, '{}') AS set_config
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
@@ -1947,6 +1967,8 @@ SELECT
     a.aggkind AS aggregate_kind,                                  -- 'n' normal, 'o' ordered-set, 'h' hypothetical-set
     pg_get_function_arguments(p.oid) AS aggregate_signature,      -- aggregate-aware: emits ORDER BY for ordered/hypothetical
     pg_get_function_identity_arguments(p.oid) AS aggregate_identity_args,
+    -- Read only when ownership is managed ([schema] owner)
+    pg_get_userbyid(p.proowner)::text AS aggregate_owner,
     format_type(p.prorettype, NULL) AS aggregate_return_type,
     p.proparallel AS parallel,                                    -- 's' safe, 'r' restricted, 'u' unsafe (default)
     -- Transition function and state

@@ -1,0 +1,44 @@
+Plan: 2 to modify.
+
+Summary by type:
+  tables: 2 to modify
+
+Tables:
+  ~ a_metrics_low
+    ~ amount (column)
+  ~ metrics
+    ~ amount (column)
+    - legacy (column)
+    - metrics_amount_check (constraint)
+    + metrics_amount_check (constraint)
+    + metrics_id_check (constraint)
+
+SQL to be executed:
+--------------------------------------------------
+
+-- Transaction Group #1
+ALTER TABLE metrics DROP COLUMN legacy;
+
+ALTER TABLE metrics ALTER COLUMN amount DROP DEFAULT;
+
+ALTER TABLE metrics ALTER COLUMN amount TYPE bigint USING amount::bigint;
+
+ALTER TABLE metrics ALTER COLUMN amount SET DEFAULT 1;
+
+ALTER TABLE metrics
+ADD CONSTRAINT metrics_id_check CHECK (id >= 0) NOT VALID;
+
+-- Transaction Group #2
+ALTER TABLE metrics VALIDATE CONSTRAINT metrics_id_check;
+
+-- Transaction Group #3
+ALTER TABLE metrics DROP CONSTRAINT metrics_amount_check;
+
+ALTER TABLE metrics
+ADD CONSTRAINT metrics_amount_check CHECK (amount >= 1) NOT VALID;
+
+-- Transaction Group #4
+ALTER TABLE metrics VALIDATE CONSTRAINT metrics_amount_check;
+
+-- Transaction Group #5
+ALTER TABLE ONLY a_metrics_low ALTER COLUMN amount SET DEFAULT 5;

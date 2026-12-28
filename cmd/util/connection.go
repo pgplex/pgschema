@@ -174,7 +174,24 @@ func GetIRFromConnection(config *ConnectionConfig, schemaName string, ignoreConf
 }
 
 // InspectDatabase builds the schema IR using the project's inspection settings.
+// Owners are not read: use InspectTarget for the state ownership is compared
+// with.
 func (project Config) InspectDatabase(config *ConnectionConfig, schemaName, managedSchema string) (*ir.IR, error) {
+	return project.inspect(config, schemaName, managedSchema, false)
+}
+
+// InspectTarget builds the IR of the target schema as plan compares it and as
+// apply fingerprints it: InspectDatabase, plus the owners when the project
+// manages ownership ([schema] owner), the database's owner when it manages that
+// ([database] owner), and the managed roles and memberships when it has a
+// [cluster] table.
+func (project Config) InspectTarget(config *ConnectionConfig, schemaName string) (*ir.IR, error) {
+	return project.inspect(config, schemaName, "", true)
+}
+
+// target is set for the database a run changes: only there are owners and
+// roles read, and only for the sections the config has.
+func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchema string, target bool) (*ir.IR, error) {
 	conn, err := Connect(config)
 	if err != nil {
 		return nil, err
@@ -190,9 +207,13 @@ func (project Config) InspectDatabase(config *ConnectionConfig, schemaName, mana
 
 	// Build IR using the IR system with ignore config
 	inspector := ir.NewInspector(conn, project.Ignore)
-	inspector.ManageTableStorageParameters = project.ManageTableStorageParameters
 	if managedSchema != "" {
 		inspector.SetManagedSchema(managedSchema)
+	}
+	if target {
+		inspector.SetInspectOwners(project.SchemaOwner() != "")
+		inspector.SetInspectDatabaseOwner(project.DatabaseOwner() != "")
+		inspector.SetManagedCluster(project.Cluster)
 	}
 
 	// Default to public schema if none specified

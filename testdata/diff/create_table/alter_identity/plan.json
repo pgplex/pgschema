@@ -36,7 +36,8 @@
           "sql": "SELECT setval(pg_get_serial_sequence('table1', 'c2'), MAX(c2), true) FROM table1 HAVING MAX(c2) >= 1;",
           "type": "table.column",
           "operation": "alter",
-          "path": "public.table1.c2"
+          "path": "public.table1.c2",
+          "continuation": true
         },
         {
           "sql": "ALTER TABLE table1 ALTER COLUMN c3 DROP IDENTITY;",
@@ -54,7 +55,8 @@
           "sql": "SELECT setval(pg_get_serial_sequence('table1', 'c3'), MAX(c3), true) FROM table1 HAVING MAX(c3) >= 1;",
           "type": "table.column",
           "operation": "alter",
-          "path": "public.table1.c3"
+          "path": "public.table1.c3",
+          "continuation": true
         }
       ]
     }

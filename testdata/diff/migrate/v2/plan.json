@@ -34,7 +34,8 @@
           "sql": "ALTER TABLE dept_emp VALIDATE CONSTRAINT dept_emp_dept_no_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.dept_emp.dept_emp_dept_no_fkey"
+          "path": "public.dept_emp.dept_emp_dept_no_fkey",
+          "continuation": true
         }
       ]
     },
@@ -60,7 +61,8 @@
           "sql": "ALTER TABLE dept_emp VALIDATE CONSTRAINT dept_emp_emp_no_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.dept_emp.dept_emp_emp_no_fkey"
+          "path": "public.dept_emp.dept_emp_emp_no_fkey",
+          "continuation": true
         }
       ]
     },
@@ -86,7 +88,8 @@
           "sql": "ALTER TABLE dept_manager VALIDATE CONSTRAINT dept_manager_dept_no_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.dept_manager.dept_manager_dept_no_fkey"
+          "path": "public.dept_manager.dept_manager_dept_no_fkey",
+          "continuation": true
         }
       ]
     },
@@ -112,7 +115,8 @@
           "sql": "ALTER TABLE dept_manager VALIDATE CONSTRAINT dept_manager_emp_no_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.dept_manager.dept_manager_emp_no_fkey"
+          "path": "public.dept_manager.dept_manager_emp_no_fkey",
+          "continuation": true
         }
       ]
     },
@@ -132,7 +136,8 @@
           "sql": "ALTER TABLE employee VALIDATE CONSTRAINT employee_gender_check;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.employee.employee_gender_check"
+          "path": "public.employee.employee_gender_check",
+          "continuation": true
         }
       ]
     },
@@ -156,7 +161,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.employee.idx_employee_hire_date"
+          "path": "public.employee.idx_employee_hire_date",
+          "continuation": true
         }
       ]
     },
@@ -182,7 +188,8 @@
           "sql": "ALTER TABLE salary VALIDATE CONSTRAINT salary_emp_no_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.salary.salary_emp_no_fkey"
+          "path": "public.salary.salary_emp_no_fkey",
+          "continuation": true
         }
       ]
     },
@@ -206,7 +213,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.salary.idx_salary_amount"
+          "path": "public.salary.idx_salary_amount",
+          "continuation": true
         }
       ]
     },
@@ -232,7 +240,8 @@
           "sql": "ALTER TABLE title VALIDATE CONSTRAINT title_emp_no_fkey;",
           "type": "table.constraint",
           "operation": "create",
-          "path": "public.title.title_emp_no_fkey"
+          "path": "public.title.title_emp_no_fkey",
+          "continuation": true
         }
       ]
     }

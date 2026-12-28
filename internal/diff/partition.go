@@ -92,6 +92,85 @@ func partitionColumnSource(oldTable, newTable *ir.Table, oldTables, newTables ma
 	return source
 }
 
+// columnAfterPartitionParent returns what a partition's column looks like once
+// the ALTER TABLE statements of the ancestor supplying it (see
+// partitionColumnSource) have reached the partition: they carry the type, and
+// overwrite the DEFAULT, NOT NULL and generation expression they change.
+func columnAfterPartitionParent(column, oldSource, newSource *ir.Column, targetSchema string) *ir.Column {
+	arrived := *column
+	typeChanged := columnTypeChanged(oldSource, newSource, targetSchema)
+	// A type change can drop the old DEFAULT and set it again
+	if columnDefault(oldSource) != columnDefault(newSource) || (typeChanged && columnDefault(oldSource) != "") {
+		arrived.DefaultValue = newSource.DefaultValue
+	}
+	if oldSource.IsNullable != newSource.IsNullable {
+		// A NOT NULL the partition declares itself survives the parent's DROP
+		// NOT NULL (PostgreSQL 18+)
+		if !newSource.IsNullable || !column.IsLocalNotNull {
+			arrived.IsNullable = newSource.IsNullable
+		}
+	}
+	if oldSource.IsGenerated != newSource.IsGenerated || generatedExpr(oldSource) != generatedExpr(newSource) {
+		arrived.IsGenerated = newSource.IsGenerated
+		arrived.GeneratedExpr = newSource.GeneratedExpr
+	}
+	return &arrived
+}
+
+// dropChecksSuppliedByPartitionParent removes the CHECK constraint changes that
+// reach a partition from the ancestors it stays attached to. PostgreSQL rejects
+// adding such a constraint a second time and dropping an inherited one.
+func (td *tableDiff) dropChecksSuppliedByPartitionParent(oldTable, newTable *ir.Table, oldTables, newTables map[string]*ir.Table) {
+	inheritable := func(table *ir.Table, name string) *ir.Constraint {
+		if c := table.Constraints[name]; c != nil && c.Type == ir.ConstraintTypeCheck && !c.NoInherit {
+			return c
+		}
+		return nil
+	}
+	// The change an attached ancestor makes to its CHECK of that name
+	supplied := func(name string) (before, after *ir.Constraint) {
+		oldTable, newTable := oldTable, newTable
+		for oldTable.PartitionOf != "" && !partitionChanged(oldTable, newTable) {
+			parentKey := partitionParentKey(newTable)
+			oldTable, newTable = oldTables[parentKey], newTables[parentKey]
+			if oldTable == nil || newTable == nil || oldTable.IsExternal || newTable.IsExternal {
+				return nil, nil
+			}
+			before, after = inheritable(oldTable, name), inheritable(newTable, name)
+			if before != nil || after != nil {
+				return before, after
+			}
+		}
+		return nil, nil
+	}
+	arrived := func(old, new *ir.Constraint) {
+		td.AfterPartitionParent = true
+		if new.Comment != "" {
+			td.ConstraintCommentChanges = append(td.ConstraintCommentChanges, &ConstraintDiff{Old: old, New: new})
+		}
+	}
+	td.AddedConstraints = slices.DeleteFunc(td.AddedConstraints, func(c *ir.Constraint) bool {
+		before, after := supplied(c.Name)
+		if before != nil || after == nil || after.CheckClause != c.CheckClause {
+			return false
+		}
+		arrived(c, c)
+		return true
+	})
+	td.DroppedConstraints = slices.DeleteFunc(td.DroppedConstraints, func(c *ir.Constraint) bool {
+		before, _ := supplied(c.Name)
+		return before != nil
+	})
+	td.ModifiedConstraints = slices.DeleteFunc(td.ModifiedConstraints, func(cd *ConstraintDiff) bool {
+		before, after := supplied(cd.New.Name)
+		if before == nil || after == nil || after.CheckClause != cd.New.CheckClause {
+			return false
+		}
+		arrived(cd.Old, cd.New)
+		return true
+	})
+}
+
 // diffPartition records a changed partition parent or bound on the diff.
 func diffPartition(diff *tableDiff, oldTable, newTable *ir.Table) {
 	if !partitionChanged(oldTable, newTable) {
@@ -300,7 +379,7 @@ func (td *tableDiff) partitionContext(operation DiffOperation) *diffContext {
 	return &diffContext{
 		Type:                DiffTypeTablePartition,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", td.Table.Schema, td.Table.Name),
+		Path:                Path(td.Table.Schema, td.Table.Name),
 		Source:              td.Table,
 		CanRunInTransaction: true,
 	}

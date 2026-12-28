@@ -9,7 +9,7 @@
     {
       "steps": [
         {
-          "sql": "CREATE OR REPLACE PROCEDURE example_procedure(\n    IN input_value integer,\n    OUT output_value integer\n)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n    RAISE NOTICE 'Input value is: %', input_value;\n    output_value := input_value + 1;\nEND;\n$$;",
+          "sql": "CREATE OR REPLACE PROCEDURE example_procedure(\n    IN input_value integer,\n    OUT output_value integer\n)\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path = public, pg_temp\nSET work_mem = '4MB'\nAS $$\nBEGIN\n    RAISE NOTICE 'Input value is: %', input_value;\n    output_value := input_value + 1;\nEND;\n$$;",
           "type": "procedure",
           "operation": "create",
           "path": "public.example_procedure"

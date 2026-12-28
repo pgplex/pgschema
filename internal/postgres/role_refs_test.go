@@ -17,6 +17,12 @@ func TestExtractReferencedRoles(t *testing.T) {
 			want: []string{"app_user"},
 		},
 		{
+			name: "names with letters outside ASCII",
+			sql: `GRANT SELECT ON users TO léon, Éon;
+			      /* a /* b */ GRANT SELECT ON users TO commented; */ GRANT SELECT ON users TO reader;`,
+			want: []string{"léon", "Éon", "reader"},
+		},
+		{
 			name: "multiple grantees and column grant",
 			sql: `GRANT SELECT ON users TO reader, writer;
 			      GRANT UPDATE (email, to_date) ON TABLE users TO editor;`,

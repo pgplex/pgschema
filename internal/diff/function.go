@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,7 +24,7 @@ func generateCreateFunctionsSQL(functions []*ir.Function, targetSchema string, c
 		context := &diffContext{
 			Type:                DiffTypeFunction,
 			Operation:           DiffOperationCreate,
-			Path:                fmt.Sprintf("%s.%s", function.Schema, function.Name),
+			Path:                Path(function.Schema, function.Name),
 			Source:              function,
 			CanRunInTransaction: true,
 		}
@@ -67,7 +68,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 				context := &diffContext{
 					Type:                DiffTypeFunction,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Path:                Path(newFunc.Schema, newFunc.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -90,7 +91,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 				context := &diffContext{
 					Type:                DiffTypeFunction,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Path:                Path(newFunc.Schema, newFunc.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -111,7 +112,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 				context := &diffContext{
 					Type:                DiffTypeFunction,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Path:                Path(newFunc.Schema, newFunc.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -132,7 +133,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 				context := &diffContext{
 					Type:                DiffTypeFunction,
 					Operation:           DiffOperationAlter,
-					Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+					Path:                Path(newFunc.Schema, newFunc.Name),
 					Source:              diff,
 					CanRunInTransaction: true,
 				}
@@ -147,13 +148,13 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 			// Return type, OUT parameters, or parameter names changed - must DROP then CREATE
 			// PostgreSQL does not allow CREATE OR REPLACE to change these.
 			// See https://github.com/pgplex/pgschema/issues/326
-			dropSQL := generateDropFunctionSQL(oldFunc, targetSchema)
+			dropSQL := generateDropFunctionSQL(oldFunc, targetSchema, collector.shadowedFunctions)
 			createSQL := generateFunctionSQL(newFunc, targetSchema, collector.qualifySchema, collector.shadowedTypes)
 
 			alterContext := &diffContext{
 				Type:                DiffTypeFunction,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+				Path:                Path(newFunc.Schema, newFunc.Name),
 				Source:              diff,
 				CanRunInTransaction: true,
 			}
@@ -177,7 +178,7 @@ func generateModifyFunctionsSQL(diffs []*functionDiff, targetSchema string, coll
 			context := &diffContext{
 				Type:                DiffTypeFunction,
 				Operation:           DiffOperationAlter,
-				Path:                fmt.Sprintf("%s.%s", newFunc.Schema, newFunc.Name),
+				Path:                Path(newFunc.Schema, newFunc.Name),
 				Source:              diff,
 				CanRunInTransaction: true,
 			}
@@ -198,13 +199,13 @@ func generateDropFunctionsSQL(functions []*ir.Function, targetSchema string, col
 	sortedFunctions := reverseSlice(topologicallySortFunctions(functions))
 
 	for _, function := range sortedFunctions {
-		sql := generateDropFunctionSQL(function, targetSchema)
+		sql := generateDropFunctionSQL(function, targetSchema, collector.shadowedFunctions)
 
 		// Create context for this statement
 		context := &diffContext{
 			Type:                DiffTypeFunction,
 			Operation:           DiffOperationDrop,
-			Path:                fmt.Sprintf("%s.%s", function.Schema, function.Name),
+			Path:                Path(function.Schema, function.Name),
 			Source:              function,
 			CanRunInTransaction: true,
 		}
@@ -232,9 +233,11 @@ func functionPrivilegeObjectName(fn *ir.Function) string {
 	return fn.Name + "(" + fn.IdentityArguments + ")"
 }
 
-// generateDropFunctionSQL generates a DROP FUNCTION IF EXISTS statement
-func generateDropFunctionSQL(function *ir.Function, targetSchema string) string {
-	functionName := qualifyEntityName(function.Schema, function.Name, targetSchema)
+// generateDropFunctionSQL generates a DROP FUNCTION IF EXISTS statement. The
+// name keeps its schema when a pg_catalog function shadows it: the bare name
+// would resolve to the built-in (issue #790).
+func generateDropFunctionSQL(function *ir.Function, targetSchema string, shadowedFunctions map[string]bool) string {
+	functionName := qualifyEntityNameMode(function.Schema, function.Name, targetSchema, shadowedFunctions[function.Name])
 	argsList := function.GetArguments()
 	if argsList != "" {
 		return fmt.Sprintf("DROP FUNCTION IF EXISTS %s(%s);", functionName, argsList)
@@ -315,40 +318,7 @@ func generateFunctionSQL(function *ir.Function, targetSchema string, qualifySche
 		stmt.WriteString(fmt.Sprintf("\nROWS %s", function.Rows))
 	}
 
-	// Add SET clauses from pg_proc.proconfig.
-	// Each entry is a raw "key=value" pair (e.g., "search_path=public", "TimeZone=UTC").
-	// Render them in sorted order for deterministic output.
-	if len(function.SetConfig) > 0 {
-		sorted := make([]string, len(function.SetConfig))
-		copy(sorted, function.SetConfig)
-		sort.Strings(sorted)
-		for _, cfg := range sorted {
-			// Split on first '=' to separate key from value
-			eqIdx := strings.Index(cfg, "=")
-			if eqIdx < 0 {
-				continue
-			}
-			key := cfg[:eqIdx]
-			value := cfg[eqIdx+1:]
-
-			// search_path is a list of identifiers. PostgreSQL stores empty entries
-			// as "", which must be rendered as SQL string literals instead.
-			if key == "search_path" {
-				entries := splitTopLevelCommas(value)
-				for i, entry := range entries {
-					if strings.TrimSpace(entry) == `""` {
-						entries[i] = strings.Replace(entry, `""`, "''", 1)
-					}
-				}
-				stmt.WriteString(fmt.Sprintf("\nSET search_path = %s", strings.Join(entries, ",")))
-			} else {
-				// Non-search_path settings are string literals: the proconfig
-				// array stores values without quotes, but valid migration SQL
-				// requires them (e.g. SET DateStyle = 'ISO, MDY').
-				stmt.WriteString(fmt.Sprintf("\nSET %s = %s", key, quoteString(value)))
-			}
-		}
-	}
+	writeSetConfig(&stmt, function.SetConfig)
 
 	// Add the function body
 	if function.Definition != "" {
@@ -712,11 +682,42 @@ func generateFunctionComment(
 	context := &diffContext{
 		Type:                diffType,
 		Operation:           operation,
-		Path:                fmt.Sprintf("%s.%s", function.Schema, function.Name),
+		Path:                Path(function.Schema, function.Name),
 		Source:              function,
 		CanRunInTransaction: true,
 	}
 	collector.collect(context, sql)
+}
+
+// writeSetConfig renders pg_proc.proconfig for functions and procedures in a
+// stable order without changing the inspected settings.
+func writeSetConfig(stmt *strings.Builder, config []string) {
+	sorted := slices.Clone(config)
+	sort.Strings(sorted)
+	for _, cfg := range sorted {
+		// Split on first '=' to separate key from value
+		key, value, ok := strings.Cut(cfg, "=")
+		if !ok {
+			continue
+		}
+
+		// search_path is a list of identifiers. PostgreSQL stores empty entries
+		// as "", which must be rendered as SQL string literals instead.
+		if key == "search_path" {
+			entries := splitTopLevelCommas(value)
+			for i, entry := range entries {
+				if strings.TrimSpace(entry) == `""` {
+					entries[i] = strings.Replace(entry, `""`, "''", 1)
+				}
+			}
+			stmt.WriteString(fmt.Sprintf("\nSET search_path = %s", strings.Join(entries, ",")))
+		} else {
+			// Non-search_path settings are string literals: the proconfig
+			// array stores values without quotes, but valid migration SQL
+			// requires them (e.g. SET DateStyle = 'ISO, MDY').
+			stmt.WriteString(fmt.Sprintf("\nSET %s = %s", key, quoteString(value)))
+		}
+	}
 }
 
 // setConfigEqual compares two SetConfig slices for equality.

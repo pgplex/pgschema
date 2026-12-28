@@ -168,7 +168,8 @@
           "sql": "CREATE OR REPLACE FUNCTION item_scale(\n    f integer\n)\nRETURNS bigint\nLANGUAGE sql\nIMMUTABLE\nAS $$\nSELECT f::bigint;\n$$;",
           "type": "function",
           "operation": "alter",
-          "path": "public.item_scale"
+          "path": "public.item_scale",
+          "continuation": true
         },
         {
           "sql": "DROP VIEW IF EXISTS item_ids RESTRICT;",
@@ -186,7 +187,8 @@
           "sql": "CREATE OR REPLACE VIEW item_view AS\n SELECT id,\n    due\n   FROM items;",
           "type": "view",
           "operation": "alter",
-          "path": "public.item_view"
+          "path": "public.item_view",
+          "continuation": true
         },
         {
           "sql": "CREATE OR REPLACE VIEW item_ids AS\n SELECT id\n   FROM item_view;",

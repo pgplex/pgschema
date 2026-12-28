@@ -189,7 +189,7 @@ When using File Mode (`--file`), the apply command generates a plan internally u
 
   A file named with `--config` must exist, and it replaces the default file rather than merging with it.
 
-  With `--plan`, pass the same `--config` the plan was generated with. The [schema fingerprint](#schema-fingerprint-validation) covers only objects that are not ignored, so different ignore rules can fail the check.
+  With `--plan`, pass the same `--config` the plan was generated with. The [schema fingerprint](#schema-fingerprint-validation) covers only objects that are not ignored, covers owners only when [`[schema] owner` or `[database] owner`](/cli/owner) is set (the latter also covers the database name), and covers roles only when [`[cluster]`](/cli/roles) declares them, so different settings can fail the check.
 </ParamField>
 
 ## Ignoring Objects

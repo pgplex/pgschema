@@ -185,12 +185,6 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 			content: "[ingore]\nviews = [\"batch_stack_v\"]\n",
 			wantKey: "ingore",
 		},
-		{
-			// A .pgschemaignore renamed to pgschema.toml without rewriting it.
-			name:    "legacy top-level section",
-			content: "[views]\npatterns = [\"batch_stack_v\"]\n",
-			wantKey: "views",
-		},
 	}
 
 	for _, tt := range tests {
@@ -209,9 +203,31 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 	}
 }
 
-// A .pgschemaignore renamed to pgschema.toml with only the section headers
-// prefixed must fail rather than load with nothing ignored.
-func TestLoadConfig_LegacyNestedSection(t *testing.T) {
+// The opt-in that table storage parameters shipped behind is gone. A leftover
+// key must say so, whatever its value: with false, the next plan would start
+// to RESET settings without a word.
+func TestLoadConfig_RemovedStorageParametersKey(t *testing.T) {
+	for _, value := range []string{"true", "false"} {
+		t.Run(value, func(t *testing.T) {
+			config, err := LoadConfig(writeConfig(t, "manage_table_storage_parameters = "+value+"\n"))
+			if err == nil {
+				t.Fatal("LoadConfig() should return error for the removed key")
+			}
+			for _, want := range []string{"manage_table_storage_parameters", "no longer supported", "pgschema dump"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should mention %q", err.Error(), want)
+				}
+			}
+			if config != nil {
+				t.Error("LoadConfig() should return nil config for the removed key")
+			}
+		})
+	}
+}
+
+// An object type written as a section instead of a list of patterns must fail
+// rather than load with nothing ignored.
+func TestLoadConfig_NestedSection(t *testing.T) {
 	path := writeConfig(t, "[ignore.views]\npatterns = [\"batch_stack_v\"]\n")
 
 	config, err := LoadConfig(path)
@@ -223,71 +239,9 @@ func TestLoadConfig_LegacyNestedSection(t *testing.T) {
 	}
 }
 
-// A leftover .pgschemaignore must stop the command: skipping it silently would
-// turn every previously ignored object into a planned change.
-func TestLoadConfig_LegacyIgnoreFile(t *testing.T) {
-	tests := []struct {
-		name       string
-		withConfig bool
-	}{
-		{name: "legacy file only"},
-		{name: "legacy file next to pgschema.toml", withConfig: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			legacyPath := filepath.Join(dir, ".pgschemaignore")
-			if err := os.WriteFile(legacyPath, []byte("[tables]\npatterns = [\"temp_*\"]\n"), 0644); err != nil {
-				t.Fatalf("Failed to write test file: %v", err)
-			}
-			configPath := filepath.Join(dir, ConfigFileName)
-			if tt.withConfig {
-				if err := os.WriteFile(configPath, []byte("[ignore]\ntables = [\"temp_*\"]\n"), 0644); err != nil {
-					t.Fatalf("Failed to write test file: %v", err)
-				}
-			}
-
-			config, err := LoadConfig(configPath)
-			if err == nil {
-				t.Fatal("LoadConfig() should return error when .pgschemaignore exists")
-			}
-			for _, want := range []string{legacyPath, "no longer supported as of pgschema 2.0.0", "[ignore]", ConfigFileName} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error %q should mention %q", err.Error(), want)
-				}
-			}
-			if config != nil {
-				t.Error("LoadConfig() should return nil config when .pgschemaignore exists")
-			}
-		})
-	}
-}
-
-// The guard looks at the .pgschemaignore entry itself, so a symlink whose
-// target is missing still counts as a leftover file.
-func TestLoadConfig_LegacyIgnoreFileDanglingSymlink(t *testing.T) {
-	dir := t.TempDir()
-	legacyPath := filepath.Join(dir, ".pgschemaignore")
-	if err := os.Symlink(filepath.Join(dir, "missing"), legacyPath); err != nil {
-		t.Skipf("symlinks not supported: %v", err)
-	}
-
-	config, err := LoadConfig(filepath.Join(dir, ConfigFileName))
-	if err == nil {
-		t.Fatal("LoadConfig() should return error for a dangling .pgschemaignore symlink")
-	}
-	if !strings.Contains(err.Error(), "no longer supported") {
-		t.Errorf("error %q should be the migration error", err.Error())
-	}
-	if config != nil {
-		t.Error("LoadConfig() should return nil config for a dangling .pgschemaignore symlink")
-	}
-}
-
-// A failure to look up .pgschemaignore other than "not found" must not be read
-// as "no legacy file": the command would then run without the ignore rules.
-func TestLoadConfig_LegacyIgnoreFileLookupError(t *testing.T) {
+// A failure to look up the config file other than "not found" must not be read
+// as "no config": the command would then run without the ignore rules.
+func TestLoadConfig_LookupError(t *testing.T) {
 	// A regular file where the directory should be makes the lookup fail with
 	// ENOTDIR on every platform, without depending on permissions.
 	notDir := filepath.Join(t.TempDir(), "file")
@@ -297,13 +251,13 @@ func TestLoadConfig_LegacyIgnoreFileLookupError(t *testing.T) {
 
 	config, err := LoadConfig(filepath.Join(notDir, ConfigFileName))
 	if err == nil {
-		t.Fatal("LoadConfig() should return error when the .pgschemaignore lookup fails")
+		t.Fatal("LoadConfig() should return error when the config lookup fails")
 	}
-	if !strings.Contains(err.Error(), ".pgschemaignore") {
-		t.Errorf("error %q should mention .pgschemaignore", err.Error())
+	if !strings.Contains(err.Error(), ConfigFileName) {
+		t.Errorf("error %q should mention %s", err.Error(), ConfigFileName)
 	}
 	if config != nil {
-		t.Error("LoadConfig() should return nil config when the .pgschemaignore lookup fails")
+		t.Error("LoadConfig() should return nil config when the config lookup fails")
 	}
 }
 
@@ -399,48 +353,191 @@ func TestConfigFileFromFlag(t *testing.T) {
 	}
 }
 
-// The .pgschemaignore check must look in the directory the OS reads the config
-// from. Cleaning "link/.." lexically would check the wrong one.
-func TestLoadConfig_LegacyIgnoreFileThroughSymlink(t *testing.T) {
-	t.Chdir(t.TempDir())
-	if err := os.MkdirAll(filepath.Join("conf", "subdir"), 0755); err != nil {
-		t.Fatalf("Failed to create test directory: %v", err)
+func TestLoadConfig_SchemaOwner(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, "[schema]\nowner = \"app_owner\"\n\n[ignore]\ntables = [\"temp_*\"]\n"))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
 	}
-	if err := os.Symlink(filepath.Join("conf", "subdir"), "link"); err != nil {
-		t.Skipf("symlinks not supported: %v", err)
+	if got := config.SchemaOwner(); got != "app_owner" {
+		t.Errorf("SchemaOwner() = %q, want %q", got, "app_owner")
 	}
-	for _, name := range []string{"fungi.toml", ".pgschemaignore"} {
-		if err := os.WriteFile(filepath.Join("conf", name), nil, 0644); err != nil {
-			t.Fatalf("Failed to write test file: %v", err)
-		}
+	if config.Ignore == nil || len(config.Ignore.Tables) != 1 {
+		t.Errorf("[ignore] next to [schema] was not loaded: %+v", config.Ignore)
 	}
 
-	// Not filepath.Join, which would clean the path.
-	_, err := LoadConfig("link/../fungi.toml")
-	if err == nil {
-		t.Fatal("LoadConfig() should return error for the .pgschemaignore next to the config")
-	}
-	if !strings.Contains(err.Error(), "no longer supported") {
-		t.Errorf("error %q should be the migration error", err.Error())
+	// No [schema] table, or one without owner, leaves ownership unmanaged.
+	for _, content := range []string{"", "[schema]\n", "[ignore]\ntables = [\"temp_*\"]\n"} {
+		config, err := LoadConfig(writeConfig(t, content))
+		if err != nil {
+			t.Fatalf("LoadConfig(%q) error = %v", content, err)
+		}
+		if got := config.SchemaOwner(); got != "" {
+			t.Errorf("SchemaOwner() for %q = %q, want empty", content, got)
+		}
 	}
 }
 
-// The migration hint must name the selected config: rules moved to pgschema.toml
-// would not be read by a command run with --config.
-func TestLoadConfig_LegacyIgnoreFileHintNamesConfig(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "fungi.toml")
-	for _, name := range []string{path, filepath.Join(dir, ".pgschemaignore")} {
-		if err := os.WriteFile(name, nil, 0644); err != nil {
-			t.Fatalf("Failed to write test file: %v", err)
-		}
+func TestLoadConfig_SchemaOwnerInvalid(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{name: "empty owner", content: "[schema]\nowner = \"\"\n", want: "schema.owner"},
+		{name: "empty database owner", content: "[database]\nowner = \"\"\n", want: "database.owner"},
+		{name: "misspelt database key", content: "[database]\nowenr = \"app_owner\"\n", want: "database.owenr"},
+		{name: "misspelt key", content: "[schema]\nowenr = \"app_owner\"\n", want: "schema.owenr"},
+		{name: "owner at the top level", content: "owner = \"app_owner\"\n", want: "owner"},
+		{name: "owner of the wrong type", content: "[schema]\nowner = [\"app_owner\"]\n", want: "owner"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, err := LoadConfig(writeConfig(t, tt.content))
+			if err == nil {
+				t.Fatalf("LoadConfig() should fail, got %+v", config)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q should mention %q", err.Error(), tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfig_Cluster(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, `
+[cluster.roles.app_owner]
+members = ["deploy_bot"]
+
+[cluster.roles.app_runtime]
+members = ["app_login"]
+
+[cluster.roles.app_reporting]
+login = true
+connection_limit = 5
+member_of = ["pg_read_all_data", "app_runtime"]
+
+[cluster.roles.app_legacy]
+state = "absent"
+
+[cluster.roles."Mixed.Case"]
+inherit = false
+
+[schema]
+owner = "app_owner"
+`))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	cluster := config.Cluster
+	if got := strings.Join(cluster.RoleNames(), ","); got != "Mixed.Case,app_legacy,app_owner,app_reporting,app_runtime" {
+		t.Errorf("RoleNames() = %s", got)
+	}
+	// An empty key list is still a section: the role exists.
+	if !cluster.Creates("app_owner") || cluster.Creates("deploy_bot") || cluster.Creates("app_legacy") {
+		t.Errorf("Creates() is true for exactly the roles declared present")
+	}
+	if !cluster.Retires("app_legacy") || cluster.Retires("app_owner") {
+		t.Errorf("Retires() is true for exactly the roles declared absent")
+	}
+	reporting := cluster.Roles["app_reporting"]
+	if reporting.Login == nil || !*reporting.Login || reporting.ConnectionLimit == nil || *reporting.ConnectionLimit != 5 {
+		t.Errorf("app_reporting = %+v, want login and connection_limit 5", reporting)
+	}
+	if reporting.Superuser != nil || reporting.Inherit != nil {
+		t.Errorf("a key that is not written stays unset, got %+v", reporting)
+	}
+	if inherit := cluster.Roles["Mixed.Case"].Inherit; inherit == nil || *inherit {
+		t.Errorf("a key written as false is set to false")
+	}
+	var pairs []string
+	for _, pair := range cluster.Memberships() {
+		pairs = append(pairs, pair.Member+"->"+pair.Role)
+	}
+	want := "deploy_bot->app_owner,app_login->app_runtime,app_reporting->app_runtime,app_reporting->pg_read_all_data"
+	if got := strings.Join(pairs, ","); got != want {
+		t.Errorf("Memberships() = %s, want %s", got, want)
 	}
 
-	_, err := LoadConfig(path)
-	if err == nil {
-		t.Fatal("LoadConfig() should return error when .pgschemaignore exists")
+	// Without the table, roles are not managed.
+	plain, err := LoadConfig(writeConfig(t, "[ignore]\ntables = [\"temp_*\"]\n"))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
 	}
-	if !strings.Contains(err.Error(), "[ignore] table of "+path) {
-		t.Errorf("error %q should point to %q", err.Error(), path)
+	if plain.Cluster != nil || plain.Cluster.Creates("app_owner") || len(plain.Cluster.Memberships()) != 0 {
+		t.Errorf("Cluster = %+v, want nil", plain.Cluster)
+	}
+}
+
+// A membership declared from both sides is one membership.
+func TestLoadConfig_ClusterMembershipDeclaredTwice(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, `
+[cluster.roles.team]
+members = ["bob", "bob"]
+
+[cluster.roles.bob]
+member_of = ["team"]
+`))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if pairs := config.Cluster.Memberships(); len(pairs) != 1 || pairs[0].Role != "team" || pairs[0].Member != "bob" {
+		t.Errorf("Memberships() = %+v, want bob in team once", pairs)
+	}
+}
+
+func TestLoadConfig_ClusterInvalid(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{name: "unknown state", content: "[cluster.roles.app]\nstate = \"gone\"\n", want: `state is "gone"`},
+		{name: "absent with an attribute", content: "[cluster.roles.app]\nstate = \"absent\"\nlogin = false\n", want: "cannot have other keys"},
+		{name: "absent with members", content: "[cluster.roles.app]\nstate = \"absent\"\nmembers = []\n", want: "cannot have other keys"},
+		{name: "reserved name", content: "[cluster.roles.pg_monitor]\n", want: `"pg_"`},
+		{name: "reserved name declared absent", content: "[cluster.roles.pg_monitor]\nstate = \"absent\"\n", want: `"pg_"`},
+		{name: "member being retired", content: "[cluster.roles.app]\nmembers = [\"old\"]\n[cluster.roles.old]\nstate = \"absent\"\n", want: "cluster.roles.old declares absent"},
+		{name: "member of a role being retired", content: "[cluster.roles.app]\nmember_of = [\"old\"]\n[cluster.roles.old]\nstate = \"absent\"\n", want: "cluster.roles.old declares absent"},
+		{name: "database owner being retired", content: "[database]\nowner = \"old\"\n[cluster.roles.old]\nstate = \"absent\"\n", want: "database.owner names old"},
+		{name: "owner being retired", content: "[schema]\nowner = \"old\"\n[cluster.roles.old]\nstate = \"absent\"\n", want: "schema.owner names old"},
+		{name: "member of itself", content: "[cluster.roles.app]\nmembers = [\"app\"]\n", want: "names the role itself"},
+		{name: "empty member", content: "[cluster.roles.app]\nmember_of = [\"\"]\n", want: "empty role name"},
+		{name: "connection limit below -1", content: "[cluster.roles.app]\nconnection_limit = -2\n", want: "connection_limit is -2"},
+		{name: "password", content: "[cluster.roles.app]\npassword = \"secret\"\n", want: "cluster.roles.app.password"},
+		{name: "misspelt key", content: "[cluster.roles.app]\nlogn = true\n", want: "cluster.roles.app.logn"},
+		{name: "attribute of the wrong type", content: "[cluster.roles.app]\nlogin = \"yes\"\n", want: "login"},
+		{name: "role outside roles", content: "[cluster.app]\nlogin = true\n", want: "cluster.app"},
+		{name: "database default privileges", content: "[database.default_privileges]\n", want: "database.default_privileges"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, err := LoadConfig(writeConfig(t, tt.content))
+			if err == nil {
+				t.Fatalf("LoadConfig() should fail, got %+v", config)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q should mention %q", err.Error(), tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfig_DatabaseOwner(t *testing.T) {
+	tests := []struct{ name, content, database, schema string }{
+		{name: "set", content: "[database]\nowner = \"db_owner\"\n", database: "db_owner"},
+		{name: "beside the schema owner", content: "[database]\nowner = \"db_owner\"\n[schema]\nowner = \"app_owner\"\n", database: "db_owner", schema: "app_owner"},
+		{name: "empty table", content: "[database]\n"},
+		{name: "no table", content: "[schema]\nowner = \"app_owner\"\n", schema: "app_owner"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, err := LoadConfig(writeConfig(t, tt.content))
+			if err != nil {
+				t.Fatalf("LoadConfig() error = %v", err)
+			}
+			if config.DatabaseOwner() != tt.database || config.SchemaOwner() != tt.schema {
+				t.Errorf("owners = %q, %q, want %q, %q", config.DatabaseOwner(), config.SchemaOwner(), tt.database, tt.schema)
+			}
+		})
 	}
 }

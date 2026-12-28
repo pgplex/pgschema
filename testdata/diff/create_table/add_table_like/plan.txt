@@ -6,7 +6,7 @@ Summary by type:
 Tables:
   + products
   + users
-    + users (column.comment)
+    + created_at (column.comment)
     + users_created_at_idx (index)
 
 SQL to be executed:

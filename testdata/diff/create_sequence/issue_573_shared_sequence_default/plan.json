@@ -108,13 +108,15 @@
           "sql": "ALTER SEQUENCE legacy_code_custom_seq OWNED BY legacy.code;",
           "type": "sequence",
           "operation": "create",
-          "path": "public.legacy_code_custom_seq"
+          "path": "public.legacy_code_custom_seq",
+          "continuation": true
         },
         {
           "sql": "ALTER SEQUENCE widget_custom_seq OWNED BY widget.id;",
           "type": "sequence",
           "operation": "create",
-          "path": "public.widget_custom_seq"
+          "path": "public.widget_custom_seq",
+          "continuation": true
         },
         {
           "sql": "ALTER SEQUENCE adopt_id_seq OWNED BY adopt.id;",

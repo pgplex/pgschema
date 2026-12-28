@@ -18,7 +18,8 @@
           "sql": "CREATE OR REPLACE FUNCTION somefunction(\n    new_name text\n)\nRETURNS text\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT new_name;\n$$;",
           "type": "function",
           "operation": "alter",
-          "path": "public.somefunction"
+          "path": "public.somefunction",
+          "continuation": true
         }
       ]
     }
