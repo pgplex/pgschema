@@ -1660,6 +1660,34 @@ func splitParameterString(signature string) []string {
 	return params
 }
 
+// multiWordTypeNames are the type names PostgreSQL prints as several words in
+// an argument list (format_type without a type modifier).
+var multiWordTypeNames = map[string]bool{
+	"bit varying":                 true,
+	"character varying":           true,
+	"double precision":            true,
+	"time with time zone":         true,
+	"time without time zone":      true,
+	"timestamp with time zone":    true,
+	"timestamp without time zone": true,
+}
+
+// isMultiWordTypeName reports whether text, a parameter without its mode and
+// default, is one of those types and nothing else, so the parameter has no
+// name. An array of the type counts.
+//
+// The first word cannot be a parameter name instead. PostgreSQL prints a name
+// that is a keyword of a type (bit, character, time, timestamp) in double
+// quotes, and what follows "double" would have to be a type called precision,
+// which it prints quoted for the same reason.
+func isMultiWordTypeName(text string) bool {
+	text = strings.ToLower(text)
+	for strings.HasSuffix(text, "[]") {
+		text = strings.TrimSuffix(text, "[]")
+	}
+	return multiWordTypeNames[text]
+}
+
 // parseParametersFromSignature parses function signature string into Parameter structs
 // Example signature: "order_id integer, discount_percent numeric DEFAULT 0"
 // Or with modes: "IN order_id integer, OUT result integer"
@@ -1709,7 +1737,10 @@ func (i *Inspector) parseParametersFromSignature(signature string, routineSchema
 
 		// Parse name and type from remaining parts
 		remainingParts := parts[startIdx:]
-		if len(remainingParts) >= 2 {
+		if isMultiWordTypeName(strings.Join(remainingParts, " ")) {
+			// Only type, no name: the words are all of one type
+			param.DataType = strings.Join(remainingParts, " ")
+		} else if len(remainingParts) >= 2 {
 			param.Name = remainingParts[0]
 			param.DataType = strings.Join(remainingParts[1:], " ")
 		} else if len(remainingParts) == 1 {
