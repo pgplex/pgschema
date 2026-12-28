@@ -44,12 +44,12 @@ func (d *ddlDiff) splitDataColumnChanges(targetSchema string) ([]Diff, bool) {
 			}
 			requireValue := !col.IsNullable && (cd.Old.IsNullable || cd.Old.InvalidNotNullConstraint != "") &&
 				slices.ContainsFunc(old.Rows, func(row *ir.Row) bool { return row.Values[idx] == nil })
-			narrow := !cd.Inherited && narrowsDataColumn(cd.Old, col)
+			interim := *col
+			narrow := !cd.Inherited && prepareBackfillType(cd.Old, &interim)
 			if !requireValue && !narrow {
 				continue
 			}
 
-			interim := *col
 			if requireValue {
 				interim.IsNullable = cd.Old.IsNullable
 				interim.InvalidNotNullConstraint = cd.Old.InvalidNotNullConstraint
@@ -57,10 +57,6 @@ func (d *ddlDiff) splitDataColumnChanges(targetSchema string) ([]Diff, bool) {
 				interim.Identity = cd.Old.Identity
 			}
 			if narrow {
-				interim.DataType = cd.Old.DataType
-				interim.MaxLength = cd.Old.MaxLength
-				interim.Precision = cd.Old.Precision
-				interim.Scale = cd.Old.Scale
 				narrowedColumns[col.Name] = true
 			}
 			before, finish := *cd, *cd
@@ -88,30 +84,51 @@ func (d *ddlDiff) splitDataColumnChanges(targetSchema string) ([]Diff, bool) {
 	return after.diffs, false
 }
 
-// Move a conversion past the writes only when every desired value fits the
-// old type without rounding or truncation. In particular, increasing the
-// scale of a numeric column needs the new type before the first write.
-func narrowsDataColumn(old, new *ir.Column) bool {
-	switch new.DataType {
+// prepareBackfillType starts with the desired column and adjusts its type
+// to hold both current and desired values. It reports whether an ALTER TYPE
+// is still needed after the writes.
+func prepareBackfillType(old, interim *ir.Column) bool {
+	var narrow bool
+	switch interim.DataType {
 	case "numeric", "decimal":
-		if old.DataType != new.DataType || new.Precision == nil {
+		if old.DataType != interim.DataType || interim.Precision == nil {
 			return false
 		}
-		if old.Precision == nil {
-			return true
+		narrow = true
+		if old.Precision != nil {
+			scale := func(col *ir.Column) int {
+				if col.Scale == nil {
+					return 0 // numeric(p) means numeric(p, 0)
+				}
+				return *col.Scale
+			}
+			oldScale, newScale := scale(old), scale(interim)
+			oldDigits, newDigits := *old.Precision-oldScale, *interim.Precision-newScale
+			if newScale >= oldScale && newDigits >= oldDigits {
+				return false
+			}
+			if newScale > oldScale || newDigits > oldDigits {
+				// One limit shrinks while the other grows. Either constrained
+				// type could overflow or round values during the backfill.
+				interim.Precision, interim.Scale = nil, nil
+				return true
+			}
 		}
-		if old.Scale == nil || new.Scale == nil {
-			return false
-		}
-		return *new.Scale <= *old.Scale && *new.Precision-*new.Scale <= *old.Precision-*old.Scale &&
-			(*new.Precision != *old.Precision || *new.Scale != *old.Scale)
 	case "varchar", "character varying":
-		return new.MaxLength != nil && (old.DataType == "text" || (old.DataType == new.DataType &&
-			(old.MaxLength == nil || *old.MaxLength > *new.MaxLength)))
+		narrow = interim.MaxLength != nil && (old.DataType == "text" || (old.DataType == interim.DataType &&
+			(old.MaxLength == nil || *old.MaxLength > *interim.MaxLength)))
 	case "integer":
-		return old.DataType == "bigint"
+		narrow = old.DataType == "bigint"
 	case "smallint":
-		return old.DataType == "bigint" || old.DataType == "integer"
+		narrow = old.DataType == "bigint" || old.DataType == "integer"
 	}
-	return false
+	if !narrow {
+		return false
+	}
+	// Pure narrowing can wait until the original values are replaced.
+	interim.DataType = old.DataType
+	interim.MaxLength = old.MaxLength
+	interim.Precision = old.Precision
+	interim.Scale = old.Scale
+	return true
 }
