@@ -368,7 +368,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 
 	// Apply desired state SQL to the provider (embedded postgres or external database)
-	if err := provider.ApplySchema(ctx, config.Schema, desiredState); err != nil {
+	if err := provider.ApplySchema(ctx, config.Schema, desiredState, ""); err != nil {
 		return nil, fmt.Errorf("failed to apply desired state: %w", err)
 	}
 

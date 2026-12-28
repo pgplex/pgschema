@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pgplex/pgschema/cmd/util"
 )
 
 // DesiredStateProvider is an interface that abstracts the desired state database provider.
@@ -32,7 +33,11 @@ type DesiredStateProvider interface {
 	// ApplySchema applies the desired state SQL to a schema.
 	// For embedded postgres: resets the schema (drop/recreate)
 	// For external database: creates temporary schema with timestamp suffix
-	ApplySchema(ctx context.Context, schema string, sql string) error
+	//
+	// Supply ir.DataLoadSettings to load managed rows. This pins the session
+	// settings and directs INSERTs into the temporary schema. An empty string
+	// keeps the usual schema-only load behavior.
+	ApplySchema(ctx context.Context, schema string, sql string, dataSettings string) error
 
 	// Stop performs cleanup.
 	// For embedded postgres: stops instance and removes temp directory
@@ -832,6 +837,75 @@ func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema strin
 		}
 	}
 	return result.String()
+}
+
+// prepareDataLoad runs the row settings on the same connection that will
+// load the schema files. Schema-only plans leave the session and SQL alone.
+func prepareDataLoad(ctx context.Context, conn *sql.Conn, sqlText, schema, tempSchema, settings string) (string, error) {
+	if settings == "" {
+		return sqlText, nil
+	}
+	if _, err := util.ExecContextWithLogging(ctx, conn, settings, "set session settings for desired state"); err != nil {
+		return "", fmt.Errorf("failed to set session settings for desired state: %w", err)
+	}
+	return qualifyInsertTargets(sqlText, schema, tempSchema), nil
+}
+
+// qualifyInsertTargets prevents a missing or late CREATE TABLE from sending
+// rows to a table on the fallback search path. Keep explicit references to
+// other schemas and SQL inside strings or dollar-quoted bodies unchanged.
+func qualifyInsertTargets(sqlText, schema, tempSchema string) string {
+	if tempSchema == "" {
+		return sqlText
+	}
+	// Masking preserves offsets. Comments count as whitespace, and quoted
+	// identifiers remain intact even if they contain INSERT INTO themselves.
+	code := maskNonCode(sqlText)
+	quoted := quoteIdent(tempSchema)
+	var out strings.Builder
+	last := 0
+	for i := 0; i < len(code); {
+		if code[i] == '"' {
+			i = skipQuotedIdentifier(code, i)
+			continue
+		}
+		if !hasKeywordAt(code, i, "insert") {
+			i++
+			continue
+		}
+		i = skipSpace(code, i+len("insert"))
+		if !hasKeywordAt(code, i, "into") {
+			continue
+		}
+		i = skipSpace(code, i+len("into"))
+		first, end, ok := parseIdent(code, i)
+		if !ok {
+			continue
+		}
+		start := i
+		i = end
+		dot := skipSpace(code, end)
+		if dot < len(code) && code[dot] == '.' {
+			// stripSchemaQualifications handles ordinary schema.table
+			// references. A comment or spaces can separate the names.
+			if first != schema {
+				continue
+			}
+			out.WriteString(sqlText[last:start])
+			out.WriteString(quoted)
+			last = end
+		} else {
+			out.WriteString(sqlText[last:start])
+			out.WriteString(quoted)
+			out.WriteByte('.')
+			last = start
+		}
+	}
+	if last == 0 {
+		return sqlText
+	}
+	out.WriteString(sqlText[last:])
+	return out.String()
 }
 
 // enhanceApplyError extracts the surrounding SQL context from a PostgreSQL error's
