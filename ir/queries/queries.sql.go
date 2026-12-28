@@ -2350,6 +2350,89 @@ func (q *Queries) GetFunctionsForSchema(ctx context.Context, dollar_1 sql.NullSt
 	return items, nil
 }
 
+const getIncomingForeignKeyActions = `-- name: GetIncomingForeignKeyActions :many
+SELECT
+    c.conname AS constraint_name,
+    n.nspname AS from_schema,
+    r.relname AS from_table,
+    t.relname AS to_table,
+    c.confdeltype::pg_catalog.varchar AS delete_action,
+    c.confupdtype::pg_catalog.varchar AS update_action,
+    ARRAY(
+        SELECT a.attname
+        FROM pg_catalog.unnest(c.confkey) WITH ORDINALITY k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+    )::pg_catalog.varchar[] AS to_columns
+FROM pg_catalog.pg_constraint c
+JOIN pg_catalog.pg_class r ON r.oid = c.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace
+JOIN pg_catalog.pg_class t ON t.oid = c.confrelid
+JOIN pg_catalog.pg_namespace tn ON tn.oid = t.relnamespace
+WHERE c.contype = 'f'
+  AND c.conparentid = 0
+  AND tn.nspname = $1::pg_catalog.varchar
+  AND t.relname = ANY($2::pg_catalog.varchar[])
+  AND (c.confdeltype IN ('c', 'n', 'd') OR c.confupdtype IN ('c', 'n', 'd'))
+ORDER BY t.relname, n.nspname, r.relname, c.conname
+`
+
+type GetIncomingForeignKeyActionsParams struct {
+	ToSchema string   `db:"to_schema" json:"to_schema"`
+	ToTables []string `db:"to_tables" json:"to_tables"`
+}
+
+type GetIncomingForeignKeyActionsRow struct {
+	ConstraintName string   `db:"constraint_name" json:"constraint_name"`
+	FromSchema     string   `db:"from_schema" json:"from_schema"`
+	FromTable      string   `db:"from_table" json:"from_table"`
+	ToTable        string   `db:"to_table" json:"to_table"`
+	DeleteAction   string   `db:"delete_action" json:"delete_action"`
+	UpdateAction   string   `db:"update_action" json:"update_action"`
+	ToColumns      []string `db:"to_columns" json:"to_columns"`
+}
+
+// GetIncomingForeignKeyActions retrieves the foreign keys that reference one of
+// the given tables of a schema with an action that changes rows of the
+// referencing table: CASCADE, SET NULL or SET DEFAULT, on delete or on update.
+// The referencing table can be in any schema. A foreign key of a partitioned
+// table has a row for each partition as well (conparentid is set): only the
+// one of the table itself is returned.
+// It runs in the transaction that reads the rows of [data] tables, on the
+// search_path of the user, so every name is qualified: a type called text can
+// come before pg_catalog there. The casts are to varchar, which sqlc knows by
+// its qualified name.
+func (q *Queries) GetIncomingForeignKeyActions(ctx context.Context, arg GetIncomingForeignKeyActionsParams) ([]GetIncomingForeignKeyActionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, getIncomingForeignKeyActions, arg.ToSchema, pq.Array(arg.ToTables))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetIncomingForeignKeyActionsRow
+	for rows.Next() {
+		var i GetIncomingForeignKeyActionsRow
+		if err := rows.Scan(
+			&i.ConstraintName,
+			&i.FromSchema,
+			&i.FromTable,
+			&i.ToTable,
+			&i.DeleteAction,
+			&i.UpdateAction,
+			pq.Array(&i.ToColumns),
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getIndexes = `-- name: GetIndexes :many
 WITH index_base AS (
     SELECT
