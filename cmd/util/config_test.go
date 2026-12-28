@@ -384,6 +384,8 @@ func TestLoadConfig_SchemaOwnerInvalid(t *testing.T) {
 		want    string
 	}{
 		{name: "empty owner", content: "[schema]\nowner = \"\"\n", want: "schema.owner"},
+		{name: "empty database owner", content: "[database]\nowner = \"\"\n", want: "database.owner"},
+		{name: "misspelt database key", content: "[database]\nowenr = \"app_owner\"\n", want: "database.owenr"},
 		{name: "misspelt key", content: "[schema]\nowenr = \"app_owner\"\n", want: "schema.owenr"},
 		{name: "owner at the top level", content: "owner = \"app_owner\"\n", want: "owner"},
 		{name: "owner of the wrong type", content: "[schema]\nowner = [\"app_owner\"]\n", want: "owner"},
@@ -496,6 +498,7 @@ func TestLoadConfig_ClusterInvalid(t *testing.T) {
 		{name: "reserved name declared absent", content: "[cluster.roles.pg_monitor]\nstate = \"absent\"\n", want: `"pg_"`},
 		{name: "member being retired", content: "[cluster.roles.app]\nmembers = [\"old\"]\n[cluster.roles.old]\nstate = \"absent\"\n", want: "cluster.roles.old declares absent"},
 		{name: "member of a role being retired", content: "[cluster.roles.app]\nmember_of = [\"old\"]\n[cluster.roles.old]\nstate = \"absent\"\n", want: "cluster.roles.old declares absent"},
+		{name: "database owner being retired", content: "[database]\nowner = \"old\"\n[cluster.roles.old]\nstate = \"absent\"\n", want: "database.owner names old"},
 		{name: "owner being retired", content: "[schema]\nowner = \"old\"\n[cluster.roles.old]\nstate = \"absent\"\n", want: "schema.owner names old"},
 		{name: "member of itself", content: "[cluster.roles.app]\nmembers = [\"app\"]\n", want: "names the role itself"},
 		{name: "empty member", content: "[cluster.roles.app]\nmember_of = [\"\"]\n", want: "empty role name"},
@@ -504,7 +507,7 @@ func TestLoadConfig_ClusterInvalid(t *testing.T) {
 		{name: "misspelt key", content: "[cluster.roles.app]\nlogn = true\n", want: "cluster.roles.app.logn"},
 		{name: "attribute of the wrong type", content: "[cluster.roles.app]\nlogin = \"yes\"\n", want: "login"},
 		{name: "role outside roles", content: "[cluster.app]\nlogin = true\n", want: "cluster.app"},
-		{name: "database default privileges", content: "[database.default_privileges]\n", want: "database"},
+		{name: "database default privileges", content: "[database.default_privileges]\n", want: "database.default_privileges"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -514,6 +517,26 @@ func TestLoadConfig_ClusterInvalid(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error %q should mention %q", err.Error(), tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfig_DatabaseOwner(t *testing.T) {
+	tests := []struct{ name, content, database, schema string }{
+		{name: "set", content: "[database]\nowner = \"db_owner\"\n", database: "db_owner"},
+		{name: "beside the schema owner", content: "[database]\nowner = \"db_owner\"\n[schema]\nowner = \"app_owner\"\n", database: "db_owner", schema: "app_owner"},
+		{name: "empty table", content: "[database]\n"},
+		{name: "no table", content: "[schema]\nowner = \"app_owner\"\n", schema: "app_owner"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, err := LoadConfig(writeConfig(t, tt.content))
+			if err != nil {
+				t.Fatalf("LoadConfig() error = %v", err)
+			}
+			if config.DatabaseOwner() != tt.database || config.SchemaOwner() != tt.schema {
+				t.Errorf("owners = %q, %q, want %q, %q", config.DatabaseOwner(), config.SchemaOwner(), tt.database, tt.schema)
 			}
 		})
 	}

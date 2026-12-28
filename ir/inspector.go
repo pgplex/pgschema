@@ -86,6 +86,9 @@ type Inspector struct {
 	identitySequenceCaches map[[3]string]int64
 	// inspectOwners makes BuildIR read owners (see SetInspectOwners).
 	inspectOwners bool
+	// inspectDatabaseOwner makes BuildIR read the owner of the database (see
+	// SetInspectDatabaseOwner).
+	inspectDatabaseOwner bool
 	// clusterConfig is the [cluster] table whose roles and memberships are
 	// read; nil reads none (see SetManagedCluster).
 	clusterConfig *ClusterConfig
@@ -273,6 +276,12 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 
 	if i.clusterConfig != nil {
 		if err := traced(ctx, "cluster", func(ctx context.Context) error { return i.buildCluster(ctx, schema) }); err != nil {
+			return nil, err
+		}
+	}
+
+	if i.inspectDatabaseOwner {
+		if err := traced(ctx, "database owner", func(ctx context.Context) error { return i.buildDatabase(ctx, schema) }); err != nil {
 			return nil, err
 		}
 	}

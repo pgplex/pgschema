@@ -45,6 +45,17 @@ type Config struct {
 	// Cluster holds the roles pgschema manages. It is nil when the file has
 	// no [cluster] table, and roles are then not managed.
 	Cluster *ir.ClusterConfig `toml:"cluster,omitempty"`
+
+	// Database holds the settings of the database a run targets. It is nil
+	// when the file has no [database] table.
+	Database *DatabaseConfig `toml:"database,omitempty"`
+}
+
+// DatabaseConfig is the [database] table.
+type DatabaseConfig struct {
+	// Owner is the role that owns the database. Empty means the database's
+	// owner is not managed.
+	Owner string `toml:"owner,omitempty"`
 }
 
 // SchemaConfig is the [schema] table.
@@ -61,6 +72,15 @@ func (project Config) SchemaOwner() string {
 		return ""
 	}
 	return project.Schema.Owner
+}
+
+// DatabaseOwner returns the role [database] owner names, or "" when the
+// database's owner is not managed.
+func (project Config) DatabaseOwner() string {
+	if project.Database == nil {
+		return ""
+	}
+	return project.Database.Owner
 }
 
 // AddConfigFlag registers --config on a command.
@@ -145,16 +165,24 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 
 	// An empty owner is not "unmanaged": with owner = "$UNSET" expanded by a
 	// template, the run would silently stop managing ownership.
-	if md.IsDefined("schema", "owner") && config.Schema.Owner == "" {
-		return nil, fmt.Errorf("schema.owner in %s is empty: name a role, or delete the key to leave ownership unmanaged", filePath)
+	owners := []struct{ table, name string }{
+		{"schema", config.SchemaOwner()},
+		{"database", config.DatabaseOwner()},
+	}
+	for _, owner := range owners {
+		if md.IsDefined(owner.table, "owner") && owner.name == "" {
+			return nil, fmt.Errorf("%s.owner in %s is empty: name a role, or delete the key to leave ownership unmanaged", owner.table, filePath)
+		}
 	}
 
 	if err := config.Cluster.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w (see %s)", filePath, err, clusterDocsURL)
 	}
-	// A role being dropped cannot be the owner the same run hands objects to.
-	if owner := config.SchemaOwner(); config.Cluster.Retires(owner) {
-		return nil, fmt.Errorf("%s: schema.owner names %s, which cluster.roles.%s declares absent", filePath, owner, owner)
+	// A role being dropped cannot be the owner the same run hands things to.
+	for _, owner := range owners {
+		if config.Cluster.Retires(owner.name) {
+			return nil, fmt.Errorf("%s: %s.owner names %s, which cluster.roles.%s declares absent", filePath, owner.table, owner.name, owner.name)
+		}
 	}
 
 	logger.Get().Debug("loaded config file", "file", filePath)

@@ -182,8 +182,9 @@ func (project Config) InspectDatabase(config *ConnectionConfig, schemaName, mana
 
 // InspectTarget builds the IR of the target schema as plan compares it and as
 // apply fingerprints it: InspectDatabase, plus the owners when the project
-// manages ownership ([schema] owner) and the managed roles and memberships
-// when it has a [cluster] table.
+// manages ownership ([schema] owner), the database's owner when it manages that
+// ([database] owner), and the managed roles and memberships when it has a
+// [cluster] table.
 func (project Config) InspectTarget(config *ConnectionConfig, schemaName string) (*ir.IR, error) {
 	return project.inspect(config, schemaName, "", true)
 }
@@ -211,6 +212,7 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 	}
 	if target {
 		inspector.SetInspectOwners(project.SchemaOwner() != "")
+		inspector.SetInspectDatabaseOwner(project.DatabaseOwner() != "")
 		inspector.SetManagedCluster(project.Cluster)
 	}
 
