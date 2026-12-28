@@ -351,10 +351,12 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 
 	schemaOwner := projectConfig.SchemaOwner()
-	if schemaOwner != "" {
-		if err := validateSchemaOwner(ctx, &target, schemaOwner, projectConfig.Cluster); err != nil {
-			return nil, err
-		}
+	if err := validateOwner(ctx, &target, "schema", schemaOwner, projectConfig.Cluster); err != nil {
+		return nil, err
+	}
+	databaseOwner := projectConfig.DatabaseOwner()
+	if err := validateOwner(ctx, &target, "database", databaseOwner, projectConfig.Cluster); err != nil {
+		return nil, err
 	}
 
 	// Roles and memberships: [cluster] compared with the target's catalogs.
@@ -417,6 +419,11 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if schemaOwner != "" {
 		applyManagedOwner(currentStateIR, desiredStateIR, config.Schema, schemaOwner)
 	}
+	// By the time the schema's steps run, the database has its new owner, and
+	// so has a schema that belongs to pg_database_owner.
+	if schema, ok := currentStateIR.GetSchema(config.Schema); ok && databaseOwner != "" {
+		schema.DatabaseOwner = databaseOwner
+	}
 
 	// Extract the target database's major version (e.g. "PostgreSQL 18.1" -> 18)
 	// to gate version-specific DDL and rewrites. Zero (unknown) is handled
@@ -435,8 +442,10 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 
 	// Roles are created, altered and granted before the schema's steps, which
-	// may grant to them or hand objects to them, and dropped after.
-	diffs = slices.Concat(rolesFirst, diffs, rolesLast)
+	// may grant to them or hand objects to them, and dropped after. The
+	// database changes hands in between: its owner can be one of those roles.
+	databaseSteps := diff.GenerateDatabaseMigration(databaseOwner, currentStateIR.Database)
+	diffs = slices.Concat(rolesFirst, databaseSteps, diffs, rolesLast)
 
 	// Create plan from diffs with fingerprint
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)

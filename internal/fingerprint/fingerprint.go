@@ -27,15 +27,16 @@ func ComputeFingerprint(schemaIR *ir.IR, schemaName string) (*SchemaFingerprint,
 		}
 	}
 
-	// Compute hash of the entire target schema, and of the roles and
-	// memberships [cluster] manages when they were read. Without them the
-	// hash is the schema's alone, as it always was.
+	// Compute hash of the entire target schema, and of what [cluster] and
+	// [database] manage when it was read. Without either the hash is the
+	// schema's alone, as it always was.
 	var fingerprinted any = targetSchema
-	if schemaIR.Cluster != nil {
+	if schemaIR.Cluster != nil || schemaIR.Database != nil {
 		fingerprinted = struct {
-			Schema  *ir.Schema  `json:"schema"`
-			Cluster *ir.Cluster `json:"cluster"`
-		}{targetSchema, schemaIR.Cluster}
+			Schema   *ir.Schema   `json:"schema"`
+			Cluster  *ir.Cluster  `json:"cluster,omitempty"`
+			Database *ir.Database `json:"database,omitempty"`
+		}{targetSchema, schemaIR.Cluster, schemaIR.Database}
 	}
 	hash, err := hashObject(fingerprinted)
 	if err != nil {

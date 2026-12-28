@@ -59,10 +59,13 @@ It also applies to the schema and the database themselves:
 An `OWNER TO` statement in your schema files has no effect on the plan. `plan` and `apply` print a warning for it and skip it, and the owner on the target database stays as it is. When `OWNER TO` shares an `ALTER TABLE` with other actions, only the `OWNER TO` action is skipped.
 </Warning>
 
-Without `[schema] owner`, objects created by `apply` are owned by the role that runs it, and `plan` does not compare owners. To give the schema and everything in it one owner, set it in `pgschema.toml`:
+Without `[schema] owner`, objects created by `apply` are owned by the role that runs it, and `plan` does not compare owners. To give the schema and everything in it one owner, set it in `pgschema.toml`. The owner of the database has its own key:
 
 ```toml
 [schema]
+owner = "app_owner"
+
+[database]
 owner = "app_owner"
 ```
 

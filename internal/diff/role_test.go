@@ -193,7 +193,7 @@ func TestIsConnectedRoleChange(t *testing.T) {
 }
 
 func TestRoleStepTypesRoundTrip(t *testing.T) {
-	for _, stepType := range []DiffType{DiffTypeRole, DiffTypeRoleMembership} {
+	for _, stepType := range []DiffType{DiffTypeRole, DiffTypeRoleMembership, DiffTypeDatabaseOwner} {
 		data, err := stepType.MarshalJSON()
 		if err != nil {
 			t.Fatalf("MarshalJSON(%v) error = %v", stepType, err)

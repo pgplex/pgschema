@@ -12,9 +12,23 @@ type IR struct {
 	Schemas  map[string]*Schema `json:"schemas"` // schema_name -> Schema
 	// Cluster is the roles and memberships [cluster] manages, read from a
 	// target only when the section is present.
-	Cluster *Cluster     `json:"cluster,omitempty"`
-	mu      sync.RWMutex // Protects concurrent access to Schemas
+	Cluster *Cluster `json:"cluster,omitempty"`
+	// Database is the target database itself, read only when its owner is
+	// managed ([database] owner).
+	Database *Database    `json:"database,omitempty"`
+	mu       sync.RWMutex // Protects concurrent access to Schemas
 }
+
+// Database is the database a run targets. The name is part of the fingerprint:
+// ALTER DATABASE names its database and works from a session in any other, so
+// a saved plan applied to a second database would change the first.
+type Database struct {
+	Name  string `json:"name"`
+	Owner string `json:"owner"`
+}
+
+// GetObjectName returns the database's name.
+func (d *Database) GetObjectName() string { return d.Name }
 
 // Metadata contains information about the schema dump
 type Metadata struct {

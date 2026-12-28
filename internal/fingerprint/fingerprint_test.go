@@ -294,3 +294,32 @@ func TestComputeFingerprintWithCluster(t *testing.T) {
 		t.Errorf("the connected role is not part of the fingerprint")
 	}
 }
+
+// The database's name counts as well as its owner: ALTER DATABASE names its
+// database, so a plan saved for one must not pass the check on another.
+func TestComputeFingerprintWithDatabase(t *testing.T) {
+	hash := func(database *ir.Database) string {
+		t.Helper()
+		schemaIR := ir.NewIR()
+		schemaIR.Schemas["public"] = &ir.Schema{Name: "public"}
+		schemaIR.Database = database
+		fp, err := ComputeFingerprint(schemaIR, "public")
+		if err != nil {
+			t.Fatalf("ComputeFingerprint() error = %v", err)
+		}
+		return fp.Hash
+	}
+	hashes := map[string]string{
+		"not managed":    hash(nil),
+		"managed":        hash(&ir.Database{Name: "app", Owner: "postgres"}),
+		"other owner":    hash(&ir.Database{Name: "app", Owner: "app_owner"}),
+		"other database": hash(&ir.Database{Name: "app2", Owner: "postgres"}),
+	}
+	seen := make(map[string]string)
+	for name, value := range hashes {
+		if other, ok := seen[value]; ok {
+			t.Errorf("%s and %s have the same fingerprint", name, other)
+		}
+		seen[value] = name
+	}
+}

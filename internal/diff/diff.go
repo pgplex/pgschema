@@ -64,6 +64,8 @@ const (
 	// Cluster-level state, from the [cluster] table (see role.go)
 	DiffTypeRole
 	DiffTypeRoleMembership
+	// Database-level state, from the [database] table (see database.go)
+	DiffTypeDatabaseOwner
 )
 
 // String returns the string representation of DiffType
@@ -161,6 +163,8 @@ func (d DiffType) String() string {
 		return "role"
 	case DiffTypeRoleMembership:
 		return "role.membership"
+	case DiffTypeDatabaseOwner:
+		return "database.owner"
 	default:
 		return "unknown"
 	}
@@ -271,6 +275,8 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeRole
 	case "role.membership":
 		*d = DiffTypeRoleMembership
+	case "database.owner":
+		*d = DiffTypeDatabaseOwner
 	default:
 		return fmt.Errorf("unknown diff type: %s", s)
 	}

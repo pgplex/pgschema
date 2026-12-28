@@ -99,6 +99,7 @@ type Type string
 const (
 	TypeRole                    Type = "roles"
 	TypeMembership              Type = "memberships"
+	TypeDatabase                Type = "databases"
 	TypeSchema                  Type = "schemas"
 	TypeType                    Type = "types"
 	TypeFunction                Type = "functions"
@@ -134,6 +135,7 @@ func getObjectOrder() []Type {
 	return []Type{
 		TypeRole,
 		TypeMembership,
+		TypeDatabase,
 		TypeSchema,
 		TypeDefaultPrivilege,
 		TypeType,

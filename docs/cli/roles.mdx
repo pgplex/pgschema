@@ -55,7 +55,7 @@ Only the keys you write are compared. A key you leave out is not reset on an exi
 
 There is no password key. `pgschema` never reads or writes passwords: set them with `ALTER ROLE ... PASSWORD`, `\password` or your secret manager.
 
-An absent role cannot have other keys, and cannot be named in `members`, `member_of` or `[schema] owner`.
+An absent role cannot have other keys, and cannot be named in `members`, `member_of`, `[schema] owner` or `[database] owner`.
 
 ## Memberships
 
@@ -82,7 +82,7 @@ GRANT app_owner TO deploy_bot WITH INHERIT TRUE, SET TRUE;
 
 ## Plan Output
 
-Roles come first in the plan, so the schema can grant to a role, or be [owned](/cli/owner) by one, that the same plan creates. Dropped roles come last, after the schema's own steps have revoked what they can.
+Roles come first in the plan, so the schema can grant to a role, and the schema or the database be [owned](/cli/owner) by one, that the same plan creates. Dropped roles come last, after the schema's own steps have revoked what they can.
 
 ```
 Plan: 6 to add.

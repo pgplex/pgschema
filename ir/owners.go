@@ -13,6 +13,26 @@ func (i *Inspector) SetInspectOwners(inspect bool) {
 	i.inspectOwners = inspect
 }
 
+// SetInspectDatabaseOwner makes BuildIR also read the name and owner of the
+// database. Off by default, for the same reason as SetInspectOwners: it is on
+// only when [database] owner is set. Must be called before BuildIR.
+func (i *Inspector) SetInspectDatabaseOwner(inspect bool) {
+	i.inspectDatabaseOwner = inspect
+}
+
+// buildDatabase reads the database the session is connected to.
+func (i *Inspector) buildDatabase(ctx context.Context, schema *IR) error {
+	database := &Database{}
+	if err := i.db.QueryRowContext(ctx, `
+		SELECT datname, pg_catalog.pg_get_userbyid(datdba)
+		FROM pg_catalog.pg_database
+		WHERE datname = pg_catalog.current_database()`).Scan(&database.Name, &database.Owner); err != nil {
+		return fmt.Errorf("failed to read the database owner: %w", err)
+	}
+	schema.Database = database
+	return nil
+}
+
 // buildOwners fills in the owner of the schema, of its database and of the
 // relations and types in the IR that have an owner of their own. A routine's
 // owner comes with its own row instead (buildFunctions and the like): its
