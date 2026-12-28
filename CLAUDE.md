@@ -226,7 +226,6 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - Loaded by `util.LoadConfig(path)` in dump, plan, and apply; optional in the current directory, but a file named with `--config` must exist
 - `[ignore]` holds one key per object type (`tables = ["temp_*"]`) and decodes straight into `ir.IgnoreConfig`
 - Unknown tables/keys are rejected; add a new config block as a field on `util.Config`
-- A leftover `.pgschemaignore` (the removed predecessor) is a hard error with a migration hint
 
 **pgschema Directives**:
 
