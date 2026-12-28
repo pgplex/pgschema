@@ -127,7 +127,7 @@ func validateDataTable(dbSchema *Schema, table *Table, cfg *DataConfig) error {
 		if cfg.IgnoresColumn(table.Name, column.Name) {
 			// A generated column is never written, and an identity column
 			// always has a value to fall back on.
-			if !dbSchema.SuppliesColumn(column) && !dataColumnNullable(dbSchema, column) {
+			if !dbSchema.CanOmitDataColumn(column) {
 				return fmt.Errorf("[data] ignore_columns: column %q of table %q is NOT NULL and has no default; an ignored column must be nullable or have a default, because pgschema inserts rows without it", column.Name, table.Name)
 			}
 			continue
@@ -193,10 +193,15 @@ func dataSequenceDefault(value, keyType string) bool {
 	return nextvalSequenceName(value) != ""
 }
 
-// IsNullable covers the column and its immediate domain. PostgreSQL also
-// enforces NOT NULL on each base domain. Stop at an array or composite,
-// since the nullability of its elements does not constrain the column.
-func dataColumnNullable(schema *Schema, column *Column) bool {
+// CanOmitDataColumn reports whether an INSERT can omit this column or an
+// ALTER TABLE can add it to existing rows without an explicit value.
+func (schema *Schema) CanOmitDataColumn(column *Column) bool {
+	if schema.SuppliesColumn(column) {
+		return true
+	}
+	// IsNullable covers the column and its immediate domain. PostgreSQL
+	// also enforces NOT NULL on each base domain, stopping at an array or
+	// composite whose elements do not constrain the column itself.
 	if !column.IsNullable {
 		return false
 	}
