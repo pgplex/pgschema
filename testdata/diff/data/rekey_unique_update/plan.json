@@ -1,10 +1,27 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
     "hash": "5fa9d89564871155523babac7185e630a65aa06e6bf1c0ccf862534b4cbd9503"
   },
+  "data_guards": [
+    {
+      "table": "country",
+      "columns": [
+        "id",
+        "code",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "64e31b370c3d1eb186f2ab969c4f6c304ac801fc2f0fa3fc2a6c54c95ae62c35",
+      "deletes": true,
+      "updated_columns": [
+        "code",
+        "name"
+      ]
+    }
+  ],
   "groups": [
     {
       "steps": [

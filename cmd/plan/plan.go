@@ -422,11 +422,6 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate migration: %w", err)
 	}
-	// What the row changes of the diff decide: see rejectForeignKeyActions.
-	if err := rejectForeignKeyActions(diff.DataChanges(diffs), currentStateIR, desiredStateIR, config.Schema); err != nil {
-		return nil, err
-	}
-
 	// Roles are created, altered and granted before the schema's steps, which
 	// may grant to them or hand objects to them, and dropped after. The
 	// database changes hands in between: its owner can be one of those roles.
@@ -436,6 +431,9 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	// Create plan from diffs with fingerprint
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)
 
+	if err := rejectForeignKeyActions(migrationPlan.DataGuards, currentStateIR, desiredStateIR, config.Schema); err != nil {
+		return nil, err
+	}
 	return migrationPlan, nil
 }
 

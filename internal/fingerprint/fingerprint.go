@@ -109,18 +109,7 @@ func hashWithRows(schemaHash string, tables []*ir.Table) string {
 		for _, column := range columns {
 			writeString(h, column.Name)
 		}
-		writeLength(h, len(table.Rows))
-		for _, row := range table.Rows {
-			writeLength(h, len(row.Values))
-			for _, value := range row.Values {
-				if value == nil {
-					h.Write([]byte{0})
-					continue
-				}
-				h.Write([]byte{1})
-				writeString(h, *value)
-			}
-		}
+		ir.HashRows(h, table.Rows, nil)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }

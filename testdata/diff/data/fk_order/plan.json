@@ -1,10 +1,37 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
     "hash": "d441bde0c8fb11273970ca2d7f3bb8dc0264a00636271b0ec3465b28b4c0a938"
   },
+  "data_guards": [
+    {
+      "table": "feature_flag",
+      "columns": [
+        "key",
+        "tier",
+        "description"
+      ],
+      "key_count": 2,
+      "digest": "10be1649af6f82412402bb2e21935c1215cf15b9562c54cd94a2085635eff739",
+      "deletes": true
+    },
+    {
+      "table": "plan_tier",
+      "columns": [
+        "id",
+        "name",
+        "seat_limit"
+      ],
+      "key_count": 1,
+      "digest": "116f5be48bf6fb00cf363019babc6c0df7c9aac49fed0540a7e6cd1e849fe4eb",
+      "deletes": true,
+      "updated_columns": [
+        "seat_limit"
+      ]
+    }
+  ],
   "groups": [
     {
       "steps": [

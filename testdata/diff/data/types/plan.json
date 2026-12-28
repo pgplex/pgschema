@@ -1,10 +1,51 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
     "hash": "79dc6b900c5c2ad1c79fee27ccd8c60d23c46fa10955d91f450d72a585c3f00c"
   },
+  "data_guards": [
+    {
+      "table": "setting",
+      "columns": [
+        "id",
+        "name",
+        "kind",
+        "ratio",
+        "share",
+        "weight",
+        "seats",
+        "enabled",
+        "tags",
+        "payload",
+        "valid_from",
+        "updated_at",
+        "every",
+        "blob",
+        "note"
+      ],
+      "key_count": 1,
+      "digest": "f761ed6c88e25598d2321a88c943d1c98b2299a15223102268e5664894383b69",
+      "updated_columns": [
+        "blob",
+        "enabled",
+        "every",
+        "kind",
+        "name",
+        "note",
+        "payload",
+        "ratio",
+        "seats",
+        "share",
+        "tags",
+        "updated_at",
+        "upper_name",
+        "valid_from",
+        "weight"
+      ]
+    }
+  ],
   "groups": [
     {
       "steps": [

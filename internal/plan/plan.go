@@ -81,6 +81,9 @@ type Plan struct {
 	// Source database fingerprint when plan was created
 	SourceFingerprint *fingerprint.SchemaFingerprint `json:"source_fingerprint,omitempty"`
 
+	// DataGuards are checked in the transaction that runs the row steps.
+	DataGuards []DataGuard `json:"data_guards,omitempty"`
+
 	// Groups is the ordered list of execution groups
 	Groups []ExecutionGroup `json:"groups"`
 
@@ -301,13 +304,14 @@ func NewPlan(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) *Plan 
 	}
 
 	plan := &Plan{
-		Version:         version.PlanFormat(),
+		DataGuards:      diff.DataChanges(diffs),
 		PgschemaVersion: version.App(),
 		CreatedAt:       createdAt,
 		Groups:          groupDiffs(diffs, targetMajorVersion, currentIR),
 		SourceDiffs:     diffs,
 	}
 
+	plan.Version = plan.FormatVersion()
 	return plan
 }
 
@@ -457,12 +461,8 @@ func FromJSON(jsonData []byte) (*Plan, error) {
 	if err := json.Unmarshal(jsonData, &plan); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal plan JSON: %w", err)
 	}
-	for g, group := range plan.Groups {
-		for i, step := range group.Steps {
-			if err := checkRowDetails(step); err != nil {
-				return nil, fmt.Errorf("plan file: step %d of group %d (%q) %w; generate the plan again with this version of pgschema", i+1, g+1, step.Path, err)
-			}
-		}
+	if err := plan.ValidateDataGuards(""); err != nil {
+		return nil, fmt.Errorf("plan file: %w", err)
 	}
 	return &plan, nil
 }

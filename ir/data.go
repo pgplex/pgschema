@@ -309,19 +309,25 @@ func setStatements(set string, settings ...[]string) string {
 // that name first, which here is the text of the value: 10 would sort before
 // 2, in an order that depends on the collation of the database.
 func RowQuery(table *Table) string {
-	columns := table.DataColumns()
+	var columns []string
+	for _, column := range table.DataColumns() {
+		columns = append(columns, column.Name)
+	}
+	return rowQuery(table.Schema, table.Name, columns, table.PrimaryKeyColumns())
+}
+
+func rowQuery(schema, table string, columns, key []string) string {
 	selects := make([]string, len(columns))
 	for i, column := range columns {
-		selects[i] = QuoteIdentifier(column.Name) + "::pg_catalog.text"
+		selects[i] = QuoteIdentifier(column) + "::pg_catalog.text"
 	}
-	key := table.PrimaryKeyColumns()
 	orderBy := make([]string, len(key))
 	for i, name := range key {
-		orderBy[i] = QuoteIdentifier(table.Name) + "." + QuoteIdentifier(name)
+		orderBy[i] = QuoteIdentifier(table) + "." + QuoteIdentifier(name)
 	}
 	return fmt.Sprintf("SELECT %s FROM %s.%s ORDER BY %s",
 		strings.Join(selects, ", "),
-		QuoteIdentifier(table.Schema), QuoteIdentifier(table.Name),
+		QuoteIdentifier(schema), QuoteIdentifier(table),
 		strings.Join(orderBy, ", "))
 }
 
@@ -654,19 +660,22 @@ func keyFromSequence(ctx context.Context, tx queries.DBTX, table *Table) (bool, 
 // readTableRows reads the rows of one table. It asks for one row more than
 // MaxDataRows, which is enough to tell that the table is over the limit.
 func readTableRows(ctx context.Context, tx queries.DBTX, table *Table) ([]*Row, error) {
-	width := len(table.DataColumns())
-	query := fmt.Sprintf("%s LIMIT %d", RowQuery(table), MaxDataRows+1)
+	return readRows(ctx, tx, table.Name, RowQuery(table), len(table.DataColumns()))
+}
+
+func readRows(ctx context.Context, tx queries.DBTX, table, query string, width int) ([]*Row, error) {
+	query = fmt.Sprintf("%s LIMIT %d", query, MaxDataRows+1)
 
 	result, err := tx.QueryContext(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read rows of table %q: %w", table.Name, err)
+		return nil, fmt.Errorf("failed to read rows of table %q: %w", table, err)
 	}
 	defer result.Close()
 
 	rows := []*Row{}
 	for result.Next() {
 		if len(rows) == MaxDataRows {
-			return nil, fmt.Errorf("table %q has more than %d rows; tables listed under [data] are limited to %d rows", table.Name, MaxDataRows, MaxDataRows)
+			return nil, fmt.Errorf("table %q has more than %d rows; tables listed under [data] are limited to %d rows", table, MaxDataRows, MaxDataRows)
 		}
 		scanned := make([]sql.NullString, width)
 		targets := make([]any, width)
@@ -674,7 +683,7 @@ func readTableRows(ctx context.Context, tx queries.DBTX, table *Table) ([]*Row, 
 			targets[i] = &scanned[i]
 		}
 		if err := result.Scan(targets...); err != nil {
-			return nil, fmt.Errorf("failed to read rows of table %q: %w", table.Name, err)
+			return nil, fmt.Errorf("failed to read rows of table %q: %w", table, err)
 		}
 		row := &Row{Values: make([]*string, width)}
 		for i, value := range scanned {
@@ -685,7 +694,7 @@ func readTableRows(ctx context.Context, tx queries.DBTX, table *Table) ([]*Row, 
 		rows = append(rows, row)
 	}
 	if err := result.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read rows of table %q: %w", table.Name, err)
+		return nil, fmt.Errorf("failed to read rows of table %q: %w", table, err)
 	}
 	return rows, nil
 }
