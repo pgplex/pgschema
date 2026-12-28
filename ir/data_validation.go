@@ -127,7 +127,7 @@ func validateDataTable(dbSchema *Schema, table *Table, cfg *DataConfig) error {
 		if cfg.IgnoresColumn(table.Name, column.Name) {
 			// A generated column is never written, and an identity column
 			// always has a value to fall back on.
-			if !column.IsNullable && !dbSchema.SuppliesColumn(column) {
+			if !dbSchema.SuppliesColumn(column) && !dataColumnNullable(dbSchema, column) {
 				return fmt.Errorf("[data] ignore_columns: column %q of table %q is NOT NULL and has no default; an ignored column must be nullable or have a default, because pgschema inserts rows without it", column.Name, table.Name)
 			}
 			continue
@@ -158,7 +158,7 @@ func validateDataKeyColumn(dbSchema *Schema, table *Table, column *Column, cfg *
 		return fmt.Errorf("[data] ignore_columns: column %q of table %q is part of the primary key, which identifies the rows and cannot be ignored", column.Name, table.Name)
 	}
 	// An identity column has no DefaultValue.
-	if column.DefaultValue != nil && nextvalSequenceName(*column.DefaultValue) == "" {
+	if column.DefaultValue != nil && !dataSequenceDefault(*column.DefaultValue, column.DataType) {
 		return fmt.Errorf("table %q: primary key column %q has a default, %s; under [data] the only default a primary key column may have is a sequence (serial or nextval) or an identity", table.Name, column.Name, *column.DefaultValue)
 	}
 	keyType := schemaType(dbSchema, column.DataType)
@@ -176,6 +176,40 @@ func validateDataKeyColumn(dbSchema *Schema, table *Table, column *Column, cfg *
 		return fmt.Errorf("table %q: primary key column %q has collation %s; under [data] a primary key column must have the default collation, \"C\" or \"POSIX\"", table.Name, column.Name, column.Collation)
 	}
 	return nil
+}
+
+// dataSequenceDefault also accepts a direct cast to the key type. PostgreSQL
+// prints nextval('seq')::integer as (nextval('seq'::regclass))::integer.
+// Keep the stricter serial shorthand check in nextvalSequenceName unchanged.
+func dataSequenceDefault(value, keyType string) bool {
+	// The inspector normalizes type names (e.g. character varying to
+	// varchar), while the cast still has the spelling from pg_get_expr.
+	if i := strings.LastIndex(value, "::"); i >= 0 && NormalizeTypeName(value[i+2:]) == keyType {
+		value = value[:i]
+		if strings.HasPrefix(value, "(") && strings.HasSuffix(value, ")") {
+			value = value[1 : len(value)-1]
+		}
+	}
+	return nextvalSequenceName(value) != ""
+}
+
+// IsNullable covers the column and its immediate domain. PostgreSQL also
+// enforces NOT NULL on each base domain. Stop at an array or composite,
+// since the nullability of its elements does not constrain the column.
+func dataColumnNullable(schema *Schema, column *Column) bool {
+	if !column.IsNullable {
+		return false
+	}
+	seen := make(map[*Type]bool)
+	domain := schemaType(schema, column.DataType)
+	for domain != nil && domain.Kind == TypeKindDomain && !seen[domain] {
+		if domain.NotNull {
+			return false
+		}
+		seen[domain] = true
+		domain = schemaType(schema, domain.BaseType)
+	}
+	return true
 }
 
 // SuppliesColumn reports whether a row written without the column gets a

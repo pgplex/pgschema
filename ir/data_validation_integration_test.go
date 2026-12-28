@@ -234,6 +234,24 @@ ALTER TABLE a ADD FOREIGN KEY (c_id) REFERENCES c (id);
 			want:       []string{`column "created_by" of table "country"`, "must be nullable or have a default"},
 		},
 		{
+			name: "ignored column inherits NOT NULL from a base domain",
+			statements: `
+CREATE DOMAIN required_text AS text NOT NULL;
+CREATE DOMAIN wrapped_text AS required_text;
+CREATE TABLE country (code text PRIMARY KEY, created_by wrapped_text);`,
+			config: &ir.DataConfig{Tables: []string{"country"}, IgnoreColumns: []string{"created_by"}},
+			want:   []string{`column "created_by" of table "country"`, "must be nullable or have a default"},
+		},
+		{
+			name: "nested domain with a default and nullable array of required values",
+			statements: `
+CREATE DOMAIN required_text AS text NOT NULL;
+CREATE DOMAIN wrapped_text AS required_text DEFAULT 'system';
+CREATE TABLE country (code text PRIMARY KEY, created_by wrapped_text, notes required_text[]);
+INSERT INTO country (code) VALUES ('NZ');`,
+			config: &ir.DataConfig{Tables: []string{"country"}, IgnoreColumns: []string{"created_by", "notes"}},
+		},
+		{
 			name:       "primary key column defaults to a function",
 			statements: `CREATE TABLE token (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), label text);`,
 			config:     listed("token"),
@@ -358,6 +376,23 @@ CREATE TABLE first (id bigint PRIMARY KEY DEFAULT nextval('shared_id'));
 CREATE TABLE second (id bigint PRIMARY KEY DEFAULT nextval('shared_id'));
 `,
 			config: listed("first", "second"),
+		},
+		{
+			name: "key with an explicitly cast sequence default",
+			statements: `
+CREATE SEQUENCE id_seq;
+CREATE TABLE country (id integer PRIMARY KEY DEFAULT nextval('id_seq')::integer);
+CREATE TABLE city (id smallint PRIMARY KEY DEFAULT CAST(nextval('id_seq') AS smallint));
+CREATE TABLE district (id varchar PRIMARY KEY DEFAULT nextval('id_seq')::varchar);`,
+			config: listed("country", "city", "district"),
+		},
+		{
+			name: "cast around a computed sequence expression",
+			statements: `
+CREATE SEQUENCE id_seq;
+CREATE TABLE country (id integer PRIMARY KEY DEFAULT (nextval('id_seq') + 1)::integer);`,
+			config: listed("country"),
+			want:   []string{`primary key column "id" has a default`},
 		},
 		{
 			name: "identity keys",
