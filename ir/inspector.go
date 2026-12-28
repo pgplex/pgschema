@@ -37,6 +37,13 @@ const (
 
 // Inspector builds IR from database queries
 type Inspector struct {
+	// DataConfig is the [data] table of pgschema.toml. BuildIR marks the tables
+	// it lists and loads their rows (see loadDataRows). Nil manages no rows.
+	DataConfig *DataConfig
+
+	// conn is the connection itself. Only the transaction that reads the rows
+	// of [data] tables is begun on it; every query goes through db.
+	conn *sql.DB
 	// db is the connection wrapped in tracingDB, so every query is attributed
 	// to the BuildIR step that issued it (see trace.go).
 	db           queries.DBTX
@@ -98,6 +105,7 @@ type Inspector struct {
 func NewInspector(db *sql.DB, ignoreConfig *IgnoreConfig) *Inspector {
 	traced := &tracingDB{inner: db}
 	return &Inspector{
+		conn:         db,
 		db:           traced,
 		queries:      queries.New(traced),
 		ignoreConfig: ignoreConfig,
@@ -252,6 +260,12 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 	// Needs tables and columns: marks INHERITS children and their inherited columns
 	if err := traced(ctx, "inheritance", func(ctx context.Context) error { return i.buildInheritance(ctx, schema, targetSchema) }); err != nil {
 		return nil, fmt.Errorf("failed to build table inheritance: %w", err)
+	}
+
+	// Needs columns, constraints and inheritance: reads the rows of the tables
+	// listed under [data]
+	if err := i.loadDataRows(ctx, schema, targetSchema); err != nil {
+		return nil, err
 	}
 
 	// Build function dependencies after functions are loaded
@@ -744,6 +758,11 @@ func (i *Inspector) buildConstraints(ctx context.Context, schema *IR, targetSche
 
 		// Skip ignored constraints early; they would be discarded anyway.
 		if i.ignoreConfig != nil && i.ignoreConfig.ShouldIgnoreConstraint(constraintName) {
+			if constraint.ConstraintType.String == "FOREIGN KEY" {
+				if err := i.ignoredForeignKeyError(schemaName, tableName, constraintName, constraint.ForeignTableSchema.String, constraint.ForeignTableName.String); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 

@@ -183,13 +183,14 @@ func TestRowQuery(t *testing.T) {
 func TestTable_DataFieldsAreNotSerialized(t *testing.T) {
 	value := "FR"
 	table := &Table{
-		Schema:             "public",
-		Name:               "country",
-		Columns:            []*Column{{Name: "code", Position: 1}, {Name: "updated_at", Position: 2}},
-		DataManaged:        true,
-		IgnoredDataColumns: []string{"updated_at"},
-		Rows:               []*Row{{Values: []*string{&value}}},
-		KeyFromSequence:    true,
+		Schema:              "public",
+		Name:                "country",
+		Columns:             []*Column{{Name: "code", Position: 1}, {Name: "updated_at", Position: 2}},
+		DataManaged:         true,
+		IgnoredDataColumns:  []string{"updated_at"},
+		Rows:                []*Row{{Values: []*string{&value}}},
+		KeyFromSequence:     true,
+		IncomingForeignKeys: []*IncomingForeignKey{{Name: "city_country"}},
 	}
 	withData, err := json.Marshal(table)
 	if err != nil {
@@ -200,6 +201,7 @@ func TestTable_DataFieldsAreNotSerialized(t *testing.T) {
 	table.IgnoredDataColumns = nil
 	table.Rows = nil
 	table.KeyFromSequence = false
+	table.IncomingForeignKeys = nil
 	withoutData, err := json.Marshal(table)
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)

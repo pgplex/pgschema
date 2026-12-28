@@ -4,20 +4,10 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/ir"
-	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
-// Read across schemas, preserve the order of a composite key and return a
-// partitioned table's constraint once, regardless of how many partitions it has.
-func TestIncomingForeignKeys(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	var pg testutil.SharedPostgres
-	t.Cleanup(pg.Stop)
-	conn, _, _, _, _, _ := pg.CreateDatabase(t)
-	_, err := conn.ExecContext(t.Context(), `
+const incomingForeignKeysSQL = `
 CREATE SCHEMA "My Schema";
 CREATE SCHEMA other;
 SET search_path = "My Schema";
@@ -40,7 +30,13 @@ CREATE TABLE ignored (country_code text CONSTRAINT ignored_country REFERENCES co
 CREATE TABLE other.users (color_id integer CONSTRAINT users_color REFERENCES color ON DELETE SET DEFAULT);
 CREATE TABLE other.country (id integer PRIMARY KEY);
 CREATE TABLE other.visit (country_id integer REFERENCES other.country ON DELETE CASCADE);
-`)
+`
+
+// Read across schemas, preserve the order of a composite key and return a
+// partitioned table's constraint once, regardless of how many partitions it has.
+func TestIncomingForeignKeys(t *testing.T) {
+	conn := dataDatabase(t)
+	_, err := conn.ExecContext(t.Context(), incomingForeignKeysSQL)
 	require.NoError(t, err)
 
 	keys, err := ir.IncomingForeignKeys(t.Context(), conn, "My Schema", []string{"country", "color"})
@@ -56,12 +52,7 @@ CREATE TABLE other.visit (country_id integer REFERENCES other.country ON DELETE 
 // A delete on a partition fires the action declared against its parent.
 // Return the declared key once, even when the referencing side is partitioned.
 func TestIncomingForeignKeys_ReferencedPartition(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	var pg testutil.SharedPostgres
-	t.Cleanup(pg.Stop)
-	conn, _, _, _, _, _ := pg.CreateDatabase(t)
+	conn := dataDatabase(t)
 	_, err := conn.ExecContext(t.Context(), `
 CREATE TABLE customers (id integer PRIMARY KEY) PARTITION BY RANGE (id);
 CREATE TABLE customers_eu PARTITION OF customers FOR VALUES FROM (1) TO (10) PARTITION BY LIST (id);
