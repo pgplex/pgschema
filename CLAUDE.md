@@ -225,7 +225,14 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 - Loaded by `util.LoadConfig(path)` in dump, plan, and apply; optional in the current directory, but a file named with `--config` must exist
 - `[ignore]` holds one key per object type (`tables = ["temp_*"]`) and decodes straight into `ir.IgnoreConfig`
+- `[schema] owner` names the role that owns the schema and every object in it; unset means ownership is not managed
 - Unknown tables/keys are rejected; add a new config block as a field on `util.Config`
+
+**Ownership (`[schema] owner`)**:
+
+- The target is inspected with `Config.InspectTarget`, which also reads owners (`ir/owners.go`) when the key is set; the desired state and `dump` never carry owners, so fingerprints and fixtures without the key are unchanged
+- `plan` sets the desired schema's `Owner` from the config (`cmd/plan/owner.go`); `internal/diff/owner.go` then adds the `ALTER ... OWNER TO` steps as a pass over the finished step list, one after each `CREATE` and one up front for each existing object with another owner
+- A new way of creating an object needs no ownership code as long as its step carries the IR object as `Source` and starts with `CREATE <kind>`; `TestPlanAndApplySchemaOwner` runs every diff fixture with an owner set and fails if anything is left with the deploying role
 
 **pgschema Directives**:
 
@@ -252,6 +259,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `ir/normalize.go` - Schema normalization (version-specific differences, type mappings)
 - `ir/quote.go` - Identifier quoting utilities
 - `ir/ignore.go` - IgnoreConfig for filtering database objects with glob patterns (the `[ignore]` table of `pgschema.toml`)
+- `ir/owners.go` - Reads the owners of the schema and its objects, only when `[schema] owner` is set
 - `cmd/util/config.go` - `pgschema.toml` loader; each top-level TOML table is a field on `util.Config`
 - `ir/queries/` - sqlc-generated code for type-safe SQL queries (`queries.sql`, `queries.sql.go`, `models.sql.go`, `dml.sql.go`, `sqlc.yaml`)
 
@@ -260,6 +268,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `diff.go` - Main diff logic, schema comparison
 - `table.go`, `column.go`, `constraint.go`, `index.go`, `trigger.go`, `view.go`, `function.go`, `procedure.go`, `sequence.go`, `type.go`, `policy.go` - Object-specific diff operations
 - `privilege.go`, `column_privilege.go`, `default_privilege.go` - Permission management (GRANT/REVOKE, column-level privileges)
+- `owner.go` - Ownership steps for `[schema] owner` (`ALTER ... OWNER TO`)
 - `collector.go` - SQL collection with context
 - `header.go` - Dump header generation
 - `topological.go` - Dependency sorting for migration ordering

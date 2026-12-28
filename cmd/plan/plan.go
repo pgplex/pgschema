@@ -314,7 +314,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Get current state from target database
 	target := config.TargetConfig()
-	currentStateIR, err := projectConfig.InspectDatabase(&target, config.Schema, "")
+	currentStateIR, err := projectConfig.InspectTarget(&target, config.Schema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current state from database: %w", err)
 	}
@@ -347,6 +347,13 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	// schema references, but only roles the target has (issue #450).
 	if err := validateReferencedRoles(ctx, &target, desiredState); err != nil {
 		return nil, err
+	}
+
+	schemaOwner := projectConfig.SchemaOwner()
+	if schemaOwner != "" {
+		if err := validateSchemaOwner(ctx, &target, schemaOwner); err != nil {
+			return nil, err
+		}
 	}
 
 	// Apply desired state SQL to the provider (embedded postgres or external database)
@@ -386,6 +393,13 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 	if desiredSchema, ok := desiredStateIR.GetSchema(config.Schema); ok {
 		restorePartitionParents(desiredSchema, partitionParents)
+	}
+
+	// The desired owner comes from [schema] owner alone; the plan database's
+	// owners say nothing about the target. The fingerprint above was taken
+	// before this trims the current state.
+	if schemaOwner != "" {
+		applyManagedOwner(currentStateIR, desiredStateIR, config.Schema, schemaOwner)
 	}
 
 	// Extract the target database's major version (e.g. "PostgreSQL 18.1" -> 18)

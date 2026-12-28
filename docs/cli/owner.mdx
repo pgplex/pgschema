@@ -1,0 +1,92 @@
+---
+title: "Ownership"
+---
+
+By default `pgschema` does not manage ownership: an object belongs to the role that ran `apply`, and `plan` never compares owners. Set `[schema] owner` in `pgschema.toml` to declare one role as the owner of the schema and of every object in it.
+
+```toml pgschema.toml
+[schema]
+owner = "app_owner"
+```
+
+The setting is state, like the rest of the schema: `plan` compares it with the target database and `apply` makes the database match. Without the key nothing changes, so existing projects are not affected.
+
+## What It Manages
+
+With `[schema] owner` set, the role owns:
+
+- the schema itself
+- tables, including each partition of a partitioned table
+- views and materialized views
+- sequences
+- functions, procedures and aggregates
+- types and domains
+
+Indexes, and sequences attached to a column (`serial`, identity columns, `OWNED BY`), have no owner of their own in PostgreSQL. They follow their table.
+
+Objects excluded by [`[ignore]`](/cli/ignore) are left as they are.
+
+## Plan Output
+
+An object that `apply` creates belongs to the role running it, so each `CREATE` is followed by the ownership change:
+
+```sql
+CREATE TABLE IF NOT EXISTS audit (
+    id integer,
+    CONSTRAINT audit_pkey PRIMARY KEY (id)
+);
+
+ALTER TABLE audit OWNER TO app_owner;
+```
+
+An existing object with another owner gets one statement. These come first in the plan, together with the schema:
+
+```sql
+ALTER SCHEMA public OWNER TO app_owner;
+
+ALTER TABLE legacy OWNER TO app_owner;
+```
+
+The first plan after you add the setting lists every object whose owner differs. After that plan is applied, only new objects appear.
+
+## Requirements
+
+`pgschema` does not create roles. The owner must exist on the target database, and `plan` fails if it does not.
+
+A superuser can apply any ownership change. For any other role, PostgreSQL requires that the role running `apply`:
+
+- owns the object being changed, which is the case for everything it created
+- is able to `SET ROLE` to the new owner, usually by being a member of it
+
+The new owner needs the `CREATE` privilege on the schema to receive objects, which it has once it owns the schema, and on the database to receive the schema.
+
+A common setup is a login role for deployments that is a member of a non-login owner role:
+
+```sql
+CREATE ROLE app_owner NOLOGIN;
+CREATE ROLE deployer LOGIN;
+GRANT app_owner TO deployer;
+```
+
+The first `apply` after adding the setting changes objects that someone else created. Run it as a superuser, or as the current owner of those objects if that role is a member of the new owner. Later runs can use `deployer`.
+
+## The public Schema
+
+In a new database, `public` is owned by `pg_database_owner`, a role whose only member is the owner of the database. When that owner is the role named in `[schema] owner`, the schema already belongs to it and `plan` leaves `public` alone. Otherwise the plan contains `ALTER SCHEMA public OWNER TO ...`.
+
+## Privileges
+
+An owner holds every privilege on what it owns, and PostgreSQL does not keep a separate grant for it. A `GRANT` to the owner role in your schema files is therefore not planned, and a grant the role already has on the target is not revoked. Grants to other roles are managed as usual.
+
+## Concurrent Change Detection
+
+With the setting, owners are part of the [schema fingerprint](/cli/apply#schema-fingerprint-validation). If an owner changes between `plan` and `apply`, `apply` stops and asks for a new plan.
+
+When you apply a saved plan with `--plan`, use the same `pgschema.toml` the plan was generated with. A plan made with `[schema] owner` fails the fingerprint check if `apply` runs without it, and the other way round.
+
+## What It Does Not Do
+
+- `OWNER TO` statements in schema files are still skipped with a warning. The owner comes from `pgschema.toml` only, so the same schema files work in environments with different owners.
+- `dump` does not write owners.
+- There is one owner for the whole schema. A different owner for a single object is not supported.
+- The constructor functions PostgreSQL generates for a range type keep the role that created the type. `ALTER TYPE ... OWNER TO` does not reach them, and `pg_dump` does not change them either. The multirange type does get the owner: on PostgreSQL 15 and 16 the plan has a second `ALTER TYPE` for it, which later versions do themselves.

@@ -10,7 +10,7 @@ import (
 
 // noEffectReasons explains, per kind, why the statement cannot change the plan.
 var noEffectReasons = map[postgres.NoEffectKind]string{
-	postgres.NoEffectOwner:                   "pgschema does not manage object ownership; change the owner outside pgschema, see https://www.pgschema.com/syntax/unsupported#object-ownership",
+	postgres.NoEffectOwner:                   "ownership is not read from schema files; set [schema] owner in pgschema.toml to manage the owner of the schema and its objects, see https://www.pgschema.com/syntax/unsupported#object-ownership",
 	postgres.NoEffectGlobalDefaultPrivileges: "pgschema manages default privileges only with IN SCHEMA; apply global ones outside pgschema, see https://www.pgschema.com/syntax/unsupported#global-default-privileges",
 }
 

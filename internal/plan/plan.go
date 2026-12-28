@@ -177,9 +177,9 @@ func groupDiffs(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) []E
 	// Convert diffs to steps
 	for _, d := range diffs {
 		// The first step of a change lists it; the others continue it.
-		continuation := false
+		continuation := d.Continuation
 		if key := sameChangeKey(d); key != "" {
-			continuation = begun[key]
+			continuation = continuation || begun[key]
 			begun[key] = true
 		}
 		label := changeLabel(d)
@@ -542,6 +542,12 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 	// Single-pass: process all steps, determining parent type from step.Type prefix
 	// Sub-resource types encode their parent: "table.index", "view.index", "materialized_view.index"
 	for _, step := range dataToProcess {
+		// The owner of a non-table object: a change of that object
+		if parent, ok := ownerStepParent(step.Type); ok {
+			nonTableOperations[parent] = append(nonTableOperations[parent], "alter")
+			continue
+		}
+
 		// Normalize object type to match the expected format (add 's' for plural)
 		stepObjTypeStr := step.Type
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
@@ -1171,6 +1177,17 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 		// Normalize underscores to spaces to match Type constants
 		stepObjTypeStr = strings.ReplaceAll(stepObjTypeStr, "_", " ")
 
+		// An ownership change is listed as a change of its object
+		if parent, ok := ownerStepParent(step.Type); ok {
+			if parent == objType {
+				changes = append(changes, struct {
+					operation string
+					path      string
+				}{operation: "alter", path: step.Path})
+			}
+			continue
+		}
+
 		if stepObjTypeStr == objType {
 			changes = append(changes, struct {
 				operation string
@@ -1223,6 +1240,20 @@ func nonTableDisplayName(path string) string {
 	return getLastPathComponent(path)
 }
 
+// ownerStepSuffix ends the type of an ownership step ("function.owner").
+const ownerStepSuffix = ".owner"
+
+// ownerStepParent returns the summary type an ownership step belongs to
+// ("functions" for "function.owner"). Ownership of a table, view or
+// materialized view is a sub-resource of it and reports false here.
+func ownerStepParent(stepType string) (string, bool) {
+	parent, ok := strings.CutSuffix(stepType, ownerStepSuffix)
+	if !ok || isSubResource(stepType) {
+		return "", false
+	}
+	return strings.ReplaceAll(parent, "_", " ") + "s", true
+}
+
 // isSubResource checks if the given type is a sub-resource of tables, views, or materialized views
 func isSubResource(objType string) bool {
 	return (strings.HasPrefix(objType, "table.") && objType != "table") ||
@@ -1257,7 +1288,8 @@ func extractTablePathFromSubResource(subResourcePath, subResourceType string) st
 		return ""
 	}
 	switch subResourceType {
-	case "table.rls", "table.comment", "view.comment", "materialized_view.comment":
+	case "table.rls", "table.comment", "view.comment", "materialized_view.comment",
+		"table.owner", "view.owner", "materialized_view.owner":
 		// The path is the path of the table or view itself
 		return subResourcePath
 	}

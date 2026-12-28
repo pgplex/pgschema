@@ -54,7 +54,7 @@
           },
           {
             "group": "Configuration",
-            "pages": ["cli/plan-db", "cli/ignore", "cli/dotenv"]
+            "pages": ["cli/plan-db", "cli/ignore", "cli/owner", "cli/dotenv"]
           }
         ]
       },

@@ -26,7 +26,8 @@
           },
           "type": "table.index",
           "operation": "alter",
-          "path": "public.docs.idx_docs_title"
+          "path": "public.docs.idx_docs_title",
+          "continuation": true
         }
       ]
     },
@@ -36,13 +37,15 @@
           "sql": "DROP INDEX IF EXISTS idx_docs_title;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.docs.idx_docs_title"
+          "path": "public.docs.idx_docs_title",
+          "continuation": true
         },
         {
           "sql": "ALTER INDEX idx_docs_title_pgschema_new RENAME TO idx_docs_title;",
           "type": "table.index",
           "operation": "alter",
-          "path": "public.docs.idx_docs_title"
+          "path": "public.docs.idx_docs_title",
+          "continuation": true
         }
       ]
     },
@@ -66,7 +69,8 @@
           },
           "type": "table.index",
           "operation": "create",
-          "path": "public.docs.idx_docs_body"
+          "path": "public.docs.idx_docs_body",
+          "continuation": true
         }
       ]
     }

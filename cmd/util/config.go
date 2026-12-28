@@ -34,6 +34,26 @@ type Config struct {
 	// Ignore lists the objects excluded from dump, plan, and apply. It is nil
 	// when the file has no [ignore] table.
 	Ignore *ir.IgnoreConfig `toml:"ignore,omitempty"`
+
+	// Schema holds the settings of the schema a run targets. It is nil when
+	// the file has no [schema] table.
+	Schema *SchemaConfig `toml:"schema,omitempty"`
+}
+
+// SchemaConfig is the [schema] table.
+type SchemaConfig struct {
+	// Owner is the role that owns the schema and every object pgschema manages
+	// in it. Empty means ownership is not managed.
+	Owner string `toml:"owner,omitempty"`
+}
+
+// SchemaOwner returns the role [schema] owner names, or "" when ownership is
+// not managed.
+func (project Config) SchemaOwner() string {
+	if project.Schema == nil {
+		return ""
+	}
+	return project.Schema.Owner
 }
 
 // AddConfigFlag registers --config on a command.
@@ -114,6 +134,12 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 			}
 		}
 		return nil, fmt.Errorf("unknown key(s) in %s: %s (see %s)", filePath, strings.Join(keys, ", "), configDocsURL)
+	}
+
+	// An empty owner is not "unmanaged": with owner = "$UNSET" expanded by a
+	// template, the run would silently stop managing ownership.
+	if md.IsDefined("schema", "owner") && config.Schema.Owner == "" {
+		return nil, fmt.Errorf("schema.owner in %s is empty: name a role, or delete the key to leave ownership unmanaged", filePath)
 	}
 
 	logger.Get().Debug("loaded config file", "file", filePath)

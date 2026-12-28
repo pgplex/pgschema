@@ -36,7 +36,7 @@ We plan to support most schema-level commands in the future. Please check other 
 
 ## Object Ownership
 
-`pgschema` does not manage which role owns an object. Like `pg_dump --no-owner`, `dump` never emits `ALTER ... OWNER TO`, and `plan` does not compare owners, so the same schema file stays portable across environments where owners differ.
+`pgschema` does not read ownership from schema files. Like `pg_dump --no-owner`, `dump` never emits `ALTER ... OWNER TO`, so the same schema file stays portable across environments where owners differ. To manage ownership, name the owner in `pgschema.toml` instead: see [Ownership](/cli/owner).
 
 This applies to every `OWNER TO` form on schema-level objects:
 
@@ -57,10 +57,11 @@ It also applies to the schema and the database themselves:
 An `OWNER TO` statement in your schema files has no effect on the plan. `plan` and `apply` print a warning for it and skip it, and the owner on the target database stays as it is. When `OWNER TO` shares an `ALTER TABLE` with other actions, only the `OWNER TO` action is skipped.
 </Warning>
 
-Objects created by `apply` are owned by the role that runs it. To get a specific owner, run `apply` as that role, or change the owner outside of `pgschema`:
+Without `[schema] owner`, objects created by `apply` are owned by the role that runs it, and `plan` does not compare owners. To give the schema and everything in it one owner, set it in `pgschema.toml`:
 
-```sql
-ALTER TABLE orders OWNER TO app_owner;
+```toml
+[schema]
+owner = "app_owner"
 ```
 
 ## Global Default Privileges

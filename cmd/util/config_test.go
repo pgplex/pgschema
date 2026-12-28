@@ -352,3 +352,51 @@ func TestConfigFileFromFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfig_SchemaOwner(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, "[schema]\nowner = \"app_owner\"\n\n[ignore]\ntables = [\"temp_*\"]\n"))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if got := config.SchemaOwner(); got != "app_owner" {
+		t.Errorf("SchemaOwner() = %q, want %q", got, "app_owner")
+	}
+	if config.Ignore == nil || len(config.Ignore.Tables) != 1 {
+		t.Errorf("[ignore] next to [schema] was not loaded: %+v", config.Ignore)
+	}
+
+	// No [schema] table, or one without owner, leaves ownership unmanaged.
+	for _, content := range []string{"", "[schema]\n", "[ignore]\ntables = [\"temp_*\"]\n"} {
+		config, err := LoadConfig(writeConfig(t, content))
+		if err != nil {
+			t.Fatalf("LoadConfig(%q) error = %v", content, err)
+		}
+		if got := config.SchemaOwner(); got != "" {
+			t.Errorf("SchemaOwner() for %q = %q, want empty", content, got)
+		}
+	}
+}
+
+func TestLoadConfig_SchemaOwnerInvalid(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{name: "empty owner", content: "[schema]\nowner = \"\"\n", want: "schema.owner"},
+		{name: "misspelt key", content: "[schema]\nowenr = \"app_owner\"\n", want: "schema.owenr"},
+		{name: "owner at the top level", content: "owner = \"app_owner\"\n", want: "owner"},
+		{name: "owner of the wrong type", content: "[schema]\nowner = [\"app_owner\"]\n", want: "owner"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, err := LoadConfig(writeConfig(t, tt.content))
+			if err == nil {
+				t.Fatalf("LoadConfig() should fail, got %+v", config)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q should mention %q", err.Error(), tt.want)
+			}
+		})
+	}
+}
