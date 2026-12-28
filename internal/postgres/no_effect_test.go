@@ -71,6 +71,26 @@ CREATE USER MAPPING IF NOT EXISTS FOR app_login SERVER files;`,
 			kept: []string{"CREATE USER MAPPING IF NOT EXISTS FOR app_login SERVER files;"},
 		},
 		{
+			name: "names with letters outside ASCII are one identifier",
+			sql: `GRANT léon TO bob;
+REVOKE Éon FROM bob;
+GRANT SELECT ON item TO léon;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectRole, SQL: `GRANT léon TO bob`},
+				{Kind: NoEffectRole, SQL: `REVOKE Éon FROM bob`},
+			},
+			kept: []string{"GRANT SELECT ON item TO léon;"},
+		},
+		{
+			name: "a nested block comment ends at its own end",
+			sql: `/* outer /* inner */ still outer */ DROP ROLE retired;
+/* outer /* inner */ ALTER TABLE item OWNER TO nobody; */
+CREATE TABLE item (id int);`,
+			want: []NoEffectStatement{{Kind: NoEffectRole, SQL: `DROP ROLE retired`}},
+			kept: []string{"/* outer /* inner */ still outer */", "ALTER TABLE item OWNER TO nobody; */", "CREATE TABLE item (id int);"},
+			gone: []string{"DROP ROLE"},
+		},
+		{
 			name: "object grants and user mappings are not role statements",
 			sql: `GRANT SELECT ON item TO app_login;
 GRANT SELECT (id, note), UPDATE (note) ON TABLE item TO app_login;
