@@ -1,21 +1,49 @@
 package ir
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"hash"
 	"io"
+	"slices"
 
 	"github.com/pgplex/pgschema/ir/queries"
 )
 
-// RowDigest covers every row in primary key order, projected onto the columns
-// that still read the same way after the plan's schema changes.
+// RowDigest covers the values that survive the plan's schema changes.
+// A primary key collation change can reorder the same rows between planning
+// and the locked read. Sort a copy by projected text bytes so both checks
+// agree without changing the inspected order used by schema fingerprints.
 func RowDigest(rows []*Row, indexes []int) string {
+	compare := func(a, b *string) int {
+		switch {
+		case a == b:
+			return 0
+		case a == nil:
+			return -1
+		case b == nil:
+			return 1
+		default:
+			return cmp.Compare(*a, *b)
+		}
+	}
+	ordered := slices.Clone(rows)
+	slices.SortFunc(ordered, func(a, b *Row) int {
+		if indexes == nil {
+			return slices.CompareFunc(a.Values, b.Values, compare)
+		}
+		for _, i := range indexes {
+			if c := compare(a.Values[i], b.Values[i]); c != 0 {
+				return c
+			}
+		}
+		return 0
+	})
 	h := sha256.New()
-	HashRows(h, rows, indexes)
+	HashRows(h, ordered, indexes)
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
