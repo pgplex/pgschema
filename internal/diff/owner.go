@@ -135,7 +135,7 @@ func (scope ownerScope) ownedObjectOf(source DiffSource) (ownedObject, bool) {
 			return ownedObject{}, false
 		}
 		// The catalog's own spelling of the arguments. The parsed parameters
-		// lose part of an unnamed multi-word type (timestamp with time zone).
+		// lose part of an unnamed type whose quoted name has a space in it.
 		arguments := s.IdentityArguments
 		if arguments == "" {
 			arguments = s.GetArguments()

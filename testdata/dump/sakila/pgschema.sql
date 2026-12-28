@@ -809,11 +809,11 @@ AS $_$
 $_$;
 
 --
--- Name: last_day(with time zone); Type: FUNCTION; Schema: -; Owner: -
+-- Name: last_day(timestamptz); Type: FUNCTION; Schema: -; Owner: -
 --
 
 CREATE OR REPLACE FUNCTION last_day(
-    timestamp with time zone
+    timestamptz
 )
 RETURNS date
 LANGUAGE sql
