@@ -36,7 +36,8 @@
           "sql": "CREATE OR REPLACE FUNCTION upper(\n    text\n)\nRETURNS varchar\nLANGUAGE sql\nIMMUTABLE\nAS $_$ SELECT $1\n$_$;",
           "type": "function",
           "operation": "alter",
-          "path": "public.upper"
+          "path": "public.upper",
+          "continuation": true
         },
         {
           "sql": "DROP PROCEDURE IF EXISTS public.length(IN text);",
@@ -48,7 +49,8 @@
           "sql": "CREATE OR REPLACE PROCEDURE length(\n    IN text\n)\nLANGUAGE sql\nAS $$ SELECT 2 \n$$;",
           "type": "procedure",
           "operation": "alter",
-          "path": "public.length"
+          "path": "public.length",
+          "continuation": true
         }
       ]
     }
