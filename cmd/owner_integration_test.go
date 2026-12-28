@@ -130,6 +130,7 @@ CREATE TABLE event_2026 PARTITION OF event FOR VALUES FROM ('2026-01-01') TO ('2
 CREATE FUNCTION double(n integer) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT n * 2 $$;
 CREATE FUNCTION double(n bigint) RETURNS bigint LANGUAGE sql IMMUTABLE AS $$ SELECT n * 2 $$;
 CREATE PROCEDURE touch(INOUT n integer) LANGUAGE plpgsql AS $$ BEGIN n := n + 1; END $$;
+CREATE PROCEDURE touch(INOUT n bigint DEFAULT 0) LANGUAGE plpgsql AS $$ BEGIN n := n + 1; END $$;
 CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
 CREATE VIEW legacy_notes AS SELECT note FROM legacy;
 CREATE MATERIALIZED VIEW item_codes AS SELECT code FROM item;
@@ -203,6 +204,7 @@ ALTER SEQUENCE audit_seq OWNED BY audit.id;
 CREATE FUNCTION double(n integer) RETURNS bigint LANGUAGE sql IMMUTABLE AS $$ SELECT n::bigint * 2 $$;
 CREATE FUNCTION double(n bigint) RETURNS bigint LANGUAGE sql IMMUTABLE AS $$ SELECT n * 3 $$;
 CREATE PROCEDURE touch(INOUT n integer) LANGUAGE plpgsql AS $$ BEGIN n := n + 2; END $$;
+CREATE PROCEDURE touch(INOUT n bigint) LANGUAGE plpgsql AS $$ BEGIN n := n + 1; END $$;
 CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
 CREATE VIEW legacy_notes AS SELECT note, id FROM legacy;
 CREATE MATERIALIZED VIEW item_codes AS SELECT code, id FROM item;
@@ -217,7 +219,8 @@ GRANT SELECT ON audit TO owner_it_reader;
 	require.Contains(t, thirdSQL, "ALTER TABLE audit OWNER TO "+owner+";")
 	require.Contains(t, thirdSQL, "ALTER FUNCTION double(n integer) OWNER TO "+owner+";", "a function dropped and created again")
 	require.NotContains(t, thirdSQL, "ALTER FUNCTION double(n bigint) OWNER TO", "CREATE OR REPLACE keeps the owner")
-	require.Contains(t, thirdSQL, "ALTER PROCEDURE touch(INOUT n integer) OWNER TO "+owner+";", "a changed procedure is dropped and created again")
+	require.NotContains(t, thirdSQL, "ALTER PROCEDURE touch(INOUT n integer) OWNER TO", "CREATE OR REPLACE keeps the owner")
+	require.Contains(t, thirdSQL, "ALTER PROCEDURE touch(INOUT n bigint) OWNER TO "+owner+";", "removing a parameter default requires dropping and recreating the procedure")
 	require.NotContains(t, thirdSQL, "ALTER VIEW legacy_notes OWNER TO", "CREATE OR REPLACE keeps the owner")
 	require.NotContains(t, thirdSQL, "ALTER SCHEMA")
 	require.NoError(t, applyAs(third, deploy, deployPassword), "plan:\n%s", thirdSQL)
