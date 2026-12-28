@@ -512,9 +512,16 @@ func executeGroup(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup
 func executeGroupConcatenated(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, groupNum int, quiet bool, retry lockRetryConfig) error {
 	var sqlStatements []string
 
-	// Collect all SQL statements
+	// Pin literal input settings in the same implicit transaction as the
+	// rows. Leave preceding DDL (e.g. column defaults) under its own settings.
+	pinned := false
 	for _, step := range group.Steps {
-		sqlStatements = append(sqlStatements, step.SQL)
+		stmt := step.SQL
+		if step.Row != nil && !pinned {
+			stmt = ir.DataWriteSettings + ";\n" + stmt
+			pinned = true
+		}
+		sqlStatements = append(sqlStatements, stmt)
 	}
 
 	// Concatenate all SQL statements
@@ -560,7 +567,12 @@ func executeGroupIndividually(ctx context.Context, conn *sql.Conn, group plan.Ex
 				fmt.Printf("  Executing: %s\n", truncateSQL(step.SQL, 80))
 			}
 
-			_, err := util.ExecContextWithLogging(ctx, conn, step.SQL, fmt.Sprintf("execute statement in group %d, step %d", groupNum, stepIdx+1))
+			stmt := step.SQL
+			if step.Row != nil {
+				// Each call here runs in its own implicit transaction.
+				stmt = ir.DataWriteSettings + ";\n" + stmt
+			}
+			_, err := util.ExecContextWithLogging(ctx, conn, stmt, fmt.Sprintf("execute statement in group %d, step %d", groupNum, stepIdx+1))
 			if err != nil {
 				return fmt.Errorf("failed to execute statement in group %d, step %d: %w", groupNum, stepIdx+1, err)
 			}

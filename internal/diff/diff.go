@@ -338,7 +338,7 @@ type ddlDiff struct {
 	modifiedTables     []*tableDiff
 	allNewTables       map[string]*ir.Table
 	oldTables          map[string]*ir.Table
-	dataDiffs          []*tableDataDiff // row changes of the tables listed under [data]
+	dataDiffs          []Diff // row changes of the tables listed under [data]
 	partitionIndexes   *partitionIndexCreationPlan
 	// inheritanceChildEffects are the DROP COLUMN and DROP CONSTRAINT
 	// statements inheritance descendants need after their parents' drops
@@ -634,9 +634,8 @@ type rlsChange struct {
 // GenerateMigration generates the migration diff using standard "smart qualification"
 // (the target-schema prefix is omitted on entity names).
 //
-// It has no error result, and panics on the one error there is: the rows of a
-// table listed under [data] that cannot be compared (see diffTableData). A
-// caller that plans rows uses GenerateMigrationForTarget.
+// It panics if managed rows cannot be compared or ordered. Callers that
+// plan rows use GenerateMigrationForTarget to handle these errors.
 func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
 	return mustGenerate(generateMigration(oldIR, newIR, targetSchema, false, 0, false))
 }
@@ -1123,7 +1122,11 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		if err != nil {
 			return nil, err
 		}
-		diff.dataDiffs = dataDiffs
+		rows := newDiffCollector()
+		if err := generateDataSQL(dataDiffs, targetSchema, rows); err != nil {
+			return nil, err
+		}
+		diff.dataDiffs = rows.diffs
 	}
 
 	// Compare views across all schemas
@@ -2158,10 +2161,6 @@ func (d *ddlDiff) collectMigrationSQL(targetSchema string, collector *diffCollec
 
 	// Finally: Modify operations
 	d.generateModifySQL(targetSchema, collector, preDroppedViews, typeDropsAfterTables)
-
-	// Rows of the tables listed under [data], once every table, column and
-	// constraint is as the desired state has it
-	generateDataSQL(d.dataDiffs, targetSchema, collector)
 }
 
 // generatePreDropMaterializedViewsSQL drops materialized views that depend on
@@ -3291,8 +3290,17 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// constraint drops below succeed; they are recreated right after (issue #439)
 	generateDropRecreatedFKsSQL(d.fkPreDrops, targetSchema, collector)
 
-	// Modify tables
+	// Keep the column changes that require a backfill with the row statements.
+	afterRows, beforeViews := d.splitDataColumnChanges(targetSchema)
+	rows := append(d.dataDiffs, afterRows...)
 	generateModifyTablesSQL(d.modifiedTables, d.droppedTables, d.fkPreDrops, d.suppressedInlineFKs, targetSchema, collector)
+
+	// A view reading the column blocks ALTER TYPE. Finish a narrowing
+	// conversion before recreating dependent views, just like other retypes.
+	if beforeViews {
+		collector.diffs = append(collector.diffs, rows...)
+		rows = nil
+	}
 
 	// Columns inheritance descendants drop once every parent has (see inherit.go)
 	generateInheritanceChildDropsSQL(d.inheritanceChildEffects, targetSchema, collector)
@@ -3408,6 +3416,8 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	generateModifyColumnPrivilegesSQL(d.modifiedColumnPrivileges, targetSchema, collector)
 	generateCreatePrivilegesSQL(d.addedPrivileges, targetSchema, collector)
 	generateCreateColumnPrivilegesSQL(d.addedColumnPrivileges, targetSchema, collector)
+
+	collector.diffs = append(collector.diffs, rows...)
 }
 
 // generateDropSQL generates DROP statements in reverse dependency order

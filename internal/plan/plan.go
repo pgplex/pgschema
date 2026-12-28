@@ -925,7 +925,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 		// Show sub-resources for this table
 		if subResourceList, exists := subResources[tablePath]; exists {
 			// Sort sub-resources by type then path, and the rows after them by
-			// key: the row statements run after the schema changes.
+			// key. The SQL section shows the execution order.
 			sort.Slice(subResourceList, func(i, j int) bool {
 				a, b := subResourceList[i], subResourceList[j]
 				if (a.row != nil) != (b.row != nil) {

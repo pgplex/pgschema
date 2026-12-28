@@ -76,7 +76,7 @@ func dataSQLWithTypes(t *testing.T, current, desired *ir.Table, types dataTypes)
 	diffs, err := diffTableData(tables(current), tables(desired), types, "public")
 	require.NoError(t, err)
 	collector := newDiffCollector()
-	generateDataSQL(diffs, "public", collector)
+	require.NoError(t, generateDataSQL(diffs, "public", collector))
 	var statements []string
 	for _, step := range collector.diffs {
 		require.Equal(t, DiffTypeTableData, step.Type)
@@ -1571,7 +1571,7 @@ func TestRowChangeOf_ColumnsInAnotherOrder(t *testing.T) {
 	diffs, err := diffTableData(map[string]*ir.Table{"public.country": current}, map[string]*ir.Table{"public.country": desired}, dataTypes{}, "public")
 	require.NoError(t, err)
 	collector := newDiffCollector()
-	generateDataSQL(diffs, "public", collector)
+	require.NoError(t, generateDataSQL(diffs, "public", collector))
 	require.Len(t, collector.diffs, 1)
 	require.Equal(t, "UPDATE country SET rank = '20', name = 'Aotearoa' WHERE code = 'NZ';", collector.diffs[0].Statements[0].SQL)
 
