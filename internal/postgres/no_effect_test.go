@@ -126,11 +126,36 @@ CREATE INDEX idx ON item (id);`,
 			gone: []string{"eval_other"},
 		},
 		{
-			name: "objects outside the schema are left alone",
+			// Both name their object, so on an external plan database they would
+			// change a real schema's or database's owner.
+			name: "schema and database owner",
 			sql: `ALTER SCHEMA app OWNER TO eval_other;
-ALTER DATABASE app OWNER TO eval_other;`,
+ALTER DATABASE app OWNER TO eval_other;
+alter schema "App Schema" owner to CURRENT_USER;
+ALTER DATABASE owner OWNER TO "Eval Other";`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectOwner, SQL: `ALTER SCHEMA app OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER DATABASE app OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `alter schema "App Schema" owner to CURRENT_USER`},
+				{Kind: NoEffectOwner, SQL: `ALTER DATABASE owner OWNER TO "Eval Other"`},
+			},
+			gone: []string{"OWNER TO", "owner to", "eval_other", "Eval Other"},
+		},
+		{
+			name: "other schema and database statements are kept",
+			sql: `ALTER SCHEMA app RENAME TO owner;
+ALTER SCHEMA owner RENAME TO app;
+ALTER DATABASE app SET search_path TO owner, public;
+ALTER DATABASE app RENAME TO owner;
+ALTER TABLESPACE fast OWNER TO eval_other;`,
 			want: nil,
-			kept: []string{"ALTER SCHEMA app OWNER TO", "ALTER DATABASE app OWNER TO"},
+			kept: []string{
+				"ALTER SCHEMA app RENAME TO owner;",
+				"ALTER SCHEMA owner RENAME TO app;",
+				"ALTER DATABASE app SET search_path TO owner, public;",
+				"ALTER DATABASE app RENAME TO owner;",
+				"ALTER TABLESPACE fast OWNER TO eval_other;",
+			},
 		},
 		{
 			name: "semicolon inside a quoted identifier does not split",

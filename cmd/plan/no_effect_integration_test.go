@@ -38,6 +38,8 @@ func TestPlan_WarnsAboutNoEffectStatements(t *testing.T) {
 		CREATE TABLE note (id integer);
 		ALTER TABLE note OWNER TO absent_role, ADD PRIMARY KEY (id);
 		ALTER DEFAULT PRIVILEGES FOR ROLE absent_role GRANT SELECT ON TABLES TO absent_role;
+		ALTER SCHEMA public OWNER TO absent_role;
+		ALTER DATABASE absent_database OWNER TO absent_role;
 	`), 0644))
 
 	var warnings bytes.Buffer
@@ -64,4 +66,75 @@ func TestPlan_WarnsAboutNoEffectStatements(t *testing.T) {
 	require.Contains(t, out, "Warning: OWNER TO action has no effect: ALTER TABLE note OWNER TO absent_role, ADD PRIMARY KEY (id)")
 	require.Contains(t, out, "Warning: statement has no effect: ALTER DEFAULT PRIVILEGES FOR ROLE absent_role GRANT SELECT ON TABLES TO absent_role")
 	require.Contains(t, out, "unsupported#global-default-privileges")
+	require.Contains(t, out, "Warning: statement has no effect: ALTER SCHEMA public OWNER TO absent_role")
+	require.Contains(t, out, "Warning: statement has no effect: ALTER DATABASE absent_database OWNER TO absent_role")
+}
+
+// TestPlan_ExternalPlanDatabaseKeepsOwners verifies that planning changes no
+// owner. ALTER DATABASE and ALTER SCHEMA name their object, so on an external
+// plan database they reach past the temporary schema: with the plan database on
+// the target's cluster, plan used to hand the target database and the plan
+// database's public schema to the role in the schema file.
+func TestPlan_ExternalPlanDatabaseKeepsOwners(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	ctx := context.Background()
+
+	// Both databases are on one cluster, as when a plan database is created
+	// next to the target.
+	targetConn, host, port, targetDB, user, password := sharedTarget.CreateDatabase(t)
+	planConn, _, _, planDB, _, _ := sharedTarget.CreateDatabase(t)
+
+	const role = "no_effect_new_owner"
+	_, err := targetConn.ExecContext(ctx, "CREATE ROLE "+role)
+	require.NoError(t, err)
+
+	owners := func() (database, schema string) {
+		require.NoError(t, targetConn.QueryRowContext(ctx,
+			"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1", targetDB).Scan(&database))
+		require.NoError(t, planConn.QueryRowContext(ctx,
+			"SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'").Scan(&schema))
+		return database, schema
+	}
+	databaseOwner, schemaOwner := owners()
+	// The role cannot be dropped while it owns anything, so give back whatever
+	// a failing run handed it.
+	t.Cleanup(func() {
+		_, _ = targetConn.ExecContext(ctx, "ALTER DATABASE "+targetDB+" OWNER TO "+databaseOwner)
+		_, _ = planConn.ExecContext(ctx, "ALTER SCHEMA public OWNER TO "+schemaOwner)
+		_, _ = targetConn.ExecContext(ctx, "DROP ROLE IF EXISTS "+role)
+	})
+
+	file := filepath.Join(t.TempDir(), "schema.sql")
+	require.NoError(t, os.WriteFile(file, []byte(`
+		CREATE TABLE item (id integer PRIMARY KEY);
+		ALTER DATABASE `+targetDB+` OWNER TO `+role+`;
+		ALTER SCHEMA public OWNER TO `+role+`;
+	`), 0644))
+
+	var warnings bytes.Buffer
+	warningWriter = &warnings
+	defer func() { warningWriter = os.Stderr }()
+
+	config := &PlanConfig{
+		Host: host, Port: port, DB: targetDB, User: user, Password: password,
+		Schema: "public", File: file, ApplicationName: "pgschema-test",
+		PlanDBHost: host, PlanDBPort: port, PlanDBDatabase: planDB, PlanDBUser: user, PlanDBPassword: password,
+	}
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+	require.True(t, p.HasAnyChanges(), "the table should still be planned")
+
+	gotDatabaseOwner, gotSchemaOwner := owners()
+	require.Equal(t, databaseOwner, gotDatabaseOwner, "plan changed the target database's owner")
+	require.Equal(t, schemaOwner, gotSchemaOwner, "plan changed the owner of the plan database's public schema")
+
+	out := warnings.String()
+	require.Contains(t, out, "Warning: statement has no effect: ALTER DATABASE "+targetDB+" OWNER TO "+role)
+	require.Contains(t, out, "Warning: statement has no effect: ALTER SCHEMA public OWNER TO "+role)
 }

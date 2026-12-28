@@ -9,7 +9,7 @@ import (
 type NoEffectKind string
 
 const (
-	// NoEffectOwner is ALTER <object> ... OWNER TO: object ownership follows the
+	// NoEffectOwner is ALTER <object> ... OWNER TO: ownership follows the
 	// pg_dump --no-owner model and is never compared (issue #602).
 	NoEffectOwner NoEffectKind = "owner"
 	// NoEffectGlobalDefaultPrivileges is ALTER DEFAULT PRIVILEGES without
@@ -28,14 +28,19 @@ type NoEffectStatement struct {
 }
 
 // ownerAlterKinds are the ALTER targets whose OWNER TO is reported, mapped to the
-// keyword that must follow for two-word kinds. ALTER SCHEMA, ALTER DATABASE,
-// ALTER FOREIGN DATA WRAPPER and the like are left alone: they are not
-// schema-level objects.
+// keyword that must follow for two-word kinds.
+//
+// Schema and database are not schema-level objects, but they are named in the
+// statement, so it reaches past the temporary schema: on an external plan
+// database it changes the owner of a real schema, or of any database in that
+// cluster, the target included. ALTER FOREIGN DATA WRAPPER and the like are
+// left alone.
 var ownerAlterKinds = map[string]string{
 	"table": "", "view": "", "index": "", "sequence": "",
 	"function": "", "procedure": "", "routine": "", "aggregate": "",
 	"type": "", "domain": "",
 	"materialized": "view", "foreign": "table",
+	"schema": "", "database": "",
 }
 
 // ownerNameIntroducers precede an identifier, so an `owner` that follows one is
@@ -46,8 +51,9 @@ var ownerNameIntroducers = map[string]bool{
 
 // StripNoEffectStatements finds the statements in sql that cannot affect the
 // plan and returns sql without them, so they neither fail nor leave state behind
-// in the plan database. A global ALTER DEFAULT PRIVILEGES would otherwise persist
-// on an external plan database, and an OWNER TO role is not stubbed there.
+// in the plan database. On an external plan database a global ALTER DEFAULT
+// PRIVILEGES would otherwise persist and a schema or database OWNER TO would
+// change a real owner; an OWNER TO role is not stubbed there either.
 //
 // The scan is textual and best-effort: string literals, comments and
 // dollar-quoted bodies are skipped, so statements inside a DO block or function
