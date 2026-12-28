@@ -48,8 +48,10 @@ func ValidateDataTables(schemaIR *IR, schemaName string, cfg *DataConfig) error 
 	var tables []*Table
 	if dbSchema, ok := schemaIR.GetSchema(schemaName); ok {
 		for _, name := range slices.Sorted(maps.Keys(dbSchema.Tables)) {
-			if cfg.IsDataTable(name) {
-				tables = append(tables, dbSchema.Tables[name])
+			// An ignored table may still have a placeholder for its triggers.
+			table := dbSchema.Tables[name]
+			if !table.IsExternal && cfg.IsDataTable(name) {
+				tables = append(tables, table)
 			}
 		}
 		for _, table := range tables {

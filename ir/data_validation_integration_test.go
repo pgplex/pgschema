@@ -689,6 +689,30 @@ CREATE TABLE audit (id integer PRIMARY KEY, target ref);
 		})
 	}
 
+	t.Run("ignored table with a trigger", func(t *testing.T) {
+		conn := database(t)
+		execSQL(t, conn, `
+CREATE TABLE audit (id integer PRIMARY KEY, note text);
+CREATE FUNCTION audit_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER on_insert BEFORE INSERT ON audit FOR EACH ROW EXECUTE FUNCTION audit_insert();
+CREATE TABLE country (id integer PRIMARY KEY, note text);
+`)
+		inspector := ir.NewInspector(conn, &ir.IgnoreConfig{Tables: []string{"audit"}})
+		db, err := inspector.BuildIR(t.Context(), "public")
+		require.NoError(t, err)
+		audit := db.Schemas["public"].Tables["audit"]
+		require.NotNil(t, audit)
+		require.True(t, audit.IsExternal)
+		require.Contains(t, audit.Triggers, "on_insert")
+
+		require.NoError(t, ir.ValidateDataTables(db, "public", listed("aud*")))
+		config := listed("*")
+		config.IgnoreColumns = []string{"note"}
+		require.NoError(t, ir.ValidateDataTables(db, "public", config))
+		config.IgnoreColumns = []string{"audit.note"}
+		require.ErrorContains(t, ir.ValidateDataTables(db, "public", config), `entry "audit.note" matches no column`)
+	})
+
 	t.Run("ignore_columns without a listed table", func(t *testing.T) {
 		conn := database(t)
 		execSQL(t, conn, "CREATE TABLE log (line text, updated_at timestamptz)")
