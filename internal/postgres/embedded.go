@@ -59,26 +59,12 @@ type EmbeddedPostgresConfig struct {
 	Extensions map[string]string
 }
 
-// DetectMajorVersionAndExtensionsFromDB connects to a database and detects its
+// DetectMajorVersionAndExtensions connects to a database and detects its
 // PostgreSQL major version along with the installation schema of every installed
 // extension (keyed by extension name). Gathering both over a single connection
 // avoids a second connect/close round trip during plan generation. The version is
 // not checked here: which versions are supported depends on the plan database
 // (see MapToEmbeddedPostgresVersion and NewExternalDatabase).
-func DetectMajorVersionAndExtensionsFromDB(host string, port int, database, user, password, sslmode string) (int, map[string]string, error) {
-	config := util.ConnectionConfig{
-		Host:     host,
-		Port:     port,
-		Database: database,
-		User:     user,
-		Password: password,
-		SSLMode:  sslmode,
-	}.WithTargetEnv()
-
-	return DetectMajorVersionAndExtensions(&config)
-}
-
-// DetectMajorVersionAndExtensions probes the target with its full connection settings.
 func DetectMajorVersionAndExtensions(config *util.ConnectionConfig) (int, map[string]string, error) {
 	db, err := util.Connect(config)
 	if err != nil {

@@ -168,9 +168,7 @@ func generateDropTriggersFromModifiedTables(tables []*tableDiff, targetSchema st
 
 	// Collect all dropped triggers from modified tables
 	for _, tableDiff := range tables {
-		for _, trigger := range tableDiff.DroppedTriggers {
-			allTriggers = append(allTriggers, trigger)
-		}
+		allTriggers = append(allTriggers, tableDiff.DroppedTriggers...)
 	}
 
 	// Sort all triggers by name for consistent ordering
@@ -208,9 +206,7 @@ func generateDropTriggersFromModifiedViews(views []*viewDiff, targetSchema strin
 		if preDroppedViews != nil && preDroppedViews[viewKey] {
 			continue
 		}
-		for _, trigger := range viewDiff.DroppedTriggers {
-			allTriggers = append(allTriggers, trigger)
-		}
+		allTriggers = append(allTriggers, viewDiff.DroppedTriggers...)
 	}
 
 	// Sort all triggers by name for consistent ordering
