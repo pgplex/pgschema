@@ -181,7 +181,8 @@ func setStatements(set string, settings ...[]string) string {
 }
 
 // RowQuery returns the SELECT that reads the data columns of a table as text,
-// ordered by primary key. The table must have a primary key.
+// ordered by primary key. The table must have a primary key. ONLY keeps
+// inherited rows with their own table, whose keys can overlap the parent's.
 //
 // The cast names pg_catalog.text, because a type called text earlier on the
 // search_path would otherwise be the one cast to.
@@ -207,7 +208,7 @@ func rowQuery(schema, table string, columns, key []string) string {
 	for i, name := range key {
 		orderBy[i] = QuoteIdentifier(table) + "." + QuoteIdentifier(name)
 	}
-	return fmt.Sprintf("SELECT %s FROM %s.%s ORDER BY %s",
+	return fmt.Sprintf("SELECT %s FROM ONLY %s.%s ORDER BY %s",
 		strings.Join(selects, ", "),
 		QuoteIdentifier(schema), QuoteIdentifier(table),
 		strings.Join(orderBy, ", "))

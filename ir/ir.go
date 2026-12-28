@@ -157,7 +157,7 @@ type Table struct {
 	// excluded from serialization and fingerprints.
 	MergedInheritedChecks map[string]bool `json:"-"`
 	// DataManaged marks tables whose rows belong to the desired state.
-	// These four fields are inspection metadata and stay out of schema JSON.
+	// These fields are inspection metadata and stay out of schema JSON.
 	DataManaged bool `json:"-"`
 	// IgnoredDataColumns names the columns of this table that [data]
 	// ignore_columns says to leave alone, in position order. They are not part
@@ -170,6 +170,9 @@ type Table struct {
 	// KeyFromSequence records whether a key was supplied by a serial or
 	// identity sequence while loading the desired state.
 	KeyFromSequence bool `json:"-"`
+	// IncomingForeignKeys records actions that can change other rows when
+	// this table is updated or deleted. Only target inspection reads them.
+	IncomingForeignKeys []*IncomingForeignKey `json:"-"`
 }
 
 // TableRef identifies a table within a schema.
