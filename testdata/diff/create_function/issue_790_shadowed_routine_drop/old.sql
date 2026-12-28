@@ -10,7 +10,7 @@ LANGUAGE sql IMMUTABLE AS $$ SELECT $1 $$;
 CREATE PROCEDURE abs(integer)
 LANGUAGE sql AS $$ SELECT 1 $$;
 
-CREATE PROCEDURE length(text)
+CREATE PROCEDURE length(text DEFAULT '')
 LANGUAGE sql AS $$ SELECT 1 $$;
 
 -- Not shadowed: its drop stays unqualified

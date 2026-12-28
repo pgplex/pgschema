@@ -15,6 +15,9 @@ CREATE OR REPLACE PROCEDURE example_procedure(
     OUT output_value integer
 )
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET work_mem = '4MB'
 AS $$
 BEGIN
     RAISE NOTICE 'Input value is: %', input_value;

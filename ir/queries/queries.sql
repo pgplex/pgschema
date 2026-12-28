@@ -890,7 +890,9 @@ SELECT
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
     oidvectortypes(p.proargtypes) AS procedure_arguments,
-    pg_get_function_arguments(p.oid) AS procedure_signature
+    pg_get_function_arguments(p.oid) AS procedure_signature,
+    p.prosecdef AS is_security_definer,
+    COALESCE(p.proconfig, '{}') AS set_config
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
@@ -1901,8 +1903,11 @@ SELECT
     COALESCE(desc_proc.description, '') AS procedure_comment,
     deparse.arguments AS procedure_arguments,
     pg_get_function_arguments(deparse.oid) AS procedure_signature,
+    pg_get_function_identity_arguments(deparse.oid) AS procedure_identity_arguments,
     -- Read only when ownership is managed ([schema] owner)
-    COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner,
+    p.prosecdef AS is_security_definer,
+    COALESCE(p.proconfig, '{}') AS set_config
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)

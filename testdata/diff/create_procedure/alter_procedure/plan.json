@@ -3,7 +3,7 @@
   "pgschema_version": "2.0.2",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
-    "hash": "5ed8c11f4b5d48b95679cb241196bbb42ec563d00ec1353bffaa4340c94d213b"
+    "hash": "b3c36d1b1360db74e3e248a88e95301cce1f3bae33dfe16151c64093cd42284a"
   },
   "groups": [
     {
@@ -34,7 +34,7 @@
           "path": "public.log_event"
         },
         {
-          "sql": "CREATE OR REPLACE PROCEDURE log_event(\n    IN message text\n)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n    INSERT INTO event_log (message, logged_at) VALUES (message, NOW());\nEND;\n$$;",
+          "sql": "CREATE OR REPLACE PROCEDURE log_event(\n    IN message text\n)\nLANGUAGE plpgsql\nSECURITY DEFINER\nAS $$\nBEGIN\n    INSERT INTO event_log (message, logged_at) VALUES (message, NOW());\nEND;\n$$;",
           "type": "procedure",
           "operation": "alter",
           "path": "public.log_event",
@@ -45,6 +45,36 @@
           "type": "procedure",
           "operation": "alter",
           "path": "public.log_event"
+        },
+        {
+          "sql": "CREATE OR REPLACE PROCEDURE refresh_cache()\nLANGUAGE plpgsql\nSET work_mem = '16MB'\nAS $$\nBEGIN\n    NULL;\nEND;\n$$;",
+          "type": "procedure",
+          "operation": "alter",
+          "path": "public.refresh_cache"
+        },
+        {
+          "sql": "CREATE OR REPLACE PROCEDURE restricted_job()\nLANGUAGE sql\nSECURITY DEFINER\nAS $$\n    SELECT 2;\n$$;",
+          "type": "procedure",
+          "operation": "alter",
+          "path": "public.restricted_job"
+        },
+        {
+          "sql": "CREATE OR REPLACE PROCEDURE run_job()\nLANGUAGE plpgsql\nAS $$\nBEGIN\n    NULL;\nEND;\n$$;",
+          "type": "procedure",
+          "operation": "alter",
+          "path": "public.run_job"
+        },
+        {
+          "sql": "REVOKE EXECUTE ON PROCEDURE log_event(IN message text) FROM PUBLIC;",
+          "type": "revoked_default_privilege",
+          "operation": "create",
+          "path": "revoked_default.PROCEDURE.log_event(IN message text)"
+        },
+        {
+          "sql": "GRANT EXECUTE ON PROCEDURE log_event(IN message text) TO pg_monitor;",
+          "type": "privilege",
+          "operation": "create",
+          "path": "privileges.PROCEDURE.log_event(IN message text).pg_monitor"
         }
       ]
     }
