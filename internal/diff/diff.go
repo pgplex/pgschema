@@ -2139,7 +2139,13 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	}
 	diff.partitionIndexes = planPartitionIndexCreation(diff.addedTables, newTables, dump)
 	diff.collectMigrationSQL(targetSchema, collector)
-	return addOwnershipSteps(collector.diffs, oldIR, newIR, ownerScope{targetSchema, qualifySchema, targetMajorVersion})
+	return addOwnershipSteps(collector.diffs, oldIR, newIR, ownerScope{
+		targetSchema:      targetSchema,
+		qualifySchema:     qualifySchema,
+		majorVersion:      targetMajorVersion,
+		shadowedFunctions: collector.shadowedFunctions,
+		shadowedTypes:     collector.shadowedTypes,
+	})
 }
 
 // collectMigrationSQL populates the collector with SQL statements for the diff

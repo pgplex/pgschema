@@ -218,3 +218,48 @@ func TestRangeTypeOwnerBeforePostgres17(t *testing.T) {
 		}
 	}
 }
+
+// A routine or type that has the name of a built-in keeps its schema: the bare
+// name would resolve to pg_catalog, and the statement would then be about the
+// built-in (issue #790 for drops).
+func TestOwnerOfShadowedNamesKeepsSchema(t *testing.T) {
+	objects := func(owner string) *ir.Schema {
+		return &ir.Schema{
+			Name:  "app",
+			Owner: "app_owner",
+			Functions: map[string]*ir.Function{
+				"lower(text)": {Schema: "app", Name: "lower", IdentityArguments: "text", Owner: owner},
+				"other(text)": {Schema: "app", Name: "other", IdentityArguments: "text", Owner: owner},
+			},
+			Procedures: map[string]*ir.Procedure{
+				"abs(integer)": {Schema: "app", Name: "abs", Owner: owner},
+			},
+			Aggregates: map[string]*ir.Aggregate{
+				"sum(integer)": {Schema: "app", Name: "sum", Arguments: "integer", Owner: owner},
+			},
+			Types: map[string]*ir.Type{
+				"text":   {Schema: "app", Name: "text", Kind: ir.TypeKindEnum, Owner: owner},
+				"money":  {Schema: "app", Name: "money", Kind: ir.TypeKindDomain, Owner: owner},
+				"status": {Schema: "app", Name: "status", Kind: ir.TypeKindEnum, Owner: owner},
+			},
+		}
+	}
+	scope := ownerScope{
+		targetSchema:      "app",
+		shadowedFunctions: map[string]bool{"lower": true, "abs": true, "sum": true},
+		shadowedTypes:     map[string]bool{"text": true, "money": true},
+	}
+	got := stepSQL(addOwnershipSteps(nil, ownerTestIR(objects("deployer")), ownerTestIR(objects("")), scope))
+	want := []string{
+		"domain.owner/alter: ALTER DOMAIN app.money OWNER TO app_owner;",
+		"type.owner/alter: ALTER TYPE status OWNER TO app_owner;",
+		"type.owner/alter: ALTER TYPE app.text OWNER TO app_owner;",
+		"function.owner/alter: ALTER FUNCTION app.lower(text) OWNER TO app_owner;",
+		"function.owner/alter: ALTER FUNCTION other(text) OWNER TO app_owner;",
+		"procedure.owner/alter: ALTER PROCEDURE app.abs() OWNER TO app_owner;",
+		"aggregate.owner/alter: ALTER AGGREGATE app.sum(integer) OWNER TO app_owner;",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

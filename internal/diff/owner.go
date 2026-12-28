@@ -50,6 +50,11 @@ type ownerScope struct {
 	targetSchema  string
 	qualifySchema bool
 	majorVersion  int // of the target server, 0 if unknown
+	// Names that a pg_catalog routine or type shadows. A statement that
+	// left the schema off one of them would name the built-in instead, and
+	// a superuser would change the owner of that.
+	shadowedFunctions map[string]bool
+	shadowedTypes     map[string]bool
 }
 
 // rangeOwnerReachesMultirange is the first major version where ALTER TYPE ...
@@ -65,7 +70,12 @@ func (scope ownerScope) ownedObjectOf(source DiffSource) (ownedObject, bool) {
 	name := func(schema, name string) string {
 		return qualifyEntityNameMode(schema, name, targetSchema, qualifySchema)
 	}
-	path := func(schema, name string) string { return schema + "." + name }
+	routineName := func(schema, name string) string {
+		return qualifyEntityNameMode(schema, name, targetSchema, qualifySchema || scope.shadowedFunctions[name])
+	}
+	typeName := func(schema, name string) string {
+		return qualifyEntityNameMode(schema, name, targetSchema, qualifySchema || scope.shadowedTypes[name])
+	}
 	switch s := source.(type) {
 	case *tableDiff:
 		return scope.ownedObjectOf(s.Table)
@@ -85,15 +95,15 @@ func (scope ownerScope) ownedObjectOf(source DiffSource) (ownedObject, bool) {
 		if s == nil || s.IsExternal {
 			return ownedObject{}, false
 		}
-		return ownedObject{ownerType: DiffTypeTableOwner, key: tableOwnerKey(s.Name), path: path(s.Schema, s.Name), keyword: "TABLE", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
+		return ownedObject{ownerType: DiffTypeTableOwner, key: tableOwnerKey(s.Name), path: Path(s.Schema, s.Name), keyword: "TABLE", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
 	case *ir.View:
 		if s == nil {
 			return ownedObject{}, false
 		}
 		if s.Materialized {
-			return ownedObject{ownerType: DiffTypeMaterializedViewOwner, key: "materialized_view\x00" + s.Name, path: path(s.Schema, s.Name), keyword: "MATERIALIZED VIEW", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
+			return ownedObject{ownerType: DiffTypeMaterializedViewOwner, key: "materialized_view\x00" + s.Name, path: Path(s.Schema, s.Name), keyword: "MATERIALIZED VIEW", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
 		}
-		return ownedObject{ownerType: DiffTypeViewOwner, key: "view\x00" + s.Name, path: path(s.Schema, s.Name), keyword: "VIEW", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
+		return ownedObject{ownerType: DiffTypeViewOwner, key: "view\x00" + s.Name, path: Path(s.Schema, s.Name), keyword: "VIEW", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
 	case *ir.Function:
 		if s == nil {
 			return ownedObject{}, false
@@ -105,32 +115,32 @@ func (scope ownerScope) ownedObjectOf(source DiffSource) (ownedObject, bool) {
 			arguments = s.GetArguments()
 		}
 		signature := "(" + arguments + ")"
-		return ownedObject{ownerType: DiffTypeFunctionOwner, key: "function\x00" + s.Name + signature, path: path(s.Schema, s.Name), keyword: "FUNCTION", name: name(s.Schema, s.Name) + signature, source: s, owner: s.Owner}, true
+		return ownedObject{ownerType: DiffTypeFunctionOwner, key: "function\x00" + s.Name + signature, path: Path(s.Schema, s.Name), keyword: "FUNCTION", name: routineName(s.Schema, s.Name) + signature, source: s, owner: s.Owner}, true
 	case *ir.Procedure:
 		if s == nil {
 			return ownedObject{}, false
 		}
 		signature := "(" + formatProcedureParametersForDrop(s) + ")"
-		return ownedObject{ownerType: DiffTypeProcedureOwner, key: "procedure\x00" + s.Name + "(" + s.GetArguments() + ")", path: path(s.Schema, s.Name), keyword: "PROCEDURE", name: name(s.Schema, s.Name) + signature, source: s, owner: s.Owner}, true
+		return ownedObject{ownerType: DiffTypeProcedureOwner, key: "procedure\x00" + s.Name + "(" + s.GetArguments() + ")", path: Path(s.Schema, s.Name), keyword: "PROCEDURE", name: routineName(s.Schema, s.Name) + signature, source: s, owner: s.Owner}, true
 	case *ir.Aggregate:
 		if s == nil {
 			return ownedObject{}, false
 		}
 		signature := "(" + aggregateArgs(s.Arguments) + ")"
-		return ownedObject{ownerType: DiffTypeAggregateOwner, key: "aggregate\x00" + s.Name + signature, path: path(s.Schema, s.Name), keyword: "AGGREGATE", name: name(s.Schema, s.Name) + signature, source: s, owner: s.Owner}, true
+		return ownedObject{ownerType: DiffTypeAggregateOwner, key: "aggregate\x00" + s.Name + signature, path: Path(s.Schema, s.Name), keyword: "AGGREGATE", name: routineName(s.Schema, s.Name) + signature, source: s, owner: s.Owner}, true
 	case *ir.Sequence:
 		if s == nil {
 			return ownedObject{}, false
 		}
-		return ownedObject{ownerType: DiffTypeSequenceOwner, key: "sequence\x00" + s.Name, path: path(s.Schema, s.Name), keyword: "SEQUENCE", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
+		return ownedObject{ownerType: DiffTypeSequenceOwner, key: "sequence\x00" + s.Name, path: Path(s.Schema, s.Name), keyword: "SEQUENCE", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
 	case *ir.Type:
 		if s == nil {
 			return ownedObject{}, false
 		}
 		if s.Kind == ir.TypeKindDomain {
-			return ownedObject{ownerType: DiffTypeDomainOwner, key: "type\x00" + s.Name, path: path(s.Schema, s.Name), keyword: "DOMAIN", name: name(s.Schema, s.Name), source: s, owner: s.Owner}, true
+			return ownedObject{ownerType: DiffTypeDomainOwner, key: "type\x00" + s.Name, path: Path(s.Schema, s.Name), keyword: "DOMAIN", name: typeName(s.Schema, s.Name), source: s, owner: s.Owner}, true
 		}
-		object := ownedObject{ownerType: DiffTypeTypeOwner, key: "type\x00" + s.Name, path: path(s.Schema, s.Name), keyword: "TYPE", name: name(s.Schema, s.Name), source: s, owner: s.Owner}
+		object := ownedObject{ownerType: DiffTypeTypeOwner, key: "type\x00" + s.Name, path: Path(s.Schema, s.Name), keyword: "TYPE", name: typeName(s.Schema, s.Name), source: s, owner: s.Owner}
 		if s.Kind == ir.TypeKindRange && s.MultirangeTypeName != "" && scope.majorVersion > 0 && scope.majorVersion < rangeOwnerReachesMultirange {
 			object.also = []string{stripSchemaPrefixMode(s.MultirangeTypeName, targetSchema, qualifySchema)}
 		}
