@@ -36,9 +36,14 @@ func (d *ddlDiff) constraintsAfterData(rows []*tableDataDiff) map[DiffSource]boo
 			deferConstraint(change.New)
 		}
 		if local {
+			// A non-unique index can stay in place during repairs. Keep the
+			// normal replacement order when the old index enforces uniqueness.
+			unique := make(map[string]bool)
+			for _, old := range td.DroppedIndexes {
+				unique[old.Name] = old.Type == ir.IndexTypeUnique
+			}
 			for _, idx := range td.AddedIndexes {
-				// Replacements have their own atomic drop/create step.
-				if idx.Type == ir.IndexTypeUnique && !slices.ContainsFunc(td.DroppedIndexes, func(old *ir.Index) bool { return old.Name == idx.Name }) {
+				if idx.Type == ir.IndexTypeUnique && !unique[idx.Name] {
 					later[idx] = true
 				}
 			}
@@ -77,7 +82,8 @@ func (c *diffCollector) finishDataConstraints() {
 	}
 	var keys, foreignKeys []Diff
 	c.diffs = slices.DeleteFunc(c.diffs, func(step Diff) bool {
-		if step.Operation != DiffOperationCreate || !c.afterData[step.Source] {
+		// Index replacements emit an ALTER containing both DROP and CREATE.
+		if !c.afterData[step.Source] || (step.Operation != DiffOperationCreate && step.Operation != DiffOperationAlter) {
 			return false
 		}
 		if fk, ok := step.Source.(*ir.Constraint); ok && fk.Type == ir.ConstraintTypeForeignKey {
