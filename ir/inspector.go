@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/pgplex/pgschema/internal/logger"
 	"github.com/pgplex/pgschema/ir/queries"
@@ -41,9 +40,9 @@ type Inspector struct {
 	// it lists and loads their rows (see loadDataRows). Nil manages no rows.
 	DataConfig *DataConfig
 
-	// conn is the connection itself. Only the transaction that reads the rows
-	// of [data] tables is begun on it; every query goes through db.
-	conn *sql.DB
+	pool *sql.DB
+	// pinned is set only when the session needs a temporary encoding change.
+	pinned *sql.Conn
 	// db is the connection wrapped in tracingDB, so every query is attributed
 	// to the BuildIR step that issued it (see trace.go).
 	db           queries.DBTX
@@ -105,7 +104,7 @@ type Inspector struct {
 func NewInspector(db *sql.DB, ignoreConfig *IgnoreConfig) *Inspector {
 	traced := &tracingDB{inner: db}
 	return &Inspector{
-		conn:         db,
+		pool:         db,
 		db:           traced,
 		queries:      queries.New(traced),
 		ignoreConfig: ignoreConfig,
@@ -137,6 +136,15 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 			root.log(logger.Get())
 		}
 	}()
+
+	if i.DataConfig != nil && len(i.DataConfig.Tables) > 0 {
+		inspector, release, err := i.withUTF8(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		i = inspector
+	}
 
 	schema := NewIR()
 
@@ -221,6 +229,9 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 
 	// Execute groups concurrently where possible
 	var eg errgroup.Group
+	if i.pinned != nil {
+		eg.SetLimit(1)
+	}
 
 	// Group 1 & 2 can run in parallel
 	eg.Go(func() error {
@@ -442,34 +453,28 @@ type queryGroup struct {
 // executeConcurrentGroup executes a group's steps concurrently, each in its
 // own trace span under a span for the group
 func (i *Inspector) executeConcurrentGroup(ctx context.Context, schema *IR, targetSchema string, group queryGroup) error {
-	ctx, groupSpan := startSpan(ctx, group.name+" (concurrent)")
-	groupSpan.concurrent = true
+	name := group.name
+	if i.pinned == nil {
+		name += " (concurrent)"
+	}
+	ctx, groupSpan := startSpan(ctx, name)
+	groupSpan.concurrent = i.pinned == nil
 	defer groupSpan.end()
 
-	var wg sync.WaitGroup
-	errChan := make(chan error, len(group.steps))
-
+	var eg errgroup.Group
+	if i.pinned != nil {
+		// A single pgx connection cannot have two active result sets.
+		eg.SetLimit(1)
+	}
 	for _, step := range group.steps {
-		wg.Add(1)
-		go func(step buildStep) {
-			defer wg.Done()
-			err := traced(ctx, step.name, func(ctx context.Context) error {
+		eg.Go(func() error {
+			return traced(ctx, step.name, func(ctx context.Context) error {
 				return step.fn(ctx, schema, targetSchema)
 			})
-			if err != nil {
-				errChan <- err
-			}
-		}(step)
+		})
 	}
-
-	wg.Wait()
-	close(errChan)
-
-	// Collect errors
-	for err := range errChan {
-		if err != nil {
-			return fmt.Errorf("%s: %w", group.name, err)
-		}
+	if err := eg.Wait(); err != nil {
+		return fmt.Errorf("%s: %w", group.name, err)
 	}
 	return nil
 }

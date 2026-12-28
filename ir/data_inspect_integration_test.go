@@ -430,25 +430,26 @@ func nonCMonetaryLocale(t *testing.T, conn *sql.DB) string {
 	return ""
 }
 
-// The session may have any client encoding: pgx does not ask for one, so the
-// default of the database applies. Rows are read as UTF-8 regardless.
+// A session can inherit a non-UTF-8 client encoding from the database.
+// Table selection, query construction and row values all need UTF-8.
 func TestInspectData_ClientEncoding(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
 	admin, host, port, _, user, password := dataPostgres.CreateDatabase(t)
-	// The databases of the test server are SQL_ASCII, which converts nothing.
-	// This one is dropped with the others when the test ends.
+	// Use a UTF-8 database so PostgreSQL converts text for a LATIN1 client.
 	const dbname = "data_utf8"
 	execSQL(t, admin, "CREATE DATABASE "+dbname+" ENCODING 'UTF8' TEMPLATE template0")
 	dsn := fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", user, password, host, port, dbname)
 
-	// The second name has no equivalent in LATIN1 at all.
+	// The second value has no equivalent in LATIN1 at all.
 	setup, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	execSQL(t, setup, `
-CREATE TABLE label (id integer PRIMARY KEY, name text);
+CREATE TABLE label (id integer PRIMARY KEY, "café" text);
 INSERT INTO label VALUES (1, 'café'), (2, '日本');
+CREATE TABLE "région" (id integer PRIMARY KEY);
+INSERT INTO "région" VALUES (3);
 `)
 	execSQL(t, setup, "ALTER DATABASE "+dbname+" SET client_encoding = 'LATIN1'")
 	require.NoError(t, setup.Close())
@@ -466,11 +467,23 @@ INSERT INTO label VALUES (1, 'café'), (2, '日本');
 	}
 	require.Equal(t, "LATIN1", clientEncoding())
 
-	schemaIR, err := inspectData(reconnected, "public", &ir.DataConfig{Tables: []string{"label"}})
+	schemaIR, err := inspectData(reconnected, "public", listed("label", "région"))
 	require.NoError(t, err)
-	require.Equal(t, [][]any{{"1", "café"}, {"2", "日本"}}, rowText(dataTable(t, schemaIR, "public", "label").Rows))
-
+	label := dataTable(t, schemaIR, "public", "label")
+	require.Equal(t, []string{"id", "café"}, dataColumnNames(label))
+	require.Equal(t, [][]any{{"1", "café"}, {"2", "日本"}}, rowText(label.Rows))
+	require.Equal(t, [][]any{{"3"}}, rowText(dataTable(t, schemaIR, "public", "région").Rows))
 	require.Equal(t, "LATIN1", clientEncoding())
+
+	_, err = inspectData(reconnected, "missing", listed("label"))
+	require.Error(t, err)
+	require.Equal(t, "LATIN1", clientEncoding())
+
+	// A larger pool must not let a catalog query escape to a LATIN1 session.
+	reconnected.SetMaxOpenConns(4)
+	schemaIR, err = inspectData(reconnected, "public", listed("région"))
+	require.NoError(t, err)
+	require.Equal(t, [][]any{{"3"}}, rowText(dataTable(t, schemaIR, "public", "région").Rows))
 }
 
 // Values are cast to pg_catalog.text by name. A type called text that comes

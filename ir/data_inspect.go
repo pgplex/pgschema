@@ -3,6 +3,7 @@ package ir
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,6 +12,44 @@ import (
 
 	"github.com/pgplex/pgschema/ir/queries"
 )
+
+// withUTF8 reads identifiers in the same encoding as the row queries that
+// use them. Keep the usual parallel catalog reads for a UTF-8 pool. With
+// another client encoding, reserve one session so the change applies to
+// every catalog query and can be undone before returning it to the pool.
+func (i *Inspector) withUTF8(ctx context.Context) (*Inspector, func(), error) {
+	conn, err := i.pool.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var encoding string
+	if err := conn.QueryRowContext(ctx, "SHOW client_encoding").Scan(&encoding); err != nil {
+		conn.Close()
+		return nil, nil, fmt.Errorf("read client encoding: %w", err)
+	}
+	if encoding == "UTF8" {
+		conn.Close()
+		return i, func() {}, nil
+	}
+
+	release := func() {
+		// Never return a session with changed settings, even on cancellation.
+		if _, err := conn.ExecContext(ctx, "SELECT pg_catalog.set_config('client_encoding', $1, false)", encoding); err != nil {
+			conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		conn.Close()
+	}
+	if _, err := conn.ExecContext(ctx, "SET client_encoding = 'UTF8'"); err != nil {
+		release()
+		return nil, nil, fmt.Errorf("set client encoding: %w", err)
+	}
+
+	pinned := *i
+	pinned.pinned = conn
+	pinned.db = &tracingDB{inner: conn}
+	pinned.queries = queries.New(pinned.db)
+	return &pinned, release, nil
+}
 
 // dataTables marks the tables of the inspected schema that are listed under
 // [data] and returns the ones whose rows can be read, in name order. A listed
@@ -84,7 +123,11 @@ func (i *Inspector) loadDataRows(ctx context.Context, schema *IR, targetSchema s
 //     ones of the schema files, which are in the IR (see Schema.ForeignKeysTo).
 func (i *Inspector) readDataRows(ctx context.Context, tables []*Table, planDatabase bool) error {
 	start := time.Now()
-	sqlTx, err := i.conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	begin := i.pool.BeginTx
+	if i.pinned != nil {
+		begin = i.pinned.BeginTx
+	}
+	sqlTx, err := begin(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("failed to begin the transaction that reads rows: %w", err)
 	}
