@@ -249,7 +249,8 @@ func walkSQLCodePreservingStringsAndComments(text string, fn func(code string)) 
 }
 
 // walkSQLCodeSpans reports the [start, end) byte ranges of text that are code,
-// i.e. outside string literals and comments.
+// i.e. outside string literals and comments. A double-quoted identifier is code:
+// an apostrophe, -- or /* inside it opens nothing.
 func walkSQLCodeSpans(text string, fn func(start, end int)) {
 	i := 0
 	segStart := 0
@@ -262,6 +263,11 @@ func walkSQLCodeSpans(text string, fn func(start, end int)) {
 
 	for i < len(text) {
 		ch := text[i]
+
+		if ch == '"' {
+			i = skipQuotedIdentifier(text, i)
+			continue
+		}
 
 		if ch == '\'' {
 			flushCode(i)

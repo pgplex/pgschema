@@ -48,6 +48,11 @@ This applies to every `OWNER TO` form on schema-level objects:
 - `ALTER SEQUENCE ... OWNER TO`
 - `ALTER TYPE ... OWNER TO` / `ALTER DOMAIN ... OWNER TO`
 
+It also applies to the schema and the database themselves:
+
+- `ALTER SCHEMA ... OWNER TO`
+- `ALTER DATABASE ... OWNER TO`
+
 <Warning>
 An `OWNER TO` statement in your schema files has no effect on the plan. `plan` and `apply` print a warning for it and skip it, and the owner on the target database stays as it is. When `OWNER TO` shares an `ALTER TABLE` with other actions, only the `OWNER TO` action is skipped.
 </Warning>
