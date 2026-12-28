@@ -19,9 +19,6 @@ import (
 // stubs each referenced role that exists on the target; a role the target
 // does not have is reported up front instead of failing later at apply.
 func TestEmbeddedPlanDB_StubsReferencedRoles(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	ctx := context.Background()
 
 	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)

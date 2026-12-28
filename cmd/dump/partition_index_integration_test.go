@@ -17,9 +17,6 @@ import (
 // TestDumpCommand_PartitionIndexIdentity compares each dump with an independently
 // created source, including deliberately unattached equivalent indexes.
 func TestDumpCommand_PartitionIndexIdentity(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 	provider := sharedPlanDB.Server(t)
 	ctx := context.Background()

@@ -47,10 +47,6 @@ CREATE AGGREGATE mysum(integer) (SFUNC = acc_add, STYPE = acc);
 `
 
 func TestDumpCommand_QualifySchemaTypeReferences(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
 	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	if _, err := conn.ExecContext(context.Background(), qualifySchemaSetupSQL); err != nil {
@@ -77,16 +73,16 @@ func TestDumpCommand_QualifySchemaTypeReferences(t *testing.T) {
 		t.Fatalf("qualified dump failed: %v", err)
 	}
 	for _, want := range []string{
-		"shade public.color",       // column type
-		"shades public.color[]",    // column type: same-schema array
-		"label text COLLATE public.my_coll", // column collation: same-schema (#593)
-		"code text COLLATE \"C\"",           // column collation: pg_catalog stays bare (#593)
+		"shade public.color",                                        // column type
+		"shades public.color[]",                                     // column type: same-schema array
+		"label text COLLATE public.my_coll",                         // column collation: same-schema (#593)
+		"code text COLLATE \"C\"",                                   // column collation: pg_catalog stays bare (#593)
 		"(code COLLATE public.my_coll, lower(label) COLLATE \"C\")", // index collation
-		"AS public.color;",         // domain base type: scalar (CREATE DOMAIN ... AS public.color)
-		"AS public.color[]",        // domain base type: array (CREATE DOMAIN ... AS public.color[])
-		"currency public.color",    // composite attribute: scalar
-		"palette public.color[]",   // composite attribute: array
-		"STYPE = public.acc",       // aggregate state type
+		"AS public.color;",                                          // domain base type: scalar (CREATE DOMAIN ... AS public.color)
+		"AS public.color[]",                                         // domain base type: array (CREATE DOMAIN ... AS public.color[])
+		"currency public.color",                                     // composite attribute: scalar
+		"palette public.color[]",                                    // composite attribute: array
+		"STYPE = public.acc",                                        // aggregate state type
 	} {
 		if !strings.Contains(qualified, want) {
 			t.Errorf("qualified dump missing %q\n---\n%s", want, qualified)
@@ -110,8 +106,8 @@ func TestDumpCommand_QualifySchemaTypeReferences(t *testing.T) {
 		"shades color[]",
 		"label text COLLATE my_coll",
 		"(code COLLATE my_coll, lower(label) COLLATE \"C\")",
-		"AS color;",    // domain base type: scalar
-		"AS color[]",   // domain base type: array
+		"AS color;",  // domain base type: scalar
+		"AS color[]", // domain base type: array
 		"currency color",
 		"palette color[]",
 		"STYPE = acc",

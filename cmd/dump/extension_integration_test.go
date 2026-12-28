@@ -12,9 +12,6 @@ import (
 // Issue #595: pg_stat_statements' view was dumped while its required function
 // was omitted. Neither definition belongs in an application schema dump.
 func TestDumpExtensionMembers(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	db, host, port, name, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 	// Catalog inspection and view creation do not execute pg_stat_statements,
@@ -52,9 +49,6 @@ func TestDumpExtensionMembers(t *testing.T) {
 // Issue #725: extension objects outside the managed schema must stay qualified,
 // even when the database search_path makes them visible to the inspector.
 func TestDumpExtensionQualifiers(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	db, host, port, name, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 	_, err := db.ExecContext(ctx, `
@@ -114,9 +108,6 @@ func TestDumpExtensionQualifiers(t *testing.T) {
 // An application partition remains managed even when its parent is an
 // extension member. Replaying its dump must preserve its own column rules.
 func TestDumpExtensionPartitionOverrides(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	db, host, port, name, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 	_, err := db.ExecContext(ctx, `CREATE SCHEMA extension595; CREATE EXTENSION hstore SCHEMA extension595;`)

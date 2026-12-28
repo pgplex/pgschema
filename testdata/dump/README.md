@@ -59,7 +59,7 @@ The test data validates the `pgschema dump` command functionality:
 
 Each test:
 
-1. Creates a PostgreSQL container using testcontainers
+1. Creates a database on the embedded PostgreSQL server of the test package
 2. Loads the schema into the database (from `pgdump.sql` or `raw.sql`)
 3. Runs `pgschema dump` command with appropriate `--schema` flag
 4. Compares the output against the expected `pgschema.sql` file

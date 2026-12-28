@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,86 +10,38 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pgplex/pgschema/cmd/apply"
 	"github.com/pgplex/pgschema/cmd/dump"
 	planCmd "github.com/pgplex/pgschema/cmd/plan"
-	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/internal/postgres"
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
-var (
-	generate = flag.Bool("generate", false, "generate expected test output files instead of comparing")
-	// sharedEmbeddedPG is a shared embedded PostgreSQL instance used across all integration tests
-	// to significantly improve test performance by avoiding repeated startup/teardown
-	sharedEmbeddedPG *postgres.EmbeddedPostgres
-)
-
-// TestMain sets up shared resources for all tests in this package
-func TestMain(m *testing.M) {
-	// Parse flags
-	flag.Parse()
-
-	// Create shared embedded postgres instance for all integration tests
-	// This dramatically improves test performance (from ~60s to ~10s per test)
-	sharedEmbeddedPG = testutil.SetupPostgres(nil)
-	defer sharedEmbeddedPG.Stop()
-
-	m.Run()
-}
-
 func TestTableStorageParameters(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	t.Chdir(t.TempDir())
-	var target testutil.SharedPostgres
-	t.Cleanup(target.Stop)
-	conn, host, port, db, user, password := target.CreateDatabase(t)
-	cfg := &util.ConnectionConfig{Host: host, Port: port, Database: db, User: user, Password: password}
-	exec := func(sql string) {
-		t.Helper()
-		_, err := conn.Exec(sql)
-		require.NoError(t, err)
-	}
-	getPlan := func() *plan.Plan {
-		t.Helper()
-		p, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
-		require.NoError(t, err)
-		return p
-	}
-	getDump := func() string {
-		t.Helper()
-		sql, err := dump.ExecuteDump(&dump.DumpConfig{TargetConnection: cfg, Schema: "public", NoComments: true})
-		require.NoError(t, err)
-		return sql
-	}
+	db := newTargetDB(t)
 
 	// Settings tuned directly in the database are kept by copying them from dump.
-	exec("CREATE TABLE orders (id integer) WITH (fillfactor=80, parallel_workers=2)")
-	dumped := getDump()
+	db.Exec(t, "CREATE TABLE orders (id integer) WITH (fillfactor=80, parallel_workers=2)")
+	dumped, err := dump.ExecuteDump(&dump.DumpConfig{TargetConnection: db.connection(), Schema: "public", NoComments: true})
+	require.NoError(t, err)
 	require.Contains(t, dumped, "fillfactor='80'")
-	require.NoError(t, os.WriteFile("schema.sql", []byte(dumped), 0600))
-	require.False(t, getPlan().HasAnyChanges())
+	writeFile(t, "schema.sql", dumped)
+	db.requireNoChanges(t, "public")
 
 	// A schema file that leaves them out resets them.
-	require.NoError(t, os.WriteFile("schema.sql", []byte("CREATE TABLE orders (id integer);"), 0600))
-	saved := getPlan()
-	require.Contains(t, saved.ToSQL(plan.SQLFormatRaw), "RESET (fillfactor, parallel_workers)")
+	writeFile(t, "schema.sql", "CREATE TABLE orders (id integer);")
+	saved := db.plan(t, "public")
+	require.Contains(t, sqlOf(saved), "RESET (fillfactor, parallel_workers)")
 
 	// Reordering catalog entries alone must not invalidate a saved plan.
-	exec("ALTER TABLE orders RESET (fillfactor)")
-	exec("ALTER TABLE orders SET (fillfactor=80)")
-	require.Equal(t, saved.SourceFingerprint.Hash, getPlan().SourceFingerprint.Hash)
-	exec("ALTER TABLE orders SET (fillfactor=85)")
-	require.NotEqual(t, saved.SourceFingerprint.Hash, getPlan().SourceFingerprint.Hash)
-	err := apply.ApplyMigration(&apply.ApplyConfig{
-		TargetConnection: cfg, Schema: "public", Plan: saved, AutoApprove: true, Quiet: true,
-	}, nil)
-	require.ErrorContains(t, err, "schema fingerprint mismatch")
+	db.Exec(t, "ALTER TABLE orders RESET (fillfactor)")
+	db.Exec(t, "ALTER TABLE orders SET (fillfactor=80)")
+	require.Equal(t, saved.SourceFingerprint.Hash, db.plan(t, "public").SourceFingerprint.Hash)
+	db.Exec(t, "ALTER TABLE orders SET (fillfactor=85)")
+	require.NotEqual(t, saved.SourceFingerprint.Hash, db.plan(t, "public").SourceFingerprint.Hash)
+	require.ErrorContains(t, db.tryApply("public", saved), "schema fingerprint mismatch")
 }
 
 // TestPlanAndApply tests the complete CLI (plan and apply) workflow using test cases
@@ -527,51 +478,6 @@ func testPlanOutputs(t *testing.T, migrationPlan *plan.Plan, planSQLFile, planJS
 			t.Errorf("JSON plan mismatch (-want +got):\n%s", diff)
 		}
 	}
-}
-
-// applySchemaChanges applies schema changes using the ApplyMigration API directly
-func applySchemaChanges(host string, port int, database, user, password, schema, schemaFile string, provider postgres.DesiredStateProvider) error {
-	// Create apply configuration
-	config := &apply.ApplyConfig{
-		Host:            host,
-		Port:            port,
-		DB:              database,
-		User:            user,
-		Password:        password,
-		Schema:          schema,
-		File:            schemaFile,
-		AutoApprove:     true,
-		NoColor:         true,
-		Quiet:           true, // Suppress plan display and progress messages in tests
-		LockTimeout:     "",
-		ApplicationName: "pgschema",
-	}
-
-	// Call ApplyMigration API directly
-	return apply.ApplyMigration(config, provider)
-}
-
-// generatePlan builds a migration plan by calling GeneratePlan directly
-func generatePlan(host string, port int, database, user, password, schema, schemaFile string, provider postgres.DesiredStateProvider) (*plan.Plan, error) {
-	return planCmd.GeneratePlan(&planCmd.PlanConfig{
-		Host:            host,
-		Port:            port,
-		DB:              database,
-		User:            user,
-		Password:        password,
-		Schema:          schema,
-		File:            schemaFile,
-		ApplicationName: "pgschema",
-	}, provider)
-}
-
-// generatePlanSQLFormatted generates plan SQL output
-func generatePlanSQLFormatted(host string, port int, database, user, password, schema, schemaFile string, provider postgres.DesiredStateProvider) (string, error) {
-	migrationPlan, err := generatePlan(host, port, database, user, password, schema, schemaFile, provider)
-	if err != nil {
-		return "", err
-	}
-	return migrationPlan.ToSQL(plan.SQLFormatRaw), nil
 }
 
 // matchesFilter checks if a relative path matches the given filter pattern

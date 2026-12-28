@@ -7,5 +7,5 @@
 go test -v ./cmd/dump/
 
 # Specific dump tests
-go test -v ./cmd/dump/ -run "TestDumpCommand_Employee"
+go test -v ./cmd/dump/ -run "TestDumpFixtures/employee"
 ```

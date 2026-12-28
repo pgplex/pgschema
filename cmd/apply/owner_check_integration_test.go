@@ -20,12 +20,6 @@ import (
 // In the SQL, U is the applying role, O the new owner and X another role. The
 // schema app belongs to O, which may therefore receive objects in it.
 func TestRefuseForbiddenOwnerChange(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	var target testutil.SharedPostgres
-	t.Cleanup(target.Stop)
-
 	alter := func(kind, path, sql string) plan.Step {
 		return plan.Step{Type: kind + ".owner", Operation: "alter", Path: path, SQL: sql}
 	}
@@ -86,7 +80,7 @@ func TestRefuseForbiddenOwnerChange(t *testing.T) {
 
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			conn, host, port, database, _, _ := target.CreateDatabase(t)
+			conn, host, port, database, _, _ := sharedTarget.CreateDatabase(t)
 			version, err := testutil.GetMajorVersion(conn)
 			require.NoError(t, err)
 			if version < tt.minVersion {
@@ -189,21 +183,15 @@ func everyKindSteps() []plan.Step {
 // TestRefuseForbiddenOwnerChange_LeavesToPostgreSQL covers plans the check
 // must let through because it cannot tell how they end.
 func TestRefuseForbiddenOwnerChange_LeavesToPostgreSQL(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	var target testutil.SharedPostgres
-	t.Cleanup(target.Stop)
-	conn, host, port, database, admin, adminPassword := target.CreateDatabase(t)
-	_, err := conn.Exec("CREATE ROLE ocl_user LOGIN PASSWORD 'pw'; CREATE ROLE ocl_owner; CREATE TABLE t ()")
-	require.NoError(t, err)
+	db := sharedTarget.NewDatabase(t)
+	db.Exec(t, "CREATE ROLE ocl_user LOGIN PASSWORD 'pw'; CREATE ROLE ocl_owner; CREATE TABLE t ()")
 	check := func(user, password string, steps ...plan.Step) error {
 		return refuseForbiddenOwnerChange(&plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}},
-			&util.ConnectionConfig{Host: host, Port: port, Database: database, User: user, Password: password})
+			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password})
 	}
 	change := plan.Step{Type: "table.owner", Operation: "alter", Path: "public.t", SQL: "ALTER TABLE t OWNER TO ocl_owner;"}
 	require.Error(t, check("ocl_user", "pw", change))
-	require.NoError(t, check(admin, adminPassword, change), "a superuser may do anything")
+	require.NoError(t, check(db.User, db.Password, change), "a superuser may do anything")
 
 	// The plan's own role steps can give the role what it lacks now.
 	grant := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_owner.ocl_user", SQL: "GRANT ocl_owner TO ocl_user;"}

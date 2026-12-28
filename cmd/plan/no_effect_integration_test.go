@@ -18,9 +18,6 @@ import (
 // The statements name a role that exists nowhere. They are dropped before role
 // validation and before the plan database, so neither rejects them.
 func TestPlan_WarnsAboutNoEffectStatements(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	ctx := context.Background()
 
 	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
@@ -76,9 +73,6 @@ func TestPlan_WarnsAboutNoEffectStatements(t *testing.T) {
 // the target's cluster, plan used to hand the target database and the plan
 // database's public schema to the role in the schema file.
 func TestPlan_ExternalPlanDatabaseKeepsOwners(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	ctx := context.Background()
 
 	// Both databases are on one cluster, as when a plan database is created

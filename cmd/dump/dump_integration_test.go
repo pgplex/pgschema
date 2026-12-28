@@ -1,513 +1,154 @@
 package dump
 
 // Dump Integration Tests
-// These comprehensive integration tests verify the entire dump workflow by comparing
-// schema representations from two different sources:
-// 1. Database inspection (pgdump.sql → database → dump command → schema output)
-// 2. Expected output verification (comparing actual vs expected schema dumps)
-// This ensures our pgschema output accurately represents the original database schema
+// These tests verify the entire dump workflow: they load a schema into a database,
+// dump it, and compare the output with what is expected.
 
 import (
-	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/pgplex/pgschema/ir"
 	"github.com/pgplex/pgschema/testutil"
+	"github.com/stretchr/testify/require"
 )
 
-func TestDumpCommand_Employee(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "employee")
+const fixtureRoot = "../../testdata/dump"
+
+// loadFixture runs a SQL file of testdata/dump in the database.
+func loadFixture(t *testing.T, db *testutil.Database, path string) {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(fixtureRoot, path))
+	require.NoError(t, err)
+	db.Exec(t, string(content))
 }
 
-func TestDumpCommand_Sakila(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "sakila")
+// configFor returns the settings to dump a schema of the database.
+func configFor(db *testutil.Database, schema string) *DumpConfig {
+	return &DumpConfig{Host: db.Host, Port: db.Port, DB: db.Name, User: db.User, Password: db.Password, Schema: schema}
 }
 
-func TestDumpCommand_Bytebase(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "bytebase")
+// dumpSchema returns the single-file dump of a schema.
+func dumpSchema(t *testing.T, db *testutil.Database, schema string) string {
+	t.Helper()
+	output, err := ExecuteDump(configFor(db, schema))
+	require.NoError(t, err)
+	return output
 }
 
+// TestDumpFixtures runs every directory of testdata/dump that has a pgdump.sql
+// and a pgschema.sql: it loads the first and expects the dump to be the second.
+// To run one: go test ./cmd/dump -run TestDumpFixtures/employee
+func TestDumpFixtures(t *testing.T) {
+	expectedFiles, err := filepath.Glob(filepath.Join(fixtureRoot, "*", "pgschema.sql"))
+	require.NoError(t, err)
+	require.NotEmpty(t, expectedFiles)
+	for _, expectedFile := range expectedFiles {
+		dir := filepath.Dir(expectedFile)
+		if _, err := os.Stat(filepath.Join(dir, "pgdump.sql")); os.IsNotExist(err) {
+			continue // it has a test of its own
+		}
+		name := filepath.Base(dir)
+		t.Run(name, func(t *testing.T) {
+			db := sharedPG.NewDatabase(t)
+			majorVersion, err := testutil.GetMajorVersion(db.Conn)
+			require.NoError(t, err)
+			testutil.ShouldSkipTest(t, t.Name(), majorVersion)
+
+			loadFixture(t, db, name+"/pgdump.sql")
+			expected, err := os.ReadFile(expectedFile)
+			require.NoError(t, err)
+			compareSchemaOutputs(t, dumpSchema(t, db, "public"), string(expected), name)
+		})
+	}
+}
+
+// TestDumpCommand_TenantSchemas loads the same objects into three schemas, whose
+// dumps must be identical.
 func TestDumpCommand_TenantSchemas(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runTenantSchemaTest(t, "tenant")
-}
+	db := sharedPG.NewDatabase(t)
+	loadFixture(t, db, "tenant/util.sql")
+	expected, err := os.ReadFile(filepath.Join(fixtureRoot, "tenant/pgschema.sql"))
+	require.NoError(t, err)
 
-func TestDumpCommand_Issue78ConstraintNotValidAndQuoting(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
+	db.Exec(t, "CREATE SCHEMA tenant1; CREATE SCHEMA tenant2;")
+	for _, schema := range []string{"public", "tenant1", "tenant2"} {
+		db.Exec(t, "SET search_path TO "+schema)
+		loadFixture(t, db, "tenant/tenant.sql")
 	}
-	runExactMatchTest(t, "issue_78_constraint_not_valid_and_quoting")
-}
-
-func TestDumpCommand_Issue80IndexNameQuote(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
+	for _, schema := range []string{"public", "tenant1", "tenant2"} {
+		compareSchemaOutputs(t, dumpSchema(t, db, schema), string(expected), "tenant_"+schema)
 	}
-	runExactMatchTest(t, "issue_80_index_name_quote")
-}
-
-func TestDumpCommand_Issue82ViewLogicExpr(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_82_view_logic_expr")
-}
-
-func TestDumpCommand_Issue83ExplicitConstraintName(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_83_explicit_constraint_name")
-}
-
-func TestDumpCommand_Issue125FunctionDefault(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_125_function_default")
-}
-
-func TestDumpCommand_Issue133IndexSort(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_133_index_sort")
-}
-
-func TestDumpCommand_Issue183GeneratedColumn(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_183_generated_column")
-}
-
-func TestDumpCommand_Issue275TruncatedFunctionGrants(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_275_truncated_function_grants")
-}
-
-func TestDumpCommand_Issue252FunctionSchemaQualifier(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_252_function_schema_qualifier")
-}
-
-func TestDumpCommand_Issue307ViewDependencyOrder(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_307_view_dependency_order")
-}
-
-func TestDumpCommand_Issue320PlpgsqlReservedKeywordType(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_320_plpgsql_reserved_keyword_type")
-}
-
-func TestDumpCommand_Issue345ArrayCast(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_345_array_cast")
-}
-
-func TestDumpCommand_Issue396CheckConstraintIsNotNull(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_396_check_constraint_is_not_null")
-}
-
-func TestDumpCommand_Issue412UniqueNullsNotDistinct(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_412_unique_nulls_not_distinct")
-}
-
-func TestDumpCommand_Issue191FunctionProcedureOverload(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_191_function_procedure_overload")
-}
-
-func TestDumpCommand_Issue420VarcharArrayLengthModifier(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_420_varchar_array_length_modifier")
-}
-
-func TestDumpCommand_Issue409PartitionedFK(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_409_partitioned_fk")
-}
-
-func TestDumpCommand_Issue472PartitionCloneTrigger(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_472_partition_clone_trigger")
-}
-
-func TestDumpCommand_Issue674ConstraintComment(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_674_constraint_comment")
-}
-
-func TestDumpCommand_Issue701ShadowedTypeParam(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_701_shadowed_type_param")
-}
-
-func TestDumpCommand_Issue446DuplicateIndexConstraint(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_446_duplicate_index_constraint")
-}
-
-func TestDumpCommand_Issue653InheritedConstraintIndexName(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_653_inherited_constraint_index_name")
-}
-
-func TestDumpCommand_Inherits(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "inherits")
-}
-
-func TestDumpCommand_Range(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "range")
-}
-
-func TestDumpCommand_Issue421QuotedFKColumns(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_421_quoted_fk_columns")
-}
-
-func TestDumpCommand_Issue422QuotedCustomType(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_422_quoted_custom_type")
-}
-
-func TestDumpCommand_Issue569ExpressionIndexFunctionOrder(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_569_expression_index_function_order")
-}
-
-func TestDumpCommand_Issue593ColumnCollation(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_593_column_collation")
-}
-
-func TestDumpCommand_Issue731DomainCollation(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_731_domain_collation")
 }
 
 // Reproduces a bug where a column declared as `name` is dumped as `char[]`.
 // The inspector classifies any base type with pg_type.typelem <> 0 as an array,
 // but the `name` type has typelem = 18 (the OID of "char") despite not being an array.
 func TestDumpCommand_NameTypeNotDumpedAsCharArray(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
-
-	_, err := conn.ExecContext(context.Background(), `CREATE TABLE pgschema_name_repro (n name);`)
-	if err != nil {
-		t.Fatalf("Failed to create table: %v", err)
-	}
-
-	output, err := ExecuteDump(&DumpConfig{
-		Host:     host,
-		Port:     port,
-		DB:       dbname,
-		User:     user,
-		Password: password,
-		Schema:   "public",
-	})
-	if err != nil {
-		t.Fatalf("Dump command failed: %v", err)
-	}
-
-	if strings.Contains(output, "char[]") {
-		t.Errorf("Dump output should not contain char[] for a name column.\nOutput:\n%s", output)
-	}
-	if !strings.Contains(output, "n name") {
-		t.Errorf("Dump output should contain `n name` column declaration.\nOutput:\n%s", output)
-	}
+	db := sharedPG.NewDatabase(t)
+	db.Exec(t, "CREATE TABLE pgschema_name_repro (n name);")
+	output := dumpSchema(t, db, "public")
+	require.NotContains(t, output, "char[]")
+	require.Contains(t, output, "n name")
 }
 
-func TestDumpCommand_Issue644FKColumnOrder(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	runExactMatchTest(t, "issue_644_fk_column_order")
-}
-
+// Two schemas have a table of the same name, each with its own comments.
 func TestDumpCommand_Issue318CrossSchemaComment(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	// Create a database for this test
-	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
-
-	// Read and execute the setup SQL that creates two schemas with same-named tables
-	setupPath := "../../testdata/dump/issue_318_cross_schema_comment/setup.sql"
-	setupContent, err := os.ReadFile(setupPath)
-	if err != nil {
-		t.Fatalf("Failed to read %s: %v", setupPath, err)
-	}
-
-	_, err = conn.ExecContext(context.Background(), string(setupContent))
-	if err != nil {
-		t.Fatalf("Failed to execute setup.sql: %v", err)
-	}
-
-	// Dump each schema and verify comments are correctly attributed
-	tests := []struct {
-		schema       string
-		tableComment string
-		colComment   string
-	}{
-		{"alpha", "Alpha account table", "Alpha account name"},
-		{"beta", "Beta account table", "Beta account name"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.schema, func(t *testing.T) {
-			config := &DumpConfig{
-				Host:      host,
-				Port:      port,
-				DB:        dbname,
-				User:      user,
-				Password:  password,
-				Schema:    tc.schema,
-				MultiFile: false,
-				File:      "",
-			}
-
-			output, err := ExecuteDump(config)
-			if err != nil {
-				t.Fatalf("Dump command failed for schema %s: %v", tc.schema, err)
-			}
-
-			// Verify table comment
-			expectedTableComment := fmt.Sprintf("COMMENT ON TABLE account IS '%s';", tc.tableComment)
-			if !strings.Contains(output, expectedTableComment) {
-				t.Errorf("Schema %s: expected table comment %q not found in output:\n%s", tc.schema, expectedTableComment, output)
-			}
-
-			// Verify column comment
-			expectedColComment := fmt.Sprintf("COMMENT ON COLUMN account.name IS '%s';", tc.colComment)
-			if !strings.Contains(output, expectedColComment) {
-				t.Errorf("Schema %s: expected column comment %q not found in output:\n%s", tc.schema, expectedColComment, output)
-			}
-		})
+	db := sharedPG.NewDatabase(t)
+	loadFixture(t, db, "issue_318_cross_schema_comment/setup.sql")
+	for schema, title := range map[string]string{"alpha": "Alpha", "beta": "Beta"} {
+		output := dumpSchema(t, db, schema)
+		require.Contains(t, output, "COMMENT ON TABLE account IS '"+title+" account table';")
+		require.Contains(t, output, "COMMENT ON COLUMN account.name IS '"+title+" account name';")
 	}
 }
 
+// Policies of schema app call functions of schema auth, which is on the
+// database's search_path as on Supabase. That made pg_get_expr leave out the
+// qualifier, and applying the dump failed with "function uid() does not exist".
 func TestDumpCommand_Issue427PolicyQualifiedFunction(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	// Create a database for this test
-	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
-
-	// Read and execute the setup SQL that creates a helper schema (auth) referenced
-	// from RLS policies in a managed schema (app).
-	setupPath := "../../testdata/dump/issue_427_policy_qualified_function/setup.sql"
-	setupContent, err := os.ReadFile(setupPath)
-	if err != nil {
-		t.Fatalf("Failed to read %s: %v", setupPath, err)
-	}
-
-	if _, err := conn.ExecContext(context.Background(), string(setupContent)); err != nil {
-		t.Fatalf("Failed to execute setup.sql: %v", err)
-	}
-
-	// Put the helper schema on the search_path for subsequent connections, mirroring
-	// the Supabase environment where auth is on the search_path. The dump command opens
-	// its own connection, so set this at the database level. Without the fix, this is
-	// exactly what makes pg_get_expr strip the auth. qualifier from the policy
-	// expressions and emit bare uid()/role().
-	alter := fmt.Sprintf(`ALTER DATABASE %s SET search_path TO "$user", public, auth`, ir.QuoteIdentifier(dbname))
-	if _, err := conn.ExecContext(context.Background(), alter); err != nil {
-		t.Fatalf("Failed to set database search_path: %v", err)
-	}
-
-	config := &DumpConfig{
-		Host:      host,
-		Port:      port,
-		DB:        dbname,
-		User:      user,
-		Password:  password,
-		Schema:    "app",
-		MultiFile: false,
-		File:      "",
-	}
-
-	output, err := ExecuteDump(config)
-	if err != nil {
-		t.Fatalf("Dump command failed: %v", err)
-	}
-
-	// The cross-schema function references must remain schema-qualified, otherwise
-	// apply would fail with "function uid() does not exist".
-	if !strings.Contains(output, "auth.uid()") {
-		t.Errorf("expected policy expression to preserve qualified auth.uid(), output:\n%s", output)
-	}
-	if !strings.Contains(output, "auth.role()") {
-		t.Errorf("expected policy expression to preserve qualified auth.role(), output:\n%s", output)
-	}
+	db := sharedPG.NewDatabase(t)
+	loadFixture(t, db, "issue_427_policy_qualified_function/setup.sql")
+	db.Exec(t, `ALTER DATABASE `+ir.QuoteIdentifier(db.Name)+` SET search_path TO "$user", public, auth`)
+	output := dumpSchema(t, db, "app")
+	require.Contains(t, output, "auth.uid()")
+	require.Contains(t, output, "auth.role()")
 }
 
+// The view dashboard depends on item_summary, which sorts after it by name.
 func TestDumpCommand_Issue307MultiFileViewDependencyOrder(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
+	db := sharedPG.NewDatabase(t)
+	loadFixture(t, db, "issue_307_view_dependency_order/pgdump.sql")
+	config := configFor(db, "public")
+	config.MultiFile, config.File = true, filepath.Join(t.TempDir(), "schema.sql")
+	_, err := ExecuteDump(config)
+	require.NoError(t, err)
 
-	// Create a database for this test
-	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
-
-	// Read and execute the pgdump.sql file
-	pgdumpPath := "../../testdata/dump/issue_307_view_dependency_order/pgdump.sql"
-	pgdumpContent, err := os.ReadFile(pgdumpPath)
-	if err != nil {
-		t.Fatalf("Failed to read %s: %v", pgdumpPath, err)
-	}
-
-	// Execute the SQL to create the schema
-	_, err = conn.ExecContext(context.Background(), string(pgdumpContent))
-	if err != nil {
-		t.Fatalf("Failed to execute pgdump.sql: %v", err)
-	}
-
-	// Create temp directory for multi-file output
-	tmpDir := t.TempDir()
-	outputPath := tmpDir + "/schema.sql"
-
-	// Create dump configuration for multi-file mode
-	config := &DumpConfig{
-		Host:      host,
-		Port:      port,
-		DB:        dbname,
-		User:      user,
-		Password:  password,
-		Schema:    "public",
-		MultiFile: true,
-		File:      outputPath,
-	}
-
-	// Execute pgschema dump in multi-file mode
-	_, err = ExecuteDump(config)
-	if err != nil {
-		t.Fatalf("Dump command failed: %v", err)
-	}
-
-	// Read the main schema file to check include order
-	mainContent, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatalf("Failed to read main file: %v", err)
-	}
-
-	// Parse include directives to check view ordering
-	lines := strings.Split(string(mainContent), "\n")
+	mainContent, err := os.ReadFile(config.File)
+	require.NoError(t, err)
 	var viewIncludes []string
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, `\i views/`) {
-			viewIncludes = append(viewIncludes, trimmed)
+	for _, line := range strings.Split(string(mainContent), "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, `\i views/`) {
+			viewIncludes = append(viewIncludes, line)
 		}
 	}
-
-	// Verify we have both view includes
-	if len(viewIncludes) != 2 {
-		t.Fatalf("Expected 2 view includes, got %d: %v", len(viewIncludes), viewIncludes)
-	}
-
-	// item_summary must come before dashboard because dashboard depends on item_summary
-	// (even though "dashboard" sorts before "item_summary" alphabetically)
-	if viewIncludes[0] != `\i views/item_summary.sql` {
-		t.Errorf("Expected first view include to be item_summary (dependency), got: %s", viewIncludes[0])
-	}
-	if viewIncludes[1] != `\i views/dashboard.sql` {
-		t.Errorf("Expected second view include to be dashboard (depends on item_summary), got: %s", viewIncludes[1])
-	}
+	require.Equal(t, []string{`\i views/item_summary.sql`, `\i views/dashboard.sql`}, viewIncludes)
 }
 
+// Dump leaves out the default privileges of roles the current user is not a
+// member of. On Supabase, postgres is not a superuser and no member of
+// supabase_admin.
 func TestDumpCommand_Issue323SupabaseDefaultPrivilegeFilter(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	// Verifies that dump filters out default privileges for roles the current
-	// user is not a member of. Simulates Supabase where 'postgres' is not a
-	// superuser and has no membership in 'supabase_admin'.
-
-	conn, host, port, dbname, _, _ := sharedPG.CreateDatabase(t)
-
-	ctx := context.Background()
-
-	majorVersion, err := testutil.GetMajorVersion(conn)
-	if err != nil {
-		t.Fatalf("Failed to detect PostgreSQL version: %v", err)
-	}
+	db := sharedPG.NewDatabase(t)
+	majorVersion, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
 	testutil.ShouldSkipTest(t, t.Name(), majorVersion)
 
-	// Create system_admin (simulating supabase_admin) and limited_user
-	// (simulating the connecting postgres user). limited_user is NOT a member
-	// of system_admin.
-	_, err = conn.ExecContext(ctx, fmt.Sprintf(`
+	db.Exec(t, fmt.Sprintf(`
 		CREATE ROLE system_admin;
 		CREATE ROLE app_user;
 		CREATE ROLE limited_user LOGIN PASSWORD 'limitedpass';
@@ -515,178 +156,9 @@ func TestDumpCommand_Issue323SupabaseDefaultPrivilegeFilter(t *testing.T) {
 		SET ROLE system_admin;
 		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO app_user;
 		RESET ROLE;
-	`, dbname))
-	if err != nil {
-		t.Fatalf("Failed to set up roles and privileges: %v", err)
-	}
-
-	// Dump as limited_user (non-superuser, not a member of system_admin).
-	output, err := ExecuteDump(&DumpConfig{
-		Host:     host,
-		Port:     port,
-		DB:       dbname,
-		User:     "limited_user",
-		Password: "limitedpass",
-		Schema:   "public",
-	})
-	if err != nil {
-		t.Fatalf("Dump command failed: %v", err)
-	}
-
-	if strings.Contains(output, "system_admin") {
-		t.Errorf("Dump as limited_user should not include system_admin's default privileges\nActual output:\n%s", output)
-	}
-}
-
-func runExactMatchTest(t *testing.T, testDataDir string) {
-	runExactMatchTestWithContext(t, context.Background(), testDataDir)
-}
-
-func runExactMatchTestWithContext(t *testing.T, ctx context.Context, testDataDir string) {
-	// Create a database for this test
-	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
-
-	// Detect PostgreSQL version and skip tests if needed
-	majorVersion, err := testutil.GetMajorVersion(conn)
-	if err != nil {
-		t.Fatalf("Failed to detect PostgreSQL version: %v", err)
-	}
-
-	// Check if this test should be skipped for this PostgreSQL version
-	// If skipped, ShouldSkipTest will call t.Skipf() and stop execution
-	testutil.ShouldSkipTest(t, t.Name(), majorVersion)
-
-	// Read and execute the pgdump.sql file
-	pgdumpPath := fmt.Sprintf("../../testdata/dump/%s/pgdump.sql", testDataDir)
-	pgdumpContent, err := os.ReadFile(pgdumpPath)
-	if err != nil {
-		t.Fatalf("Failed to read %s: %v", pgdumpPath, err)
-	}
-
-	// Execute the SQL to create the schema
-	_, err = conn.ExecContext(ctx, string(pgdumpContent))
-	if err != nil {
-		t.Fatalf("Failed to execute pgdump.sql: %v", err)
-	}
-
-	// Create dump configuration
-	config := &DumpConfig{
-		Host:      host,
-		Port:      port,
-		DB:        dbname,
-		User:      user,
-		Password:  password,
-		Schema:    "public",
-		MultiFile: false,
-		File:      "",
-	}
-
-	// Execute pgschema dump
-	actualOutput, err := ExecuteDump(config)
-	if err != nil {
-		t.Fatalf("Dump command failed: %v", err)
-	}
-
-	// Read expected output
-	expectedPath := fmt.Sprintf("../../testdata/dump/%s/pgschema.sql", testDataDir)
-	expectedContent, err := os.ReadFile(expectedPath)
-	if err != nil {
-		t.Fatalf("Failed to read %s: %v", expectedPath, err)
-	}
-	expectedOutput := string(expectedContent)
-
-	// Use shared comparison function
-	compareSchemaOutputs(t, actualOutput, expectedOutput, testDataDir)
-}
-
-func runTenantSchemaTest(t *testing.T, testDataDir string) {
-	// Create a database for this test
-	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
-
-	// Read the tenant SQL that will be loaded into all schemas
-	tenantSQL, err := os.ReadFile(fmt.Sprintf("../../testdata/dump/%s/tenant.sql", testDataDir))
-	if err != nil {
-		t.Fatalf("Failed to read tenant.sql: %v", err)
-	}
-
-	// Load utility functions (if util.sql exists)
-	utilPath := fmt.Sprintf("../../testdata/dump/%s/util.sql", testDataDir)
-	if utilSQL, err := os.ReadFile(utilPath); err == nil {
-		_, err = conn.Exec(string(utilSQL))
-		if err != nil {
-			t.Fatalf("Failed to load utility functions from util.sql: %v", err)
-		}
-	} else if !os.IsNotExist(err) {
-		t.Fatalf("Failed to read util.sql: %v", err)
-	}
-
-	// Create two tenant schemas (public already exists)
-	schemas := []string{"public", "tenant1", "tenant2"}
-	for _, schema := range schemas[1:] { // Skip public as it already exists
-		_, err = conn.Exec(fmt.Sprintf("CREATE SCHEMA %s", schema))
-		if err != nil {
-			t.Fatalf("Failed to create schema %s: %v", schema, err)
-		}
-	}
-
-	// Load the tenant SQL into all three schemas
-	for _, schema := range schemas {
-		// Set search path to target schema only
-		quotedSchema := ir.QuoteIdentifier(schema)
-		_, err = conn.Exec(fmt.Sprintf("SET search_path TO %s", quotedSchema))
-		if err != nil {
-			t.Fatalf("Failed to set search path to %s: %v", schema, err)
-		}
-
-		// Execute the SQL - objects will be created in the target schema
-		_, err = conn.Exec(string(tenantSQL))
-		if err != nil {
-			t.Fatalf("Failed to load SQL into schema %s: %v", schema, err)
-		}
-	}
-
-	// Dump all three schemas using pgschema dump command
-	var dumps []string
-	for _, schemaName := range schemas {
-		// Create dump configuration for this schema
-		config := &DumpConfig{
-			Host:      host,
-			Port:      port,
-			DB:        dbname,
-			User:      user,
-			Password:  password,
-			Schema:    schemaName,
-			MultiFile: false,
-			File:      "",
-		}
-
-		// Execute pgschema dump
-		actualOutput, err := ExecuteDump(config)
-		if err != nil {
-			t.Fatalf("Dump command failed for schema %s: %v", schemaName, err)
-		}
-		dumps = append(dumps, actualOutput)
-	}
-
-	// Read expected output
-	expectedBytes, err := os.ReadFile(fmt.Sprintf("../../testdata/dump/%s/pgschema.sql", testDataDir))
-	if err != nil {
-		t.Fatalf("Failed to read expected output: %v", err)
-	}
-	expected := string(expectedBytes)
-
-	// Compare all dumps against expected output
-	for i, dump := range dumps {
-		schemaName := schemas[i]
-
-		// Use shared comparison function
-		compareSchemaOutputs(t, dump, expected, fmt.Sprintf("%s_%s", testDataDir, schemaName))
-	}
-
-	// Also compare all dumps with each other - they should be identical
-	for i := 1; i < len(dumps); i++ {
-		compareSchemaOutputs(t, dumps[0], dumps[i], fmt.Sprintf("%s_%s_vs_%s", testDataDir, schemas[0], schemas[i]))
-	}
+	`, db.Name))
+	db.User, db.Password = "limited_user", "limitedpass"
+	require.NotContains(t, dumpSchema(t, db, "public"), "system_admin")
 }
 
 // tzOffsetRe matches timezone offsets (e.g. -08, +00, +05:30) at the end of
@@ -758,51 +230,31 @@ func compareSchemaOutputs(t *testing.T, actualOutput, expectedOutput string, tes
 // the parent schema's dump and then the partitions' must rebuild the catalog:
 // every index valid, every partition index attached, and both dumps unchanged.
 func TestDumpCommand_CrossSchemaPartitions(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	setup, err := os.ReadFile("../../testdata/dump/cross_schema_partitions/setup.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
 	schemas := []string{"app", "app_parts"}
-	dumpAll := func(host string, port int, dbname, user, password string) []string {
+	dumpAll := func(db *testutil.Database) []string {
 		var dumps []string
 		for _, schema := range schemas {
-			output, err := ExecuteDump(&DumpConfig{
-				Host: host, Port: port, DB: dbname, User: user, Password: password, Schema: schema,
-			})
-			if err != nil {
-				t.Fatalf("Dump of schema %s failed: %v", schema, err)
-			}
-			dumps = append(dumps, output)
+			dumps = append(dumps, dumpSchema(t, db, schema))
 		}
 		return dumps
 	}
 
-	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
-	if _, err := conn.Exec(string(setup)); err != nil {
-		t.Fatalf("Failed to execute setup.sql: %v", err)
-	}
-	original := dumpAll(host, port, dbname, user, password)
+	db := sharedPG.NewDatabase(t)
+	loadFixture(t, db, "cross_schema_partitions/setup.sql")
+	original := dumpAll(db)
 	if strings.Contains(original[0], "ATTACH PARTITION app_parts.") {
 		t.Fatalf("Schema app attaches indexes of schema app_parts:\n%s", original[0])
 	}
 
-	replay, rHost, rPort, rDB, rUser, rPassword := sharedPG.CreateDatabase(t)
+	replay := sharedPG.NewDatabase(t)
 	for i, schema := range schemas {
-		statements := fmt.Sprintf("CREATE SCHEMA %s; SET search_path TO %s;\n%s", schema, schema, original[i])
-		if _, err := replay.Exec(statements); err != nil {
-			t.Fatalf("Replaying the dump of schema %s failed: %v\n%s", schema, err, original[i])
-		}
+		replay.Exec(t, fmt.Sprintf("CREATE SCHEMA %s; SET search_path TO %s;\n%s", schema, schema, original[i]))
 	}
-	if _, err := replay.Exec("RESET search_path"); err != nil {
-		t.Fatal(err)
-	}
+	replay.Exec(t, "RESET search_path")
 
 	// Each index of app.events has one attached index per partition.
 	var invalid, unattached int
-	err = replay.QueryRow(`
+	err := replay.Conn.QueryRow(`
 		SELECT
 			(SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
 				JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -821,7 +273,7 @@ func TestDumpCommand_CrossSchemaPartitions(t *testing.T) {
 		t.Fatalf("Replay left %d invalid indexes and %d partitions without an attached index", invalid, unattached)
 	}
 
-	for i, dump := range dumpAll(rHost, rPort, rDB, rUser, rPassword) {
+	for i, dump := range dumpAll(replay) {
 		compareSchemaOutputs(t, dump, original[i], "cross_schema_partitions_"+schemas[i])
 	}
 }

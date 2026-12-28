@@ -17,36 +17,16 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/testutil"
 )
 
 // TestDumpCommand_PermissionSuite verifies that pgschema handles permission errors properly
 // when encountering database objects owned by inaccessible roles.
 func TestDumpCommand_PermissionSuite(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
 	ctx := context.Background()
 
 	// Connection used to create the databases and roles of the permission tests
-	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
+	container := sharedPG.NewDatabase(t)
 
 	// Run each permission test with its own isolated database
 	t.Run("ProcedureAndFunctionSourceAccess", func(t *testing.T) {
@@ -59,14 +39,7 @@ func TestDumpCommand_PermissionSuite(t *testing.T) {
 }
 
 // setupTestDatabase creates a new database with permission test roles
-func setupTestDatabase(ctx context.Context, t *testing.T, container *struct {
-	Conn     *sql.DB
-	Host     string
-	Port     int
-	DBName   string
-	User     string
-	Password string
-}, dbName string) *sql.DB {
+func setupTestDatabase(ctx context.Context, t *testing.T, container *testutil.Database, dbName string) *sql.DB {
 	// Create the database
 	_, err := container.Conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE %s", dbName))
 	if err != nil {
@@ -123,14 +96,7 @@ func getRoleNames(dbName string) (restrictedRole string, regularUser string) {
 }
 
 // testIgnoredObjects tests procedures ignored via pgschema.toml
-func testIgnoredObjects(t *testing.T, ctx context.Context, container *struct {
-	Conn     *sql.DB
-	Host     string
-	Port     int
-	DBName   string
-	User     string
-	Password string
-}, dbName string) {
+func testIgnoredObjects(t *testing.T, ctx context.Context, container *testutil.Database, dbName string) {
 	// This test verifies that when procedures/functions are explicitly ignored
 	// via pgschema.toml, permission issues should not cause the dump to fail
 
@@ -279,14 +245,7 @@ functions = ["*_restricted"]
 
 // testProcedureAndFunctionSourceAccess tests that procedure and function source code is readable
 // via p.prosrc even when information_schema.routines.routine_definition is NULL
-func testProcedureAndFunctionSourceAccess(t *testing.T, ctx context.Context, container *struct {
-	Conn     *sql.DB
-	Host     string
-	Port     int
-	DBName   string
-	User     string
-	Password string
-}, dbName string) {
+func testProcedureAndFunctionSourceAccess(t *testing.T, ctx context.Context, container *testutil.Database, dbName string) {
 	// Setup isolated database
 	dbConn := setupTestDatabase(ctx, t, container, dbName)
 	defer dbConn.Close()

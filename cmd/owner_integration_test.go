@@ -2,13 +2,10 @@ package cmd
 
 import (
 	"database/sql"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/apply"
-	"github.com/pgplex/pgschema/cmd/util"
-	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -60,18 +57,8 @@ func ownersInSchemaOtherThan(t *testing.T, conn *sql.DB, schema, owner string) [
 // manages end up owned by the configured role, whoever applies the plan, and
 // the next plan is empty.
 func TestSchemaOwner(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	t.Chdir(t.TempDir())
-	var target testutil.SharedPostgres
-	t.Cleanup(target.Stop)
-	conn, host, port, db, user, password := target.CreateDatabase(t)
-	exec := func(statement string) {
-		t.Helper()
-		_, err := conn.Exec(statement)
-		require.NoError(t, err)
-	}
+	db := newTargetDB(t)
+	exec := func(statement string) { t.Helper(); db.Exec(t, statement) }
 
 	const (
 		owner          = "owner_it_app"
@@ -84,22 +71,7 @@ func TestSchemaOwner(t *testing.T) {
 	exec("CREATE ROLE " + deploy + " LOGIN PASSWORD '" + deployPassword + "'")
 	exec("GRANT " + owner + " TO " + deploy)
 
-	planAs := func(planUser, planPassword string) *plan.Plan {
-		t.Helper()
-		p, err := generatePlan(host, port, db, planUser, planPassword, "public", "schema.sql", sharedEmbeddedPG)
-		require.NoError(t, err)
-		return p
-	}
-	applyAs := func(p *plan.Plan, applyUser, applyPassword string) error {
-		return apply.ApplyMigration(&apply.ApplyConfig{
-			TargetConnection: &util.ConnectionConfig{Host: host, Port: port, Database: db, User: applyUser, Password: applyPassword},
-			Schema:           "public", Plan: p, AutoApprove: true, Quiet: true,
-		}, nil)
-	}
-	write := func(name, content string) {
-		t.Helper()
-		require.NoError(t, os.WriteFile(name, []byte(content), 0600))
-	}
+	limited := db.as(deploy, deployPassword)
 
 	// Objects that exist before ownership is managed, owned by whoever made
 	// them. The grant to the future owner must not be revoked, before or after
@@ -138,15 +110,15 @@ GRANT SELECT ON legacy TO owner_it_app;
 GRANT SELECT ON item TO owner_it_app;
 GRANT SELECT ON item TO owner_it_reader;
 `
-	write("schema.sql", schemaV1)
+	writeFile(t, "schema.sql", schemaV1)
 
 	// Without the setting nothing about ownership is planned or fingerprinted.
-	unmanaged := planAs(user, password)
-	require.NotContains(t, unmanaged.ToSQL(plan.SQLFormatRaw), "OWNER TO")
+	unmanaged := db.plan(t, "public")
+	require.NotContains(t, sqlOf(unmanaged), "OWNER TO")
 
-	write("pgschema.toml", "[schema]\nowner = \""+owner+"\"\n")
-	first := planAs(user, password)
-	firstSQL := first.ToSQL(plan.SQLFormatRaw)
+	writeFile(t, "pgschema.toml", "[schema]\nowner = \""+owner+"\"\n")
+	first := db.plan(t, "public")
+	firstSQL := sqlOf(first)
 	require.Contains(t, firstSQL, "ALTER SCHEMA public OWNER TO "+owner+";")
 	require.Contains(t, firstSQL, "ALTER TABLE legacy OWNER TO "+owner+";")
 	require.Contains(t, firstSQL, "ALTER FUNCTION double(n bigint) OWNER TO "+owner+";")
@@ -164,15 +136,11 @@ GRANT SELECT ON item TO owner_it_reader;
 	require.Contains(t, summary, "functions: 2 to add\n")
 
 	// A saved plan keeps its ownership steps.
-	firstJSON, err := first.ToJSON()
-	require.NoError(t, err)
-	first, err = plan.FromJSON([]byte(firstJSON))
-	require.NoError(t, err)
-	require.Equal(t, firstSQL, first.ToSQL(plan.SQLFormatRaw))
-	require.NoError(t, applyAs(first, user, password))
-	require.Empty(t, ownersOtherThan(t, conn, owner))
-	second := planAs(user, password)
-	require.False(t, second.HasAnyChanges(), "plan after apply:\n%s", second.ToSQL(plan.SQLFormatRaw))
+	first = reload(t, first)
+	require.Equal(t, firstSQL, sqlOf(first))
+	db.apply(t, "public", first)
+	require.Empty(t, ownersOtherThan(t, db.Conn, owner))
+	db.requireNoChanges(t, "public")
 
 	// A limited role that is a member of the owner deploys the next change:
 	// new objects, and objects that are dropped and created again.
@@ -213,9 +181,9 @@ GRANT SELECT ON item TO owner_it_app;
 GRANT SELECT ON item TO owner_it_reader;
 GRANT SELECT ON audit TO owner_it_reader;
 `
-	write("schema.sql", schemaV2)
-	third := planAs(deploy, deployPassword)
-	thirdSQL := third.ToSQL(plan.SQLFormatRaw)
+	writeFile(t, "schema.sql", schemaV2)
+	third := limited.plan(t, "public")
+	thirdSQL := sqlOf(third)
 	require.Contains(t, thirdSQL, "ALTER TABLE audit OWNER TO "+owner+";")
 	require.Contains(t, thirdSQL, "ALTER FUNCTION double(n integer) OWNER TO "+owner+";", "a function dropped and created again")
 	require.NotContains(t, thirdSQL, "ALTER FUNCTION double(n bigint) OWNER TO", "CREATE OR REPLACE keeps the owner")
@@ -223,41 +191,36 @@ GRANT SELECT ON audit TO owner_it_reader;
 	require.Contains(t, thirdSQL, "ALTER PROCEDURE touch(INOUT n bigint) OWNER TO "+owner+";", "removing a parameter default requires dropping and recreating the procedure")
 	require.NotContains(t, thirdSQL, "ALTER VIEW legacy_notes OWNER TO", "CREATE OR REPLACE keeps the owner")
 	require.NotContains(t, thirdSQL, "ALTER SCHEMA")
-	require.NoError(t, applyAs(third, deploy, deployPassword), "plan:\n%s", thirdSQL)
-	require.Empty(t, ownersOtherThan(t, conn, owner))
-	fourth := planAs(deploy, deployPassword)
-	require.False(t, fourth.HasAnyChanges(), "plan after apply:\n%s", fourth.ToSQL(plan.SQLFormatRaw))
+	limited.apply(t, "public", third)
+	require.Empty(t, ownersOtherThan(t, db.Conn, owner))
+	limited.requireNoChanges(t, "public")
 
 	// An owner changed behind a saved plan is a concurrent change.
-	write("schema.sql", schemaV2+"CREATE TABLE late (id integer);\n")
-	saved := planAs(user, password)
-	exec("ALTER TABLE audit OWNER TO " + user)
-	require.ErrorContains(t, applyAs(saved, user, password), "schema fingerprint mismatch")
-	fixed := planAs(user, password)
-	require.Contains(t, fixed.ToSQL(plan.SQLFormatRaw), "ALTER TABLE audit OWNER TO "+owner+";")
-	require.NoError(t, applyAs(fixed, user, password))
-	require.Empty(t, ownersOtherThan(t, conn, owner))
+	writeFile(t, "schema.sql", schemaV2+"CREATE TABLE late (id integer);\n")
+	saved := db.plan(t, "public")
+	exec("ALTER TABLE audit OWNER TO " + db.User)
+	require.ErrorContains(t, db.tryApply("public", saved), "schema fingerprint mismatch")
+	fixed := db.plan(t, "public")
+	require.Contains(t, sqlOf(fixed), "ALTER TABLE audit OWNER TO "+owner+";")
+	db.apply(t, "public", fixed)
+	require.Empty(t, ownersOtherThan(t, db.Conn, owner))
 
 	// A function whose owner and body both change is one changed function,
 	// in a fresh plan and in one read back from its file.
-	exec("ALTER FUNCTION double(bigint) OWNER TO " + user)
-	write("schema.sql", strings.Replace(schemaV2, "SELECT n * 3", "SELECT n * 4", 1)+"CREATE TABLE late (id integer);\n")
-	both := planAs(user, password)
-	require.Contains(t, both.ToSQL(plan.SQLFormatRaw), "ALTER FUNCTION double(n bigint) OWNER TO "+owner+";")
-	bothJSON, err := both.ToJSON()
-	require.NoError(t, err)
-	bothLoaded, err := plan.FromJSON([]byte(bothJSON))
-	require.NoError(t, err)
-	for _, summary := range []string{both.HumanColored(false), bothLoaded.HumanColored(false)} {
+	exec("ALTER FUNCTION double(bigint) OWNER TO " + db.User)
+	writeFile(t, "schema.sql", strings.Replace(schemaV2, "SELECT n * 3", "SELECT n * 4", 1)+"CREATE TABLE late (id integer);\n")
+	both := db.plan(t, "public")
+	require.Contains(t, sqlOf(both), "ALTER FUNCTION double(n bigint) OWNER TO "+owner+";")
+	for _, summary := range []string{both.HumanColored(false), reload(t, both).HumanColored(false)} {
 		require.Contains(t, summary, "functions: 1 to modify\n")
 		require.Equal(t, 1, strings.Count(summary, "~ double"), summary)
 	}
-	require.NoError(t, applyAs(both, user, password))
-	require.Empty(t, ownersOtherThan(t, conn, owner))
+	db.apply(t, "public", both)
+	require.Empty(t, ownersOtherThan(t, db.Conn, owner))
 
 	// A role the target does not have is reported before anything is planned.
-	write("pgschema.toml", "[schema]\nowner = \"owner_it_missing\"\n")
-	_, err = generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
+	writeFile(t, "pgschema.toml", "[schema]\nowner = \"owner_it_missing\"\n")
+	_, err := db.tryPlan("public")
 	require.ErrorContains(t, err, "owner_it_missing")
 }
 
@@ -265,57 +228,34 @@ GRANT SELECT ON audit TO owner_it_reader;
 // range type handed over by hand leaves its multirange type with the old
 // owner: the plan gives the multirange alone to the owner.
 func TestSchemaOwner_MultirangeLeftBehind(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	t.Chdir(t.TempDir())
-	var target testutil.SharedPostgres
-	t.Cleanup(target.Stop)
-	conn, host, port, db, user, password := target.CreateDatabase(t)
-	majorVersion, err := testutil.GetMajorVersion(conn)
+	db := newTargetDB(t)
+	majorVersion, err := testutil.GetMajorVersion(db.Conn)
 	require.NoError(t, err)
 	if majorVersion >= 17 {
 		t.Skipf("PostgreSQL %d hands the multirange type over with its range type", majorVersion)
 	}
-	exec := func(statement string) {
-		t.Helper()
-		_, err := conn.Exec(statement)
-		require.NoError(t, err)
-	}
+	exec := func(statement string) { t.Helper(); db.Exec(t, statement) }
 	const owner = "owner_it_multirange"
 	exec("CREATE ROLE " + owner)
 	exec("ALTER SCHEMA public OWNER TO " + owner)
 	exec("CREATE TYPE span AS RANGE (subtype = integer)")
 	exec("ALTER TYPE span OWNER TO " + owner)
-	require.NotEmpty(t, ownersOtherThan(t, conn, owner), "the multirange type keeps its owner")
+	require.NotEmpty(t, ownersOtherThan(t, db.Conn, owner), "the multirange type keeps its owner")
 
-	require.NoError(t, os.WriteFile("schema.sql", []byte("CREATE TYPE span AS RANGE (subtype = integer);\n"), 0o644))
-	require.NoError(t, os.WriteFile("pgschema.toml", []byte("[schema]\nowner = \""+owner+"\"\n"), 0o644))
-	migration, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
-	require.NoError(t, err)
-	require.Equal(t, "ALTER TYPE span_multirange OWNER TO "+owner+";", strings.TrimSpace(migration.ToSQL(plan.SQLFormatRaw)))
-	require.NoError(t, applySchemaChanges(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG))
-	require.Empty(t, ownersOtherThan(t, conn, owner))
-	again, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
-	require.NoError(t, err)
-	require.False(t, again.HasAnyChanges(), "plan after apply:\n%s", again.ToSQL(plan.SQLFormatRaw))
+	writeFile(t, "schema.sql", "CREATE TYPE span AS RANGE (subtype = integer);\n")
+	writeFile(t, "pgschema.toml", "[schema]\nowner = \""+owner+"\"\n")
+	migration := db.plan(t, "public")
+	require.Equal(t, "ALTER TYPE span_multirange OWNER TO "+owner+";", strings.TrimSpace(sqlOf(migration)))
+	db.apply(t, "public", migration)
+	require.Empty(t, ownersOtherThan(t, db.Conn, owner))
+	db.requireNoChanges(t, "public")
 }
 
 // TestSchemaOwner_SchemaItself covers the owner of the schema: a schema other
 // than public, and public while it follows the owner of the database.
 func TestSchemaOwner_SchemaItself(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	t.Chdir(t.TempDir())
-	var target testutil.SharedPostgres
-	t.Cleanup(target.Stop)
-	conn, host, port, db, user, password := target.CreateDatabase(t)
-	exec := func(statement string) {
-		t.Helper()
-		_, err := conn.Exec(statement)
-		require.NoError(t, err)
-	}
+	db := newTargetDB(t)
+	exec := func(statement string) { t.Helper(); db.Exec(t, statement) }
 	const owner = "owner_it_tenant"
 	exec("CREATE ROLE " + owner)
 	exec("CREATE SCHEMA tenant")
@@ -328,8 +268,8 @@ func TestSchemaOwner_SchemaItself(t *testing.T) {
 	exec("CREATE PROCEDURE tenant.note(k tenant.kind) LANGUAGE sql AS $$ SELECT 1 $$")
 	exec("CREATE AGGREGATE tenant.pick(tenant.kind) (SFUNC = tenant.keep, STYPE = tenant.kind)")
 
-	require.NoError(t, os.WriteFile("pgschema.toml", []byte("[schema]\nowner = \""+owner+"\"\n"), 0600))
-	require.NoError(t, os.WriteFile("schema.sql", []byte(`
+	writeFile(t, "pgschema.toml", "[schema]\nowner = \""+owner+"\"\n")
+	writeFile(t, "schema.sql", `
 CREATE TABLE legacy (id serial PRIMARY KEY);
 CREATE TABLE added (id integer PRIMARY KEY, legacy_id integer REFERENCES legacy (id));
 CREATE FUNCTION next_id() RETURNS integer LANGUAGE sql AS $$ SELECT max(id) + 1 FROM legacy $$;
@@ -338,45 +278,32 @@ CREATE FUNCTION label(k kind) RETURNS text LANGUAGE sql AS $$ SELECT k::text $$;
 CREATE FUNCTION keep(kind, kind) RETURNS kind LANGUAGE sql AS $$ SELECT $2 $$;
 CREATE PROCEDURE note(k kind) LANGUAGE sql AS $$ SELECT 1 $$;
 CREATE AGGREGATE pick(kind) (SFUNC = keep, STYPE = kind);
-`), 0600))
-	planFor := func(schema string) *plan.Plan {
-		t.Helper()
-		p, err := generatePlan(host, port, db, user, password, schema, "schema.sql", sharedEmbeddedPG)
-		require.NoError(t, err)
-		return p
-	}
-	applyTo := func(schema string, p *plan.Plan) {
-		t.Helper()
-		require.NoError(t, apply.ApplyMigration(&apply.ApplyConfig{
-			TargetConnection: &util.ConnectionConfig{Host: host, Port: port, Database: db, User: user, Password: password},
-			Schema:           schema, Plan: p, AutoApprove: true, Quiet: true,
-		}, nil))
-	}
+`)
 
-	tenant := planFor("tenant")
-	tenantSQL := tenant.ToSQL(plan.SQLFormatRaw)
+	tenant := db.plan(t, "tenant")
+	tenantSQL := sqlOf(tenant)
 	require.Contains(t, tenantSQL, "ALTER SCHEMA tenant OWNER TO "+owner+";")
 	require.Contains(t, tenantSQL, "ALTER TABLE legacy OWNER TO "+owner+";")
 	require.Contains(t, tenantSQL, "ALTER FUNCTION label(k kind) OWNER TO "+owner+";")
 	require.Contains(t, tenantSQL, "ALTER PROCEDURE note(IN k kind) OWNER TO "+owner+";")
 	require.Contains(t, tenantSQL, "ALTER AGGREGATE pick(kind) OWNER TO "+owner+";")
-	applyTo("tenant", tenant)
-	require.Empty(t, ownersInSchemaOtherThan(t, conn, "tenant", owner))
-	require.False(t, planFor("tenant").HasAnyChanges())
+	db.apply(t, "tenant", tenant)
+	require.Empty(t, ownersInSchemaOtherThan(t, db.Conn, "tenant", owner))
+	db.requireNoChanges(t, "tenant")
 
 	// public belongs to pg_database_owner, whose only member is the owner of
 	// the database. Another role must take the schema over.
-	require.Contains(t, planFor("public").ToSQL(plan.SQLFormatRaw), "ALTER SCHEMA public OWNER TO "+owner+";")
+	require.Contains(t, sqlOf(db.plan(t, "public")), "ALTER SCHEMA public OWNER TO "+owner+";")
 
 	// Once the role owns the database, public is already its own.
-	exec("ALTER DATABASE " + db + " OWNER TO " + owner)
-	public := planFor("public")
-	publicSQL := public.ToSQL(plan.SQLFormatRaw)
+	exec("ALTER DATABASE " + db.Name + " OWNER TO " + owner)
+	public := db.plan(t, "public")
+	publicSQL := sqlOf(public)
 	require.NotContains(t, publicSQL, "ALTER SCHEMA")
 	require.Contains(t, publicSQL, "ALTER TABLE added OWNER TO "+owner+";")
-	applyTo("public", public)
-	require.Equal(t, []string{"schema public is owned by pg_database_owner"}, ownersInSchemaOtherThan(t, conn, "public", owner))
-	require.False(t, planFor("public").HasAnyChanges())
+	db.apply(t, "public", public)
+	require.Equal(t, []string{"schema public is owned by pg_database_owner"}, ownersInSchemaOtherThan(t, db.Conn, "public", owner))
+	db.requireNoChanges(t, "public")
 }
 
 // TestSchemaOwnerApplyRefusedUpFront applies a plan as a role that may not make
@@ -384,48 +311,33 @@ CREATE AGGREGATE pick(kind) (SFUNC = keep, STYPE = kind);
 // plan and for one it generates itself, and the same plan goes through once
 // the role is a member of the owner.
 func TestSchemaOwnerApplyRefusedUpFront(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	t.Chdir(t.TempDir())
-	var target testutil.SharedPostgres
-	t.Cleanup(target.Stop)
-	conn, host, port, database, user, password := target.CreateDatabase(t)
-	for _, statement := range []string{
-		"CREATE ROLE owner_uf_owner",
-		"CREATE ROLE owner_uf_deploy LOGIN PASSWORD 'pw'",
-		"CREATE SCHEMA app AUTHORIZATION owner_uf_owner",
-		"GRANT USAGE, CREATE ON SCHEMA app TO owner_uf_deploy",
-	} {
-		_, err := conn.Exec(statement)
-		require.NoError(t, err)
-	}
-	require.NoError(t, os.WriteFile("pgschema.toml", []byte("[schema]\nowner = \"owner_uf_owner\"\n"), 0600))
-	require.NoError(t, os.WriteFile("schema.sql", []byte("CREATE TABLE item (id integer PRIMARY KEY);\n"), 0600))
+	db := newTargetDB(t)
+	db.Exec(t, `
+		CREATE ROLE owner_uf_owner;
+		CREATE ROLE owner_uf_deploy LOGIN PASSWORD 'pw';
+		CREATE SCHEMA app AUTHORIZATION owner_uf_owner;
+		GRANT USAGE, CREATE ON SCHEMA app TO owner_uf_deploy;
+	`)
+	writeFile(t, "pgschema.toml", "[schema]\nowner = \"owner_uf_owner\"\n")
+	writeFile(t, "schema.sql", "CREATE TABLE item (id integer PRIMARY KEY);\n")
 
-	saved, err := generatePlan(host, port, database, user, password, "app", "schema.sql", sharedEmbeddedPG)
-	require.NoError(t, err)
-	config := func() *apply.ApplyConfig {
-		return &apply.ApplyConfig{
-			TargetConnection: &util.ConnectionConfig{Host: host, Port: port, Database: database, User: "owner_uf_deploy", Password: "pw"},
-			Schema:           "app", AutoApprove: true, Quiet: true,
-		}
-	}
-	fromPlan, fromFile := config(), config()
-	fromPlan.Plan, fromFile.File = saved, "schema.sql"
-	for name, refused := range map[string]*apply.ApplyConfig{"saved plan": fromPlan, "file": fromFile} {
-		err := apply.ApplyMigration(refused, sharedEmbeddedPG)
+	saved := db.plan(t, "app")
+	limited := db.as("owner_uf_deploy", "pw")
+	for name, tryApply := range map[string]func() error{
+		"saved plan": func() error { return limited.tryApply("app", saved) },
+		"file": func() error {
+			return apply.ApplyMigration(&apply.ApplyConfig{
+				TargetConnection: limited.connection(), Schema: "app", File: "schema.sql", AutoApprove: true, Quiet: true,
+			}, sharedEmbeddedPG)
+		},
+	} {
+		err := tryApply()
 		require.ErrorContains(t, err, "role owner_uf_deploy may not make the ownership changes in this plan", name)
 		require.ErrorContains(t, err, "cannot SET ROLE to owner_uf_owner", name)
-		var tables int
-		require.NoError(t, conn.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname = 'app'").Scan(&tables))
-		require.Zero(t, tables, name)
+		require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_tables WHERE schemaname = 'app'"), name)
 	}
 
-	_, err = conn.Exec("GRANT owner_uf_owner TO owner_uf_deploy")
-	require.NoError(t, err)
-	require.NoError(t, apply.ApplyMigration(fromPlan, nil))
-	next, err := generatePlan(host, port, database, "owner_uf_deploy", "pw", "app", "schema.sql", sharedEmbeddedPG)
-	require.NoError(t, err)
-	require.False(t, next.HasAnyChanges())
+	db.Exec(t, "GRANT owner_uf_owner TO owner_uf_deploy")
+	limited.apply(t, "app", saved)
+	limited.requireNoChanges(t, "app")
 }

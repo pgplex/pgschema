@@ -3,8 +3,6 @@ package plan
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/util"
@@ -16,17 +14,7 @@ import (
 
 // TestExternalDatabase_BasicFunctionality tests that external database can be used for desired state
 func TestExternalDatabase_BasicFunctionality(t *testing.T) {
-	// Skip in short mode
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
-	// One server hosts the "target" database, the other the "external plan" database
-	_, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
-	_, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
-
-	// Create test schema file
-	schemaSQL := `
+	config := externalConfig(sharedTarget.NewDatabase(t), sharedPlanDB.NewDatabase(t), writeSchemaFile(t, `
 CREATE TABLE users (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
@@ -34,30 +22,7 @@ CREATE TABLE users (
 );
 
 CREATE INDEX idx_users_email ON users(email);
-`
-
-	tmpDir := t.TempDir()
-	schemaFile := filepath.Join(tmpDir, "schema.sql")
-	err := os.WriteFile(schemaFile, []byte(schemaSQL), 0644)
-	require.NoError(t, err)
-
-	// Create config with external database
-	config := &PlanConfig{
-		Host:            targetHost,
-		Port:            targetPort,
-		DB:              targetDatabase,
-		User:            targetUser,
-		Password:        targetPassword,
-		Schema:          "public",
-		File:            schemaFile,
-		ApplicationName: "pgschema-test",
-		// External database configuration
-		PlanDBHost:     planHost,
-		PlanDBPort:     planPort,
-		PlanDBDatabase: planDatabase,
-		PlanDBUser:     planUser,
-		PlanDBPassword: planPassword,
-	}
+`))
 
 	// Create external database provider
 	provider, err := CreateDesiredStateProvider(config)
@@ -87,11 +52,6 @@ CREATE INDEX idx_users_email ON users(email);
 // than pgschema has embedded binaries for, so this also checks that an external
 // plan database is not held to the embedded versions (issue #766).
 func TestExternalDatabase_VersionMismatch(t *testing.T) {
-	// Skip in short mode
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
 	conn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 	planMajorVersion, err := testutil.GetMajorVersion(conn)
 	require.NoError(t, err, "should detect PostgreSQL major version")
@@ -115,48 +75,20 @@ func TestExternalDatabase_VersionMismatch(t *testing.T) {
 // spurious ALTER COLUMN TYPE or CREATE TABLE DDL referencing a schema that doesn't
 // exist on the target (issue #518).
 func TestExternalDatabase_ExtensionSchemaMismatch(t *testing.T) {
-	// Skip in short mode
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
 	// Install citext into schema "exts" on the target, but "public" on the plan database
-	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
-	_, err := targetConn.Exec("CREATE SCHEMA exts")
-	require.NoError(t, err)
-	_, err = targetConn.Exec("CREATE EXTENSION citext SCHEMA exts")
-	require.NoError(t, err)
+	target, planDB := sharedTarget.NewDatabase(t), sharedPlanDB.NewDatabase(t)
+	target.Exec(t, "CREATE SCHEMA exts; CREATE EXTENSION citext SCHEMA exts;")
+	planDB.Exec(t, "CREATE EXTENSION citext SCHEMA public")
+	config := externalConfig(target, planDB, "")
 
-	planConn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
-	_, err = planConn.Exec("CREATE EXTENSION citext SCHEMA public")
-	require.NoError(t, err)
-
-	config := &PlanConfig{
-		Host:            targetHost,
-		Port:            targetPort,
-		DB:              targetDatabase,
-		User:            targetUser,
-		Password:        targetPassword,
-		Schema:          "public",
-		ApplicationName: "pgschema-test",
-		PlanDBHost:      planHost,
-		PlanDBPort:      planPort,
-		PlanDBDatabase:  planDatabase,
-		PlanDBUser:      planUser,
-		PlanDBPassword:  planPassword,
-	}
-
-	_, err = CreateDesiredStateProvider(config)
+	_, err := CreateDesiredStateProvider(config)
 	require.Error(t, err, "should fail when extension schemas differ between plan and target databases")
 	assert.Contains(t, err.Error(), "citext", "error should name the mismatched extension")
 	assert.Contains(t, err.Error(), "exts", "error should name the target schema")
 	assert.Contains(t, err.Error(), "public", "error should name the plan database schema")
 
 	// After moving the extension to the matching schema, provider creation succeeds
-	_, err = planConn.Exec("CREATE SCHEMA exts")
-	require.NoError(t, err)
-	_, err = planConn.Exec("ALTER EXTENSION citext SET SCHEMA exts")
-	require.NoError(t, err)
+	planDB.Exec(t, "CREATE SCHEMA exts; ALTER EXTENSION citext SET SCHEMA exts;")
 
 	provider2, err := CreateDesiredStateProvider(config)
 	require.NoError(t, err, "matching extension schemas should pass validation")
@@ -165,11 +97,6 @@ func TestExternalDatabase_ExtensionSchemaMismatch(t *testing.T) {
 
 // TestExternalDatabase_CleanupOnError tests that temporary schema is cleaned up on errors
 func TestExternalDatabase_CleanupOnError(t *testing.T) {
-	// Skip in short mode
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
 	// Setup external plan database
 	conn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 
@@ -178,7 +105,7 @@ func TestExternalDatabase_CleanupOnError(t *testing.T) {
 	require.NoError(t, err, "should detect PostgreSQL major version")
 
 	// Create external database connection with correct version
-	externalConfig := &postgres.ExternalDatabaseConfig{
+	dbConfig := &postgres.ExternalDatabaseConfig{
 		Host:               planHost,
 		Port:               planPort,
 		Database:           planDatabase,
@@ -187,7 +114,7 @@ func TestExternalDatabase_CleanupOnError(t *testing.T) {
 		TargetMajorVersion: majorVersion,
 	}
 
-	extDB, err := postgres.NewExternalDatabase(externalConfig)
+	extDB, err := postgres.NewExternalDatabase(dbConfig)
 	require.NoError(t, err)
 
 	tempSchema := extDB.GetSchemaName()
@@ -213,11 +140,6 @@ func TestExternalDatabase_CleanupOnError(t *testing.T) {
 
 // TestExternalDatabase_SchemaIsolation tests that temporary schemas don't interfere with each other
 func TestExternalDatabase_SchemaIsolation(t *testing.T) {
-	// Skip in short mode
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
 	// Setup external plan database
 	conn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
 
@@ -225,8 +147,7 @@ func TestExternalDatabase_SchemaIsolation(t *testing.T) {
 	majorVersion, err := testutil.GetMajorVersion(conn)
 	require.NoError(t, err, "should detect PostgreSQL major version")
 
-	// Create two external database connections
-	externalConfig1 := &postgres.ExternalDatabaseConfig{
+	dbConfig := &postgres.ExternalDatabaseConfig{
 		Host:               planHost,
 		Port:               planPort,
 		Database:           planDatabase,
@@ -234,19 +155,10 @@ func TestExternalDatabase_SchemaIsolation(t *testing.T) {
 		Password:           planPassword,
 		TargetMajorVersion: majorVersion,
 	}
-	extDB1, err := postgres.NewExternalDatabase(externalConfig1)
+	extDB1, err := postgres.NewExternalDatabase(dbConfig)
 	require.NoError(t, err)
 	defer extDB1.Stop()
-
-	externalConfig2 := &postgres.ExternalDatabaseConfig{
-		Host:               planHost,
-		Port:               planPort,
-		Database:           planDatabase,
-		Username:           planUser,
-		Password:           planPassword,
-		TargetMajorVersion: majorVersion,
-	}
-	extDB2, err := postgres.NewExternalDatabase(externalConfig2)
+	extDB2, err := postgres.NewExternalDatabase(dbConfig)
 	require.NoError(t, err)
 	defer extDB2.Stop()
 
@@ -262,11 +174,7 @@ func TestExternalDatabase_SchemaIsolation(t *testing.T) {
 // it was dumped from when the desired state is built on an external plan
 // database.
 func TestExternalDatabase_ExtensionOperatorInPublicPlansClean(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
-	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
+	target, planDB := sharedTarget.NewDatabase(t), sharedPlanDB.NewDatabase(t)
 	// Operators pgschema does not manage, present on both databases:
 	//   - public.+(integer, integer) duplicates pg_catalog's and is reachable
 	//     only qualified: a fully shadowed name, kept as OPERATOR(public.+).
@@ -300,30 +208,13 @@ CREATE FUNCTION pick(x text DEFAULT ('a=>1'::hstore -> 'a')) RETURNS text LANGUA
 CREATE VIEW v AS SELECT id, h -> 'a' AS ha, h ? 'k' AS hk, 1 AS "OPERATOR(public.->)" FROM t;
 CREATE MATERIALIZED VIEW mv AS SELECT id, h -> 'a' AS ha FROM t;
 `
-	_, err := targetConn.Exec(setupSQL + schemaSQL)
-	require.NoError(t, err)
+	target.Exec(t, setupSQL+schemaSQL)
+	planDB.Exec(t, setupSQL)
 
-	planConn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
-	_, err = planConn.Exec(setupSQL)
-	require.NoError(t, err)
-
-	targetIR, err := util.GetIRFromDatabase(targetHost, targetPort, targetDatabase, targetUser, targetPassword, "disable", "public", "pgschema-test", nil, "")
+	targetIR, err := util.GetIRFromDatabase(target.Host, target.Port, target.Name, target.User, target.Password, "disable", "public", "pgschema-test", nil, "")
 	require.NoError(t, err)
 	require.Equal(t, []string{"+"}, targetIR.Metadata.ShadowedOperators, "only a name whose every overload is shadowed is exempted")
 
-	file := filepath.Join(t.TempDir(), "schema.sql")
-	require.NoError(t, os.WriteFile(file, []byte(schemaSQL), 0644))
-
-	config := &PlanConfig{
-		Host: targetHost, Port: targetPort, DB: targetDatabase, User: targetUser, Password: targetPassword,
-		Schema: "public", File: file, ApplicationName: "pgschema-test",
-		PlanDBHost: planHost, PlanDBPort: planPort, PlanDBDatabase: planDatabase, PlanDBUser: planUser, PlanDBPassword: planPassword,
-	}
-	provider, err := CreateDesiredStateProvider(config)
-	require.NoError(t, err)
-	defer provider.Stop()
-
-	p, err := GeneratePlan(config, provider)
-	require.NoError(t, err)
+	p := generateTestPlan(t, externalConfig(target, planDB, writeSchemaFile(t, schemaSQL)))
 	require.False(t, p.HasAnyChanges(), "view using an extension operator must not be re-planned, got:\n%s", p.HumanColored(false))
 }

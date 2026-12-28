@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/internal/version"
+	"github.com/pgplex/pgschema/testutil"
 	"github.com/spf13/cobra"
 )
 
@@ -486,10 +487,7 @@ func TestApplyCommandPlanFormatVersionMismatch(t *testing.T) {
 
 func TestApplyCommandFileError(t *testing.T) {
 	// Test with non-existent file
-	// Reset the flags to their default values first
-	applyDB = ""
-	applyUser = ""
-	applyFile = ""
+	testutil.ResetFlags(t, ApplyCmd.Flags())
 
 	// Parse the command line arguments
 	ApplyCmd.ParseFlags([]string{

@@ -68,8 +68,8 @@ PGPASSWORD='testpwd1' psql -h localhost -p 5432 -U postgres -d postgres -c "DROP
 ### Cross-Version Testing
 
 ```bash
-PGSCHEMA_POSTGRES_VERSION=15 go test -v ./cmd/dump -run TestDumpCommand_Employee
-PGSCHEMA_POSTGRES_VERSION=17 go test -v ./cmd/dump -run TestDumpCommand_Employee
+PGSCHEMA_POSTGRES_VERSION=15 go test -v ./cmd/dump -run TestDumpFixtures/employee
+PGSCHEMA_POSTGRES_VERSION=17 go test -v ./cmd/dump -run TestDumpFixtures/employee
 ```
 
 Supported versions: 15, 16, 17, 18, 19.

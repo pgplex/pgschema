@@ -30,15 +30,9 @@ Create `testdata/dump/issue_<N>_<description>/` with:
 - `pgdump.sql` — what pg_dump produces (input to test)
 - `pgschema.sql` — expected correct output
 
-Register in `cmd/dump/dump_integration_test.go`:
-```go
-func TestDumpCommand_Issue<N><Description>(t *testing.T) {
-    if testing.Short() { t.Skip("Skipping integration test in short mode") }
-    runExactMatchTest(t, "issue_<N>_<description>")
-}
-```
+`TestDumpFixtures` in `cmd/dump/dump_integration_test.go` runs every directory with a `pgdump.sql` and a `pgschema.sql`; there is nothing to register.
 
-Verify it fails: `go test -v ./cmd/dump -run TestDumpCommand_Issue<N>`
+Verify it fails: `go test -v ./cmd/dump -run TestDumpFixtures/issue_<N>`
 
 ### Diff/Plan Bugs
 
@@ -73,7 +67,7 @@ Make the minimal fix. Use **pg_dump** and **postgres_syntax** skills as needed.
 Run only the impacted tests (not the full suite — CI runs that on the PR). Keep the filter as narrow as possible:
 ```bash
 # Dump bugs
-go test -v ./cmd/dump -run TestDumpCommand_Issue<N>
+go test -v ./cmd/dump -run TestDumpFixtures/issue_<N>
 
 # Diff bugs — start with the specific case
 PGSCHEMA_TEST_FILTER="<category>/<case>" go test -v ./internal/diff -run TestDiffFromFiles

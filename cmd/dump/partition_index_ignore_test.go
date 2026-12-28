@@ -11,9 +11,6 @@ import (
 )
 
 func TestDumpCommand_IgnoredPartitionIndexes(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	const setup = `
@@ -142,9 +139,6 @@ ALTER INDEX partial_lookup ATTACH PARTITION late_partial_lookup;
 // The ignored leaf has only an inherited constraint index. No standalone leaf
 // index can cause an unrelated dependency error and mask this regression.
 func TestDumpCommand_IgnoredConstraintIndexDescendant(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	t.Chdir(t.TempDir())
 	if err := os.WriteFile("pgschema.toml", []byte("[ignore]\ntables = [\"events_leaf\"]\n"), 0600); err != nil {
 		t.Fatal(err)
