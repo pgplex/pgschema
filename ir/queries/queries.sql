@@ -2914,3 +2914,22 @@ WHERE c.contype = 'f'
   AND t.relname = ANY(sqlc.arg(to_tables)::pg_catalog.varchar[])
   AND (c.confdeltype IN ('c', 'n', 'd') OR c.confupdtype IN ('c', 'n', 'd'))
 ORDER BY t.relname, n.nspname, r.relname, c.conname;
+
+-- Recheck the tables under lock. A newly attached partition can be reached
+-- through foreign keys on its parent, and an UPDATE can change a generated
+-- column that did not exist when the plan was made.
+-- name: GetDataTableState :many
+SELECT
+    t.relname AS table_name,
+    t.relkind::pg_catalog.varchar AS kind, t.relispartition,
+    EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = t.oid) AS has_children,
+    ARRAY(
+        SELECT a.attname FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid = t.oid AND NOT a.attisdropped AND a.attgenerated <> ''
+        ORDER BY a.attnum
+    )::pg_catalog.varchar[] AS generated_columns
+FROM pg_catalog.pg_class t
+JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+WHERE n.nspname = sqlc.arg(table_schema)::pg_catalog.varchar
+  AND t.relname = ANY(sqlc.arg(table_names)::pg_catalog.varchar[])
+ORDER BY t.relname;

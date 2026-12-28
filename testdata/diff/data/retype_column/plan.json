@@ -1,10 +1,24 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
     "hash": "3e4783bf97712245e8b585e60f2f7bb904f982f44d72d09e9f47943f4ef4de47"
   },
+  "data_guards": [
+    {
+      "table": "product",
+      "columns": [
+        "sku",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "14acf11e1dec12f17a404559d65d01dcba6b387da3d4d06c46eef391d151c13b",
+      "updated_columns": [
+        "price"
+      ]
+    }
+  ],
   "groups": [
     {
       "steps": [

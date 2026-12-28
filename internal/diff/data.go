@@ -19,7 +19,7 @@ type tableDataDiff struct {
 	oldColIdx map[string]int // column name -> index in a current row
 	key       []string       // primary key column names, in key order
 	pkIdx     []int          // indexes of the primary key columns within Columns
-	generated []string       // generated columns of the table in either state
+	guard     *DataChange    // shared by all row changes of this table
 
 	Inserts, Updates, Deletes []*rowOperation
 }
@@ -36,11 +36,8 @@ type rowOperation struct {
 // dataRow is the DiffSource of one row change; the object name is the
 // primary key, so the plan lists rows under their table by key.
 type dataRow struct {
-	key string
-	// table is the name of the table, and sets the columns that the UPDATE of
-	// the row sets: what DataChanges reports.
-	table string
-	sets  []string
+	key   string
+	guard *DataChange
 	// schema and changes are the rest of what a plan shows for the row (see
 	// RowChange).
 	schema  string
@@ -51,8 +48,6 @@ func (r *dataRow) GetObjectName() string { return r.key }
 
 // RowChange is what a plan shows for one row change besides its statement:
 // which row of which table, and for an UPDATE what it does to each column.
-// The three names are kept apart because the path of the diff cannot be taken
-// apart again: it joins them with dots, and each of them can hold dots.
 //
 // It is part of a plan file, so that a plan read back from one lists its rows
 // as it did when it was made.
@@ -85,7 +80,7 @@ func RowChangeOf(d Diff) *RowChange {
 	if !ok {
 		return nil
 	}
-	return &RowChange{Schema: row.schema, Table: row.table, Key: row.key, Changes: row.changes}
+	return &RowChange{Schema: row.schema, Table: row.guard.Table, Key: row.key, Changes: row.changes}
 }
 
 // keySeparator joins primary key values internally; keyDisplaySeparator joins
@@ -385,16 +380,6 @@ func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string
 		key:     newTable.PrimaryKeyColumns(),
 		pkIdx:   newRows.pkIdx,
 	}
-	for _, table := range []*ir.Table{oldTable, newTable} {
-		if table == nil {
-			continue
-		}
-		for _, column := range table.Columns {
-			if column.IsGenerated && !slices.Contains(d.generated, column.Name) {
-				d.generated = append(d.generated, column.Name)
-			}
-		}
-	}
 
 	oldRows := &keyedRows{}
 	if oldTable != nil {
@@ -512,7 +497,52 @@ func diffRows(oldTable, newTable *ir.Table, types dataTypes, targetSchema string
 	if len(d.Inserts) == 0 && len(d.Updates) == 0 && len(d.Deletes) == 0 {
 		return nil, nil
 	}
+
+	d.guard = d.dataGuard(oldTable, oldRows.pkIdx, oldIdx, write)
 	return d, nil
+}
+
+// dataGuard reuses the comparison above. A new or formerly generated column
+// has no old value even when its write mode is writeChanged. Keep the key
+// first, in primary key order rather than column order.
+func (d *tableDataDiff) dataGuard(old *ir.Table, keyIndexes, oldIdx []int, write []columnWrite) *DataChange {
+	guard := &DataChange{
+		Table: d.Table.Name, Columns: slices.Clone(d.key), KeyCount: len(d.key),
+		Deletes: len(d.Deletes) > 0,
+	}
+	var rows []*ir.Row
+	indexes := slices.Clone(keyIndexes)
+	if old != nil {
+		rows = old.Rows
+		for i, column := range d.Columns {
+			if oldIdx[i] >= 0 && write[i] == writeChanged {
+				guard.Columns = append(guard.Columns, column.Name)
+				indexes = append(indexes, oldIdx[i])
+			}
+		}
+	}
+	guard.Digest = ir.RowDigest(rows, indexes)
+	if len(d.Updates) == 0 {
+		return guard
+	}
+
+	// An UPDATE also recomputes generated columns. Cover both definitions,
+	// since a column change can run on either side of the row statements.
+	updated := make(map[string]bool)
+	for _, table := range []*ir.Table{old, d.Table} {
+		for _, column := range table.Columns {
+			if column.IsGenerated {
+				updated[column.Name] = true
+			}
+		}
+	}
+	for _, update := range d.Updates {
+		for _, change := range update.changes {
+			updated[change.Column] = true
+		}
+	}
+	guard.UpdatedColumns = slices.Sorted(maps.Keys(updated))
+	return guard
 }
 
 // nullAwareKey joins key values, encoding NULL distinctly from any text.
@@ -677,38 +707,26 @@ func generateDataSQL(diffs []*tableDataDiff, targetSchema string, collector *dif
 // context describes the statement for one row. changes has the columns that
 // an UPDATE sets.
 func (d *tableDataDiff) context(op DiffOperation, key string, changes ...ColumnChange) *diffContext {
-	var sets []string
-	for _, change := range changes {
-		sets = append(sets, change.Column)
-	}
-	if op == DiffOperationAlter {
-		// PostgreSQL computes a generated column again with every UPDATE of
-		// its row. Which columns it is computed from is not worked out.
-		sets = append(sets, d.generated...)
-	}
 	return &diffContext{
 		Type:                DiffTypeTableData,
 		Operation:           op,
 		Path:                Path(d.Table.Schema, d.Table.Name, displayKey(key)),
-		Source:              &dataRow{key: displayKey(key), table: d.Table.Name, sets: sets, schema: d.Table.Schema, changes: changes},
+		Source:              &dataRow{key: displayKey(key), guard: d.guard, schema: d.Table.Schema, changes: changes},
 		CanRunInTransaction: true,
 	}
 }
 
-// DataChange says what the row changes of a plan do to the rows that one
-// table already has. Other tables can depend on exactly that: a foreign key
-// with an action such as ON DELETE CASCADE changes their rows when a row is
-// deleted, or a referenced column updated, with no statement of the plan
-// naming them.
+// DataChange records what apply must check under lock for one table.
+// Columns begins with the primary key, then the other columns whose text
+// survives the plan's schema changes. Deletes and UpdatedColumns describe
+// the events that could trigger foreign key actions.
 type DataChange struct {
-	// Table is the name of the table, without its schema.
-	Table string
-	// Deletes is true when a row is deleted.
-	Deletes bool
-	// UpdatedColumns names, in order, the columns whose values an UPDATE can
-	// change: the ones a statement sets, and once any row is updated the
-	// generated columns of the table too.
-	UpdatedColumns []string
+	Table          string   `json:"table"`
+	Columns        []string `json:"columns"`
+	KeyCount       int      `json:"key_count"`
+	Digest         string   `json:"digest"`
+	Deletes        bool     `json:"deletes,omitempty"`
+	UpdatedColumns []string `json:"updated_columns,omitempty"`
 }
 
 // DataChanges returns one DataChange for each table that has a row change in
@@ -719,22 +737,8 @@ type DataChange struct {
 func DataChanges(diffs []Diff) []DataChange {
 	byTable := map[string]*DataChange{}
 	for _, d := range diffs {
-		row, ok := d.Source.(*dataRow)
-		if !ok {
-			continue
-		}
-		change := byTable[row.table]
-		if change == nil {
-			change = &DataChange{Table: row.table}
-			byTable[row.table] = change
-		}
-		if d.Operation == DiffOperationDrop {
-			change.Deletes = true
-		}
-		for _, column := range row.sets {
-			if !slices.Contains(change.UpdatedColumns, column) {
-				change.UpdatedColumns = append(change.UpdatedColumns, column)
-			}
+		if row, ok := d.Source.(*dataRow); ok {
+			byTable[row.guard.Table] = row.guard
 		}
 	}
 	changes := make([]DataChange, 0, len(byTable))

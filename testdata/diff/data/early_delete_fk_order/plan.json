@@ -1,10 +1,33 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
     "hash": "9679eb978c5a4f9b474d0faa6c5222dd6143d83eb45fb5d3bf3608becb5fafa2"
   },
+  "data_guards": [
+    {
+      "table": "city",
+      "columns": [
+        "id",
+        "country_id",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "1c98cdb34df8d140ac5c12f68ca3b8e358422526ba77efd8f19fddcfc719774a",
+      "deletes": true
+    },
+    {
+      "table": "country",
+      "columns": [
+        "id",
+        "code"
+      ],
+      "key_count": 1,
+      "digest": "b8c812c593519564aa6267dbc6e4c8dffc36116996c461012ec7df5e48984c26",
+      "deletes": true
+    }
+  ],
   "groups": [
     {
       "steps": [

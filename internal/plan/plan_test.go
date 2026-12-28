@@ -768,10 +768,7 @@ func TestRowChanges_PlanFileWithoutRowDetails(t *testing.T) {
 	}
 }
 
-// The plan files of the data test cases print, read back, what the plan
-// printed when it was made. That holds for a plan of row changes, with or
-// without the tables they are in: a plan read from JSON lists no other schema
-// change, so the cases that have one are left out.
+// Reading a plan file must reproduce both DDL and row changes.
 func TestRowChanges_FixturesReadBackFromJSON(t *testing.T) {
 	planFiles, err := filepath.Glob("../../testdata/diff/data/*/plan.json")
 	if err != nil {
@@ -787,15 +784,7 @@ func TestRowChanges_FixturesReadBackFromJSON(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", planFile, err)
 		}
-		rowsOnly := loaded.HasAnyChanges()
-		for _, group := range loaded.Groups {
-			for _, step := range group.Steps {
-				if step.Type != diff.DiffTypeTableData.String() && step.Type != diff.DiffTypeTable.String() {
-					rowsOnly = false
-				}
-			}
-		}
-		if !rowsOnly {
+		if !loaded.HasAnyChanges() {
 			continue
 		}
 		want, err := os.ReadFile(strings.TrimSuffix(planFile, ".json") + ".txt")
@@ -1096,17 +1085,12 @@ func TestRowChanges_NoSummaryLineWithoutRows(t *testing.T) {
 	}
 }
 
-// Row changes are listed and counted from every group of the plan.
-func TestRowChanges_InSeveralGroups(t *testing.T) {
-	row := func(operation, key string) Step {
-		return Step{SQL: "-- " + key, Type: "table.data", Operation: operation, Path: "public.country." + key,
-			Row: &diff.RowChange{Schema: "public", Table: "country", Key: key}}
-	}
-	p := &Plan{Groups: []ExecutionGroup{
-		{Steps: []Step{row("create", "FR")}},
-		{Steps: []Step{{SQL: "CREATE INDEX CONCURRENTLY i ON country (name);", Type: "table.index", Operation: "create", Path: "public.country.i"}}},
-		{Steps: []Step{row("drop", "XX"), row("create", "IL")}},
-	}}
+// A row group after an online change is listed along with the earlier groups.
+func TestRowChanges_AfterOnlineIndex(t *testing.T) {
+	columns := []string{"code"}
+	p := rowTestPlan(t, []*ir.Table{rowTestTable("country", columns, rowValues("XX"))}, []*ir.Table{rowTestTable("country", columns, rowValues("FR"), rowValues("IL"))})
+	index := ExecutionGroup{Steps: []Step{{SQL: "CREATE INDEX CONCURRENTLY i ON country (code);", Type: "table.index", Operation: "create", Path: "public.country.i"}}}
+	p.Groups = append([]ExecutionGroup{index}, p.Groups...)
 	want := `Plan: 1 to modify.
 
 Summary by type:
@@ -1206,11 +1190,9 @@ func TestRowChanges_PlanFileIsHeldToItsRowDetails(t *testing.T) {
 	}
 
 	// The key of a row can be the empty string.
-	loaded, err := FromJSON(file(`{"sql":"DELETE FROM country WHERE code = '';","type":"table.data","operation":"drop","path":"public.country.","row":{"schema":"public","table":"country","key":""}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if listing := planListing(t, loaded); !strings.HasSuffix(listing, "  rows: 1 to drop\n\nTables:\n  ~ country\n    -  (row)\n  + t\n\n") {
+	columns := []string{"code"}
+	loaded := reloaded(t, rowTestPlan(t, []*ir.Table{rowTestTable("country", columns, rowValues(""))}, []*ir.Table{rowTestTable("country", columns)}))
+	if listing := planListing(t, loaded); !strings.HasSuffix(listing, "  rows: 1 to drop\n\nTables:\n  ~ country\n    -  (row)\n\n") {
 		t.Errorf("listing:\n%s", listing)
 	}
 }

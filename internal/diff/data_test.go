@@ -1490,13 +1490,21 @@ func TestDataChanges(t *testing.T) {
 
 	diffs, err := GenerateMigrationForTarget(current, desired, "public", 0)
 	require.NoError(t, err)
+	want := func(name string, deletes bool, updates ...string) DataChange {
+		table, _ := current.Schemas["public"].GetTable(name)
+		var columns []string
+		for _, column := range table.DataColumns() {
+			columns = append(columns, column.Name)
+		}
+		return DataChange{Table: name, KeyCount: 1, Columns: columns, Digest: ir.RowDigest(table.Rows, nil), Deletes: deletes, UpdatedColumns: updates}
+	}
 	require.Equal(t, []DataChange{
-		{Table: "city"},
-		{Table: "color", UpdatedColumns: []string{"name", "region"}},
-		{Table: "country", Deletes: true, UpdatedColumns: []string{"name", "old_slug", "region", "slug"}},
+		want("city", false),
+		want("color", false, "name", "region"),
+		want("country", true, "name", "old_slug", "region", "slug"),
 		// A delete is not an update: the generated column stays out.
-		{Table: "shape", Deletes: true},
-		{Table: "unit", Deletes: true},
+		want("shape", true),
+		want("unit", true),
 	}, DataChanges(diffs))
 
 	// Diffs read from a plan file have no source to tell from.

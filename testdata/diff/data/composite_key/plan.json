@@ -1,10 +1,26 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
     "hash": "a0f1fdc9ef4726d2f339e046cf30e95bf9d27e3db461e9126be14ca7af9759ba"
   },
+  "data_guards": [
+    {
+      "table": "tax_rate",
+      "columns": [
+        "country_code",
+        "kind",
+        "percent"
+      ],
+      "key_count": 2,
+      "digest": "df59830f471d24afb7062fc123f7c13d6326a6ea9532308d834e69a098f8fc19",
+      "deletes": true,
+      "updated_columns": [
+        "percent"
+      ]
+    }
+  ],
   "groups": [
     {
       "steps": [

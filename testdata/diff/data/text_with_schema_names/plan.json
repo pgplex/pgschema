@@ -1,10 +1,27 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "pgschema_version": "2.1.0",
   "created_at": "1970-01-01T00:00:00Z",
   "source_fingerprint": {
     "hash": "ddd1c80dd2e40d404b7dc808f41197d00e4445ffacb1c01c82c55bb64bc6edc0"
   },
+  "data_guards": [
+    {
+      "table": "note",
+      "columns": [
+        "id",
+        "body",
+        "meta"
+      ],
+      "key_count": 1,
+      "digest": "8f2187b0ed1301019a036bae0a8008659eec27f24b2efd3cf62da92466860e83",
+      "deletes": true,
+      "updated_columns": [
+        "body",
+        "meta"
+      ]
+    }
+  ],
   "groups": [
     {
       "steps": [
