@@ -511,6 +511,15 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 	// Single-pass: process all steps, determining parent type from step.Type prefix
 	// Sub-resource types encode their parent: "table.index", "view.index", "materialized_view.index"
 	for _, step := range dataToProcess {
+		// The owner of a non-table object: a change of that object. The step
+		// that follows a CREATE belongs to an object already counted as new.
+		if parent, ok := ownerStepParent(step.Type); ok {
+			if step.Operation != "create" {
+				nonTableOperations[parent] = append(nonTableOperations[parent], "alter")
+			}
+			continue
+		}
+
 		// Normalize object type to match the expected format (add 's' for plural)
 		stepObjTypeStr := step.Type
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
@@ -748,7 +757,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 		if stepObjTypeStr == "tables" {
 			// This is a table-level change, record the operation
 			tableOperations[step.Path] = step.Operation.String()
-		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "table.") {
+		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "table.") && !isOwnerOfNewObject(step) {
 			// This is a table sub-resource change (skip view sub-resources)
 			tablePath := extractTablePathFromSubResource(step.Path, step.Type.String())
 			if tablePath != "" {
@@ -900,7 +909,7 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 				viewsRecreating[step.Path] = true
 			}
 			viewOperations[step.Path] = step.Operation.String()
-		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "view.") {
+		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "view.") && !isOwnerOfNewObject(step) {
 			// This is a view sub-resource change
 			viewPath := extractTablePathFromSubResource(step.Path, step.Type.String())
 			if viewPath != "" {
@@ -1028,7 +1037,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 			}
 			// This is a materialized view-level change, record the operation
 			mvOperations[step.Path] = step.Operation.String()
-		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "materialized_view.") {
+		} else if isSubResource(step.Type.String()) && strings.HasPrefix(step.Type.String(), "materialized_view.") && !isOwnerOfNewObject(step) {
 			// This is a materialized view sub-resource change
 			mvPath := extractTablePathFromSubResource(step.Path, step.Type.String())
 			if mvPath != "" {
@@ -1155,6 +1164,18 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 		// Normalize underscores to spaces to match Type constants
 		stepObjTypeStr = strings.ReplaceAll(stepObjTypeStr, "_", " ")
 
+		// An ownership change is listed as a change of its object, except
+		// the one that follows a CREATE: the object is already listed as new
+		if parent, ok := ownerStepParent(step.Type.String()); ok {
+			if parent == objType && !isOwnerOfNewObject(step) {
+				changes = append(changes, struct {
+					operation string
+					path      string
+				}{operation: "alter", path: step.Path})
+			}
+			continue
+		}
+
 		if stepObjTypeStr == objType {
 			key := sameChangeKey(stepObjTypeStr, step.Path, step.Operation.String(), step.Source)
 			if key != "" && seen[key] {
@@ -1214,6 +1235,27 @@ func nonTableDisplayName(path string) string {
 	return getLastPathComponent(path)
 }
 
+// ownerStepSuffix ends the type of an ownership step ("function.owner").
+const ownerStepSuffix = ".owner"
+
+// ownerStepParent returns the summary type an ownership step belongs to
+// ("functions" for "function.owner"). Ownership of a table, view or
+// materialized view is a sub-resource of it and reports false here.
+func ownerStepParent(stepType string) (string, bool) {
+	parent, ok := strings.CutSuffix(stepType, ownerStepSuffix)
+	if !ok || isSubResource(stepType) {
+		return "", false
+	}
+	return strings.ReplaceAll(parent, "_", " ") + "s", true
+}
+
+// isOwnerOfNewObject reports whether step gives a newly created object its
+// owner. The object's own entry already says it is new, so the summary does
+// not list the step under it.
+func isOwnerOfNewObject(step diff.Diff) bool {
+	return strings.HasSuffix(step.Type.String(), ownerStepSuffix) && step.Operation == diff.DiffOperationCreate
+}
+
 // isSubResource checks if the given type is a sub-resource of tables, views, or materialized views
 func isSubResource(objType string) bool {
 	return (strings.HasPrefix(objType, "table.") && objType != "table") ||
@@ -1258,7 +1300,7 @@ func extractTablePathFromSubResource(subResourcePath, subResourceType string) st
 		parts := strings.Split(subResourcePath, ".")
 
 		// Special handling for RLS and table-level changes
-		if subResourceType == "table.rls" || subResourceType == "table.comment" {
+		if subResourceType == "table.rls" || subResourceType == "table.comment" || subResourceType == "table.owner" {
 			// For RLS and table comments, the path is already the table path
 			return subResourcePath
 		}
@@ -1278,7 +1320,7 @@ func extractTablePathFromSubResource(subResourcePath, subResourceType string) st
 		parts := strings.Split(subResourcePath, ".")
 
 		// Special handling for view-level changes
-		if subResourceType == "view.comment" {
+		if subResourceType == "view.comment" || subResourceType == "view.owner" {
 			// For view comments, the path is already the view path
 			return subResourcePath
 		}
@@ -1298,7 +1340,7 @@ func extractTablePathFromSubResource(subResourcePath, subResourceType string) st
 		parts := strings.Split(subResourcePath, ".")
 
 		// Special handling for materialized view-level changes
-		if subResourceType == "materialized_view.comment" {
+		if subResourceType == "materialized_view.comment" || subResourceType == "materialized_view.owner" {
 			// For materialized view comments, the path is already the materialized view path
 			return subResourcePath
 		}

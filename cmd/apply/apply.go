@@ -445,7 +445,7 @@ func RunApply(cmd *cobra.Command, args []string) error {
 // validateSchemaFingerprint validates that the current database schema matches the expected fingerprint
 func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.ConnectionConfig, schema string, projectConfig *util.Config) error {
 	// Inspect the same schema properties used during planning.
-	currentStateIR, err := projectConfig.InspectDatabase(target, schema, "")
+	currentStateIR, err := projectConfig.InspectTarget(target, schema)
 	if err != nil {
 		return fmt.Errorf("failed to get current database state for fingerprint validation: %w", err)
 	}

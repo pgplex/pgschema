@@ -34,8 +34,14 @@ type Metadata struct {
 
 // Schema represents a single database schema (namespace)
 type Schema struct {
-	Name  string `json:"name"`
-	Owner string `json:"owner"` // Schema owner
+	Name string `json:"name"`
+	// Owner is the schema's owner. On a target it is read only when ownership
+	// is managed ([schema] owner); on the desired state it is that setting, and
+	// empty means ownership is not compared.
+	Owner string `json:"owner"`
+	// DatabaseOwner is the owner of the database the schema is in, read with
+	// Owner: a schema owned by pg_database_owner follows it.
+	DatabaseOwner string `json:"database_owner,omitempty"`
 	// Note: Indexes, Triggers, and RLS Policies are stored at table level (Table.Indexes, Table.Triggers, Table.Policies)
 	Tables                   map[string]*Table          `json:"tables"`                               // table_name -> Table
 	Views                    map[string]*View           `json:"views"`                                // view_name -> View
@@ -62,6 +68,7 @@ type LikeClause struct {
 type Table struct {
 	Schema            string                 `json:"schema"`
 	Name              string                 `json:"name"`
+	Owner             string                 `json:"owner,omitempty"`       // owning role; read only when [schema] owner is set
 	Type              TableType              `json:"type"`                  // BASE_TABLE, VIEW, etc.
 	IsExternal        bool                   `json:"is_external,omitempty"` // True if table is externally managed (e.g., in ignored schemas)
 	Columns           []*Column              `json:"columns"`
@@ -227,6 +234,7 @@ type TableDependency struct {
 type View struct {
 	Schema         string              `json:"schema"`
 	Name           string              `json:"name"`
+	Owner          string              `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	Definition     string              `json:"definition"`
 	Columns        []string            `json:"columns,omitempty"` // Ordered list of output column names
 	ColumnTypes    []string            `json:"-"`                 // Formatted type per column, parallel to Columns; derived from Definition, so kept out of JSON and the fingerprint
@@ -242,6 +250,7 @@ type View struct {
 type Function struct {
 	Schema              string       `json:"schema"`
 	Name                string       `json:"name"`
+	Owner               string       `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	Definition          string       `json:"definition"`
 	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
 	ReturnType          string       `json:"return_type"`
@@ -317,6 +326,7 @@ type Parameter struct {
 type Sequence struct {
 	Schema        string `json:"schema"`
 	Name          string `json:"name"`
+	Owner         string `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	DataType      string `json:"data_type"`
 	StartValue    int64  `json:"start_value"`
 	MinValue      *int64 `json:"min_value,omitempty"`
@@ -537,6 +547,7 @@ type DomainConstraint struct {
 type Type struct {
 	Schema      string              `json:"schema"`
 	Name        string              `json:"name"`
+	Owner       string              `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	Kind        TypeKind            `json:"kind"`
 	Comment     string              `json:"comment,omitempty"`
 	EnumValues  []string            `json:"enum_values,omitempty"` // For ENUM types
@@ -577,6 +588,7 @@ type Type struct {
 type Aggregate struct {
 	Schema     string `json:"schema"`
 	Name       string `json:"name"`
+	Owner      string `json:"owner,omitempty"`     // owning role; read only when [schema] owner is set
 	Arguments  string `json:"arguments,omitempty"` // identity arg types (for DROP/COMMENT and the overload key)
 	Signature  string `json:"signature,omitempty"` // full arg list incl. ORDER BY for ordered-set (for CREATE)
 	Kind       string `json:"kind,omitempty"`      // 'n' normal, 'o' ordered-set, 'h' hypothetical-set
@@ -622,6 +634,7 @@ type Aggregate struct {
 type Procedure struct {
 	Schema              string       `json:"schema"`
 	Name                string       `json:"name"`
+	Owner               string       `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
 	Definition          string       `json:"definition"`
 	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
 	Language            string       `json:"language"`

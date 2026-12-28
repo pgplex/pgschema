@@ -50,6 +50,17 @@ const (
 	DiffTypeColumnPrivilege
 	DiffTypeViewColumnComment
 	DiffTypeMaterializedViewColumnComment
+	// Ownership changes, planned only when [schema] owner is set (see owner.go).
+	DiffTypeSchemaOwner
+	DiffTypeTableOwner
+	DiffTypeViewOwner
+	DiffTypeMaterializedViewOwner
+	DiffTypeFunctionOwner
+	DiffTypeProcedureOwner
+	DiffTypeAggregateOwner
+	DiffTypeSequenceOwner
+	DiffTypeTypeOwner
+	DiffTypeDomainOwner
 )
 
 // String returns the string representation of DiffType
@@ -123,6 +134,26 @@ func (d DiffType) String() string {
 		return "revoked_default_privilege"
 	case DiffTypeColumnPrivilege:
 		return "column_privilege"
+	case DiffTypeSchemaOwner:
+		return "schema.owner"
+	case DiffTypeTableOwner:
+		return "table.owner"
+	case DiffTypeViewOwner:
+		return "view.owner"
+	case DiffTypeMaterializedViewOwner:
+		return "materialized_view.owner"
+	case DiffTypeFunctionOwner:
+		return "function.owner"
+	case DiffTypeProcedureOwner:
+		return "procedure.owner"
+	case DiffTypeAggregateOwner:
+		return "aggregate.owner"
+	case DiffTypeSequenceOwner:
+		return "sequence.owner"
+	case DiffTypeTypeOwner:
+		return "type.owner"
+	case DiffTypeDomainOwner:
+		return "domain.owner"
 	default:
 		return "unknown"
 	}
@@ -209,6 +240,26 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeRevokedDefaultPrivilege
 	case "column_privilege":
 		*d = DiffTypeColumnPrivilege
+	case "schema.owner":
+		*d = DiffTypeSchemaOwner
+	case "table.owner":
+		*d = DiffTypeTableOwner
+	case "view.owner":
+		*d = DiffTypeViewOwner
+	case "materialized_view.owner":
+		*d = DiffTypeMaterializedViewOwner
+	case "function.owner":
+		*d = DiffTypeFunctionOwner
+	case "procedure.owner":
+		*d = DiffTypeProcedureOwner
+	case "aggregate.owner":
+		*d = DiffTypeAggregateOwner
+	case "sequence.owner":
+		*d = DiffTypeSequenceOwner
+	case "type.owner":
+		*d = DiffTypeTypeOwner
+	case "domain.owner":
+		*d = DiffTypeDomainOwner
 	default:
 		return fmt.Errorf("unknown diff type: %s", s)
 	}
@@ -1482,6 +1533,8 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		}
 	}
 
+	ownerManaged := managedOwner(newIR, targetSchema) != ""
+
 	// Find added sequences in deterministic order
 	seqKeys := sortedKeys(newSequences)
 	for _, key := range seqKeys {
@@ -1509,7 +1562,12 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// An explicitly created sequence can only be OWNED BY a column that
 			// already exists; if the column is created by this migration, apply
 			// the ownership after all tables and columns are in place.
-			if seq.OwnedByTable != "" && seq.OwnedByColumn != "" && !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
+			//
+			// With a managed owner the ownership always waits: a sequence can
+			// only be attached to a table that has the same owner, and both
+			// get theirs in a step after their CREATE (see owner.go).
+			if seq.OwnedByTable != "" && seq.OwnedByColumn != "" &&
+				(ownerManaged || !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn)) {
 				diff.deferredSequenceOwners = append(diff.deferredSequenceOwners, seq)
 			}
 		}
@@ -2077,7 +2135,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	}
 	diff.partitionIndexes = planPartitionIndexCreation(diff.addedTables, newTables, dump)
 	diff.collectMigrationSQL(targetSchema, collector)
-	return collector.diffs
+	return addOwnershipSteps(collector.diffs, oldIR, newIR, ownerScope{targetSchema, qualifySchema, targetMajorVersion})
 }
 
 // collectMigrationSQL populates the collector with SQL statements for the diff

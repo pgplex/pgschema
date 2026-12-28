@@ -174,7 +174,20 @@ func GetIRFromConnection(config *ConnectionConfig, schemaName string, ignoreConf
 }
 
 // InspectDatabase builds the schema IR using the project's inspection settings.
+// Owners are not read: use InspectTarget for the state ownership is compared
+// with.
 func (project Config) InspectDatabase(config *ConnectionConfig, schemaName, managedSchema string) (*ir.IR, error) {
+	return project.inspect(config, schemaName, managedSchema, false)
+}
+
+// InspectTarget builds the IR of the target schema as plan compares it and as
+// apply fingerprints it: InspectDatabase, plus the owners when the project
+// manages ownership ([schema] owner).
+func (project Config) InspectTarget(config *ConnectionConfig, schemaName string) (*ir.IR, error) {
+	return project.inspect(config, schemaName, "", project.SchemaOwner() != "")
+}
+
+func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchema string, owners bool) (*ir.IR, error) {
 	conn, err := Connect(config)
 	if err != nil {
 		return nil, err
@@ -193,6 +206,7 @@ func (project Config) InspectDatabase(config *ConnectionConfig, schemaName, mana
 	if managedSchema != "" {
 		inspector.SetManagedSchema(managedSchema)
 	}
+	inspector.SetInspectOwners(owners)
 
 	// Default to public schema if none specified
 	targetSchema := schemaName

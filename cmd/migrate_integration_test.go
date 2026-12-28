@@ -119,6 +119,24 @@ func TestTableStorageParameters(t *testing.T) {
 //	# Run all migrate tests
 //	PGSCHEMA_TEST_FILTER="migrate/" go test -v ./cmd -run TestPlanAndApply
 func TestPlanAndApply(t *testing.T) {
+	runPlanAndApplyCases(t, "")
+}
+
+// TestPlanAndApplySchemaOwner runs the same test cases with [schema] owner set
+// to a role other than the one that applies the plan. It does not compare plan
+// output. After apply everything in the schema must belong to the owner and
+// the next plan must be empty, which catches any way of creating an object
+// that leaves it with the role that ran the plan.
+func TestPlanAndApplySchemaOwner(t *testing.T) {
+	if *generate {
+		t.Skip("Nothing to generate: this test has no expected files")
+	}
+	runPlanAndApplyCases(t, "plan_apply_schema_owner")
+}
+
+// runPlanAndApplyCases runs every test case under testdata/diff. A non-empty
+// schemaOwner is the role to set as [schema] owner.
+func runPlanAndApplyCases(t *testing.T, schemaOwner string) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
@@ -222,6 +240,14 @@ func TestPlanAndApply(t *testing.T) {
 		t.Setenv("PGSCHEMA_TEST_TIME", "1970-01-01T00:00:00Z")
 	}
 
+	ownerConfigFile := ""
+	if schemaOwner != "" {
+		ownerConfigFile = filepath.Join(t.TempDir(), "pgschema.toml")
+		if err := os.WriteFile(ownerConfigFile, []byte("[schema]\nowner = \""+schemaOwner+"\"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// Run the test cases in parallel. Each one has a pair of servers to itself
 	// while it runs, because roles are shared by all databases of a server and
 	// a plan server holds one desired state at a time.
@@ -241,6 +267,9 @@ func TestPlanAndApply(t *testing.T) {
 			// Fixtures with project settings need their own working directory.
 			dir := filepath.Dir(tc.newFile)
 			if _, err := os.Stat(filepath.Join(dir, "pgschema.toml")); err == nil {
+				if schemaOwner != "" {
+					t.Skip("The fixture's own pgschema.toml would be replaced by the one that sets the owner")
+				}
 				t.Chdir(dir)
 			} else if os.IsNotExist(err) {
 				t.Parallel()
@@ -251,6 +280,7 @@ func TestPlanAndApply(t *testing.T) {
 			s := <-servers
 			// Runs last, after the target server has been reset
 			t.Cleanup(func() { servers <- s })
+			tc.schemaOwner, tc.configFile = schemaOwner, ownerConfigFile
 			runPlanAndApplyTest(t, ctx, s, tc)
 		})
 	}
@@ -282,6 +312,10 @@ type testCase struct {
 	planSQLFile  string
 	planJSONFile string
 	planTXTFile  string
+	// schemaOwner, when set, is the [schema] owner configFile declares. The
+	// case then checks who owns what after apply instead of the plan output.
+	schemaOwner string
+	configFile  string
 }
 
 // runPlanAndApplyTest executes a single plan and apply test case with test-specific database
@@ -329,27 +363,53 @@ func runPlanAndApplyTest(t *testing.T, ctx context.Context, servers *planAndAppl
 	// STEP 2: Test plan command with new.sql as target
 	// Note: setup.sql has already been executed to both databases in STEP 0,
 	// so we only need to use new.sql for plan and apply operations
-	migrationPlan, err := generatePlan(host, port, dbName, user, password, "public", tc.newFile, servers.planDB)
+	if tc.schemaOwner != "" {
+		// Roles belong to the server, and the reset after each case drops them.
+		if _, err := conn.ExecContext(ctx, "CREATE ROLE "+tc.schemaOwner); err != nil {
+			t.Fatalf("Failed to create the schema owner: %v", err)
+		}
+	}
+	planConfig := &planCmd.PlanConfig{
+		Host: host, Port: port, DB: dbName, User: user, Password: password,
+		Schema: "public", File: tc.newFile, ApplicationName: "pgschema", ConfigFile: tc.configFile,
+	}
+	migrationPlan, err := planCmd.GeneratePlan(planConfig, servers.planDB)
 	if err != nil {
 		t.Fatalf("Failed to generate plan: %v", err)
 	}
-	testPlanOutputs(t, migrationPlan, tc.planSQLFile, tc.planJSONFile, tc.planTXTFile)
+	if tc.schemaOwner == "" {
+		testPlanOutputs(t, migrationPlan, tc.planSQLFile, tc.planJSONFile, tc.planTXTFile)
+	}
 
 	if !*generate {
 		// STEP 3: Apply the migration using apply command
-		err = applySchemaChanges(host, port, dbName, user, password, "public", tc.newFile, servers.planDB)
+		err = apply.ApplyMigration(&apply.ApplyConfig{
+			Host: host, Port: port, DB: dbName, User: user, Password: password,
+			Schema: "public", File: tc.newFile, ApplicationName: "pgschema", ConfigFile: tc.configFile,
+			AutoApprove: true, NoColor: true, Quiet: true,
+		}, servers.planDB)
 		if err != nil {
+			if tc.schemaOwner != "" {
+				t.Logf("Plan:\n%s", migrationPlan.ToSQL(plan.SQLFormatRaw))
+			}
 			t.Fatalf("Failed to apply schema changes using pgschema apply: %v", err)
 		}
 
 		// STEP 4: Test idempotency - plan should produce no changes
-		secondPlanOutput, err := generatePlanSQLFormatted(host, port, dbName, user, password, "public", tc.newFile, servers.planDB)
+		secondPlan, err := planCmd.GeneratePlan(planConfig, servers.planDB)
 		if err != nil {
 			t.Fatalf("Failed to generate plan SQL for idempotency check: %v", err)
 		}
+		secondPlanOutput := secondPlan.ToSQL(plan.SQLFormatRaw)
 
 		if secondPlanOutput != "" {
 			t.Errorf("Expected no changes when applying schema twice, but got SQL output:\n%s", secondPlanOutput)
+		}
+
+		if tc.schemaOwner != "" {
+			if others := ownersOtherThan(t, conn, tc.schemaOwner); len(others) > 0 {
+				t.Errorf("Not owned by %s after apply:\n%s\n\nPlan:\n%s", tc.schemaOwner, strings.Join(others, "\n"), migrationPlan.ToSQL(plan.SQLFormatRaw))
+			}
 		}
 	}
 }

@@ -84,6 +84,8 @@ type Inspector struct {
 	// not expose cache_size). Populated by buildSequences and applied after the
 	// concurrent build groups complete.
 	identitySequenceCaches map[[3]string]int64
+	// inspectOwners makes BuildIR read owners (see SetInspectOwners).
+	inspectOwners bool
 }
 
 // NewInspector creates a new schema inspector with optional ignore configuration
@@ -260,6 +262,13 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 	// Build indexes after views are loaded (indexes can reference materialized views)
 	if err := traced(ctx, "indexes", func(ctx context.Context) error { return i.buildIndexes(ctx, schema, targetSchema) }); err != nil {
 		return nil, fmt.Errorf("failed to build indexes: %w", err)
+	}
+
+	// Owners go onto objects the steps above created
+	if i.inspectOwners {
+		if err := traced(ctx, "owners", func(ctx context.Context) error { return i.buildOwners(ctx, schema, targetSchema) }); err != nil {
+			return nil, err
+		}
 	}
 
 	// Normalize the IR
@@ -1450,6 +1459,9 @@ func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema
 		// This allows multiple functions with the same name but different signatures
 		functionKey := functionName + "(" + function.GetArguments() + ")"
 		dbSchema.SetFunction(functionKey, function)
+		if i.inspectOwners {
+			function.Owner = fn.FunctionOwner.String
+		}
 	}
 
 	return nil
@@ -2022,6 +2034,9 @@ func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchem
 		// This allows multiple procedures with the same name but different signatures
 		procedureKey := procedureName + "(" + procedure.GetArguments() + ")"
 		dbSchema.SetProcedure(procedureKey, procedure)
+		if i.inspectOwners {
+			procedure.Owner = proc.ProcedureOwner.String
+		}
 	}
 
 	return nil
@@ -2108,6 +2123,9 @@ func (i *Inspector) buildAggregates(ctx context.Context, schema *IR, targetSchem
 		// mirroring how functions and procedures are keyed.
 		aggregateKey := aggregateName + "(" + identityArgs + ")"
 		dbSchema.SetAggregate(aggregateKey, aggregate)
+		if i.inspectOwners {
+			aggregate.Owner = agg.AggregateOwner.String
+		}
 	}
 
 	return nil

@@ -1825,6 +1825,8 @@ SELECT
     pg_get_function_arguments(deparse.oid) AS function_signature,
     -- Identity form of the arguments, as the privilege queries name a function
     pg_get_function_identity_arguments(deparse.oid) AS function_identity_arguments,
+    -- Read only when ownership is managed ([schema] owner)
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS function_owner,
     CASE p.provolatile
         WHEN 'i' THEN 'IMMUTABLE'
         WHEN 's' THEN 'STABLE'
@@ -1898,7 +1900,9 @@ SELECT
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
     deparse.arguments AS procedure_arguments,
-    pg_get_function_arguments(deparse.oid) AS procedure_signature
+    pg_get_function_arguments(deparse.oid) AS procedure_signature,
+    -- Read only when ownership is managed ([schema] owner)
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
@@ -1951,6 +1955,8 @@ SELECT
     a.aggkind AS aggregate_kind,                                  -- 'n' normal, 'o' ordered-set, 'h' hypothetical-set
     pg_get_function_arguments(p.oid) AS aggregate_signature,      -- aggregate-aware: emits ORDER BY for ordered/hypothetical
     pg_get_function_identity_arguments(p.oid) AS aggregate_identity_args,
+    -- Read only when ownership is managed ([schema] owner)
+    pg_get_userbyid(p.proowner)::text AS aggregate_owner,
     format_type(p.prorettype, NULL) AS aggregate_return_type,
     p.proparallel AS parallel,                                    -- 's' safe, 'r' restricted, 'u' unsafe (default)
     -- Transition function and state

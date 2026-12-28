@@ -135,6 +135,8 @@ SELECT
     a.aggkind AS aggregate_kind,                                  -- 'n' normal, 'o' ordered-set, 'h' hypothetical-set
     pg_get_function_arguments(p.oid) AS aggregate_signature,      -- aggregate-aware: emits ORDER BY for ordered/hypothetical
     pg_get_function_identity_arguments(p.oid) AS aggregate_identity_args,
+    -- Read only when ownership is managed ([schema] owner)
+    pg_get_userbyid(p.proowner)::text AS aggregate_owner,
     format_type(p.prorettype, NULL) AS aggregate_return_type,
     p.proparallel AS parallel,                                    -- 's' safe, 'r' restricted, 'u' unsafe (default)
     -- Transition function and state
@@ -255,6 +257,7 @@ type GetAggregatesForSchemaRow struct {
 	AggregateKind          interface{}    `db:"aggregate_kind" json:"aggregate_kind"`
 	AggregateSignature     sql.NullString `db:"aggregate_signature" json:"aggregate_signature"`
 	AggregateIdentityArgs  sql.NullString `db:"aggregate_identity_args" json:"aggregate_identity_args"`
+	AggregateOwner         sql.NullString `db:"aggregate_owner" json:"aggregate_owner"`
 	AggregateReturnType    sql.NullString `db:"aggregate_return_type" json:"aggregate_return_type"`
 	Parallel               interface{}    `db:"parallel" json:"parallel"`
 	TransitionFunction     sql.NullString `db:"transition_function" json:"transition_function"`
@@ -298,6 +301,7 @@ func (q *Queries) GetAggregatesForSchema(ctx context.Context, dollar_1 sql.NullS
 			&i.AggregateKind,
 			&i.AggregateSignature,
 			&i.AggregateIdentityArgs,
+			&i.AggregateOwner,
 			&i.AggregateReturnType,
 			&i.Parallel,
 			&i.TransitionFunction,
@@ -2216,6 +2220,8 @@ SELECT
     pg_get_function_arguments(deparse.oid) AS function_signature,
     -- Identity form of the arguments, as the privilege queries name a function
     pg_get_function_identity_arguments(deparse.oid) AS function_identity_arguments,
+    -- Read only when ownership is managed ([schema] owner)
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS function_owner,
     CASE p.provolatile
         WHEN 'i' THEN 'IMMUTABLE'
         WHEN 's' THEN 'STABLE'
@@ -2286,6 +2292,7 @@ type GetFunctionsForSchemaRow struct {
 	FunctionArguments          sql.NullString `db:"function_arguments" json:"function_arguments"`
 	FunctionSignature          sql.NullString `db:"function_signature" json:"function_signature"`
 	FunctionIdentityArguments  sql.NullString `db:"function_identity_arguments" json:"function_identity_arguments"`
+	FunctionOwner              sql.NullString `db:"function_owner" json:"function_owner"`
 	Volatility                 sql.NullString `db:"volatility" json:"volatility"`
 	IsStrict                   bool           `db:"is_strict" json:"is_strict"`
 	IsSecurityDefiner          bool           `db:"is_security_definer" json:"is_security_definer"`
@@ -2319,6 +2326,7 @@ func (q *Queries) GetFunctionsForSchema(ctx context.Context, dollar_1 sql.NullSt
 			&i.FunctionArguments,
 			&i.FunctionSignature,
 			&i.FunctionIdentityArguments,
+			&i.FunctionOwner,
 			&i.Volatility,
 			&i.IsStrict,
 			&i.IsSecurityDefiner,
@@ -3527,7 +3535,9 @@ SELECT
     r.external_language,
     COALESCE(desc_proc.description, '') AS procedure_comment,
     deparse.arguments AS procedure_arguments,
-    pg_get_function_arguments(deparse.oid) AS procedure_signature
+    pg_get_function_arguments(deparse.oid) AS procedure_signature,
+    -- Read only when ownership is managed ([schema] owner)
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner
 FROM information_schema.routines r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
@@ -3580,6 +3590,7 @@ type GetProceduresForSchemaRow struct {
 	ProcedureComment           sql.NullString `db:"procedure_comment" json:"procedure_comment"`
 	ProcedureArguments         sql.NullString `db:"procedure_arguments" json:"procedure_arguments"`
 	ProcedureSignature         sql.NullString `db:"procedure_signature" json:"procedure_signature"`
+	ProcedureOwner             sql.NullString `db:"procedure_owner" json:"procedure_owner"`
 }
 
 // GetProceduresForSchema retrieves all user-defined procedures for a specific schema
@@ -3602,6 +3613,7 @@ func (q *Queries) GetProceduresForSchema(ctx context.Context, dollar_1 sql.NullS
 			&i.ProcedureComment,
 			&i.ProcedureArguments,
 			&i.ProcedureSignature,
+			&i.ProcedureOwner,
 		); err != nil {
 			return nil, err
 		}
