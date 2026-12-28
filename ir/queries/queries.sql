@@ -2878,3 +2878,42 @@ WHERE d.classid = 'pg_proc'::regclass
   AND d.refclassid = 'pg_proc'::regclass
   AND d.deptype = 'n'
   AND dependent_ns.nspname = $1;
+
+-- GetIncomingForeignKeyActions retrieves the foreign keys that reference one of
+-- the given tables of a schema with an action that changes rows of the
+-- referencing table: CASCADE, SET NULL or SET DEFAULT, on delete or on update.
+-- The referencing table can be in any schema. Keep only the declared constraint
+-- to avoid counting copies on referencing partitions. On the referenced side,
+-- a partition is affected by keys targeting it or any of its ancestors.
+-- pg_partition_ancestors includes the partition itself. For an ordinary
+-- table the left join falls back to the table's own OID.
+-- It runs in the transaction that reads the rows of [data] tables, on the
+-- search_path of the user, so every name is qualified: a type called text can
+-- come before pg_catalog there. The casts are to varchar, which sqlc knows by
+-- its qualified name.
+-- name: GetIncomingForeignKeyActions :many
+SELECT
+    c.conname AS constraint_name,
+    n.nspname AS from_schema,
+    r.relname AS from_table,
+    t.relname AS to_table,
+    c.confdeltype::pg_catalog.varchar AS delete_action,
+    c.confupdtype::pg_catalog.varchar AS update_action,
+    ARRAY(
+        SELECT a.attname
+        FROM pg_catalog.unnest(c.confkey) WITH ORDINALITY k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+    )::pg_catalog.varchar[] AS to_columns
+FROM pg_catalog.pg_class t
+JOIN pg_catalog.pg_namespace tn ON tn.oid = t.relnamespace
+LEFT JOIN LATERAL pg_catalog.pg_partition_ancestors(t.oid) AS ancestor(relid) ON t.relispartition
+JOIN pg_catalog.pg_constraint c ON c.confrelid = COALESCE(ancestor.relid, t.oid)
+JOIN pg_catalog.pg_class r ON r.oid = c.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace
+WHERE c.contype = 'f'
+  AND c.conparentid = 0
+  AND tn.nspname = sqlc.arg(to_schema)::pg_catalog.varchar
+  AND t.relname = ANY(sqlc.arg(to_tables)::pg_catalog.varchar[])
+  AND (c.confdeltype IN ('c', 'n', 'd') OR c.confupdtype IN ('c', 'n', 'd'))
+ORDER BY t.relname, n.nspname, r.relname, c.conname;
