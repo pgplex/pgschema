@@ -2364,11 +2364,12 @@ SELECT
         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum
         ORDER BY k.ord
     )::pg_catalog.varchar[] AS to_columns
-FROM pg_catalog.pg_constraint c
+FROM pg_catalog.pg_class t
+JOIN pg_catalog.pg_namespace tn ON tn.oid = t.relnamespace
+LEFT JOIN LATERAL pg_catalog.pg_partition_ancestors(t.oid) AS ancestor(relid) ON t.relispartition
+JOIN pg_catalog.pg_constraint c ON c.confrelid = COALESCE(ancestor.relid, t.oid)
 JOIN pg_catalog.pg_class r ON r.oid = c.conrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace
-JOIN pg_catalog.pg_class t ON t.oid = c.confrelid
-JOIN pg_catalog.pg_namespace tn ON tn.oid = t.relnamespace
 WHERE c.contype = 'f'
   AND c.conparentid = 0
   AND tn.nspname = $1::pg_catalog.varchar
@@ -2395,9 +2396,11 @@ type GetIncomingForeignKeyActionsRow struct {
 // GetIncomingForeignKeyActions retrieves the foreign keys that reference one of
 // the given tables of a schema with an action that changes rows of the
 // referencing table: CASCADE, SET NULL or SET DEFAULT, on delete or on update.
-// The referencing table can be in any schema. A foreign key of a partitioned
-// table has a row for each partition as well (conparentid is set): only the
-// one of the table itself is returned.
+// The referencing table can be in any schema. Keep only the declared constraint
+// to avoid counting copies on referencing partitions. On the referenced side,
+// a partition is affected by keys targeting it or any of its ancestors.
+// pg_partition_ancestors includes the partition itself. For an ordinary
+// table the left join falls back to the table's own OID.
 // It runs in the transaction that reads the rows of [data] tables, on the
 // search_path of the user, so every name is qualified: a type called text can
 // come before pg_catalog there. The casts are to varchar, which sqlc knows by

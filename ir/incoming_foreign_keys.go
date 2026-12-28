@@ -86,11 +86,11 @@ func foreignKeyRule(letter string) (string, error) {
 	return "", fmt.Errorf("unknown foreign key action %q", letter)
 }
 
-// IncomingForeignKeys reads the foreign keys that reference one of the given
-// tables of a schema and have a rule that changes rows, on delete or on
-// update. It reads pg_constraint, so it sees a foreign key from any schema and
-// from a table that [ignore] leaves out of the IR, which is the point: the
-// rows that such a key changes are in no plan.
+// IncomingForeignKeys finds foreign keys that can change other rows when a
+// row of a requested table is deleted or updated. For a partition, this
+// includes keys referencing its ancestors. ReferencedTable always names the
+// requested table. Reading pg_constraint includes references from other
+// schemas and tables excluded by [ignore].
 func IncomingForeignKeys(ctx context.Context, db queries.DBTX, schema string, tables []string) ([]*IncomingForeignKey, error) {
 	rows, err := queries.New(db).GetIncomingForeignKeyActions(ctx, queries.GetIncomingForeignKeyActionsParams{
 		ToSchema: schema,
