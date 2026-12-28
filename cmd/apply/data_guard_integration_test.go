@@ -66,6 +66,35 @@ func TestLockAndCheckRows(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("text primary key collation changes before the row check", func(t *testing.T) {
+		db, _, _, _, _, _ := target.CreateDatabase(t)
+		_, err := db.Exec(`CREATE TABLE ref (id text PRIMARY KEY, label text);
+			INSERT INTO ref VALUES ('a', 'first'), ('Z', 'last')`)
+		require.NoError(t, err)
+
+		// Model a saved plan from a collation that places a before Z.
+		// The lock-time query uses C order (Z before a) on every platform.
+		rows := []*ir.Row{
+			{Values: []*string{new("a"), new("first")}},
+			{Values: []*string{new("Z"), new("last")}},
+		}
+		guards := []diff.DataChange{
+			{Table: "ref", Columns: []string{"id", "label"}, KeyCount: 1, Digest: ir.RowDigest(rows, nil)},
+		}
+		tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		require.NoError(t, err)
+		defer tx.Rollback()
+		_, err = tx.Exec(`ALTER TABLE ref ALTER COLUMN id TYPE text COLLATE "C"`)
+		require.NoError(t, err)
+		_, err = lockAndCheckRows(t.Context(), tx, "public", guards)
+		require.NoError(t, err)
+
+		_, err = tx.Exec("UPDATE ref SET label = 'changed' WHERE id = 'a'")
+		require.NoError(t, err)
+		_, err = lockAndCheckRows(t.Context(), tx, "public", guards)
+		require.ErrorContains(t, err, `rows of table "ref" differ`)
+	})
+
 	t.Run("writer commits while the check waits for its lock", func(t *testing.T) {
 		db, _, _, _, _, _ := target.CreateDatabase(t)
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
