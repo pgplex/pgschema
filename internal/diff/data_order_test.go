@@ -177,3 +177,75 @@ func TestDataOrder_NumericKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"update parent 1", "insert child 1"}, got)
 }
+
+func TestDataOrder_GeneratedUniqueColumn(t *testing.T) {
+	item := func(rows ...[]string) *ir.Table {
+		cols := textColumns("id", "raw", "code")
+		cols[2].IsGenerated = true
+		cols[2].GeneratedExpr = new("lower(raw)")
+		table := dataTestTable("item", cols, []string{"id"}, rows...)
+		table.Constraints["uk"] = &ir.Constraint{Type: ir.ConstraintTypeUnique, Columns: constraintColumns("code")}
+		return table
+	}
+	current := item([]string{"1", "ABC"})
+	desired := item([]string{"2", "abc"})
+	got, err := orderedChanges(t, []*ir.Table{current}, []*ir.Table{desired})
+	require.NoError(t, err)
+	require.Equal(t, []string{"delete item 1", "insert item 2"}, got)
+
+	// An update can both claim a deleted row's value and free its own.
+	current = item([]string{"1", "ABC"}, []string{"2", "XYZ"})
+	desired = item([]string{"2", "abc"}, []string{"3", "xyz"})
+	got, err = orderedChanges(t, []*ir.Table{current}, []*ir.Table{desired})
+	require.NoError(t, err)
+	require.Equal(t, []string{"delete item 1", "update item 2", "insert item 3"}, got)
+}
+
+func TestDataOrder_PartialIndexSwap(t *testing.T) {
+	item := func(where, first, second string) *ir.Table {
+		cols := textColumns("id", "code", "active")
+		cols[2].DataType = "boolean"
+		table := dataTestTable("item", cols, []string{"id"}, []string{"1", "A", first}, []string{"2", "A", second})
+		table.Indexes["active_code"] = &ir.Index{
+			Type: ir.IndexTypeUnique, IsPartial: true, Where: where,
+			Columns: []*ir.IndexColumn{{Name: "code"}},
+		}
+		return table
+	}
+	for _, where := range []string{"active", "(active)"} {
+		before, after := item(where, "false", "true"), item(where, "true", "false")
+		got, err := orderedChanges(t, []*ir.Table{before}, []*ir.Table{after})
+		require.NoError(t, err)
+		require.Equal(t, []string{"update item 2", "update item 1"}, got)
+		got, err = orderedChanges(t, []*ir.Table{after}, []*ir.Table{before})
+		require.NoError(t, err)
+		require.Equal(t, []string{"update item 1", "update item 2"}, got)
+	}
+	// An arbitrary SQL predicate cannot be evaluated from the key alone.
+	before, after := item("active IS TRUE", "false", "true"), item("active IS TRUE", "true", "false")
+	got, err := orderedChanges(t, []*ir.Table{before}, []*ir.Table{after})
+	require.ErrorContains(t, err, "cannot order")
+	require.Empty(t, got)
+}
+
+func TestDataOrder_UnrelatedUpdates(t *testing.T) {
+	item := func(first, second string) *ir.Table {
+		cols := textColumns("id", "raw", "label", "code")
+		cols[3].IsGenerated = true
+		cols[3].GeneratedExpr = new("lower(raw)")
+		table := dataTestTable("item", cols, []string{"id"},
+			[]string{"1", "ABC", first}, []string{"2", "DEF", second})
+		table.Constraints["uk"] = &ir.Constraint{Type: ir.ConstraintTypeUnique, Columns: constraintColumns("code")}
+		return table
+	}
+	before, after := item("one", "two"), item("first", "second")
+	got, err := orderedChanges(t, []*ir.Table{before}, []*ir.Table{after})
+	require.NoError(t, err)
+	require.Equal(t, []string{"update item 1", "update item 2"}, got)
+
+	// Both generated keys might change. Neither row can safely go first.
+	after.Rows[0].Values[1], after.Rows[1].Values[1] = new("def"), new("abc")
+	got, err = orderedChanges(t, []*ir.Table{before}, []*ir.Table{after})
+	require.ErrorContains(t, err, "cannot order")
+	require.Empty(t, got)
+}
