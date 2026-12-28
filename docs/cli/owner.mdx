@@ -84,6 +84,18 @@ The new owner needs the `CREATE` privilege on the schema to receive objects, whi
 
 To change the owner of the database, the role running `apply` must also have `CREATEDB`. If the same plan goes on to change a `public` schema that [follows the database](#the-public-schema), that role must inherit the privileges of the new database owner, because it no longer owns the database itself. A plain `GRANT` does that, unless the role is `NOINHERIT`.
 
+`apply` checks these permissions before it runs anything, for a saved plan too, and stops if the connected role is certain to be refused:
+
+```
+Error: role deployer may not make the ownership changes in this plan:
+  - it cannot SET ROLE to app_owner, the new owner; a superuser or an admin of that role can run: GRANT app_owner TO deployer WITH SET TRUE;
+  - it does not have the privileges of legacy_admin, which owns table public.legacy
+
+Nothing was applied. Grant the role what it lacks, or apply as a role that has it
+```
+
+The check covers ownership changes only, and `plan` does not make it, because a plan can be applied by another role. When the plan itself creates or alters roles or grants memberships, the parts that can depend on those are left to PostgreSQL.
+
 A common setup is a login role for deployments that is a member of a non-login owner role:
 
 ```sql

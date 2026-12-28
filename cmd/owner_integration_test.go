@@ -375,3 +375,54 @@ CREATE AGGREGATE pick(kind) (SFUNC = keep, STYPE = kind);
 	require.Equal(t, []string{"schema public is owned by pg_database_owner"}, ownersInSchemaOtherThan(t, conn, "public", owner))
 	require.False(t, planFor("public").HasAnyChanges())
 }
+
+// TestSchemaOwnerApplyRefusedUpFront applies a plan as a role that may not make
+// its ownership changes: apply stops before the first statement, for a saved
+// plan and for one it generates itself, and the same plan goes through once
+// the role is a member of the owner.
+func TestSchemaOwnerApplyRefusedUpFront(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	t.Chdir(t.TempDir())
+	var target testutil.SharedPostgres
+	t.Cleanup(target.Stop)
+	conn, host, port, database, user, password := target.CreateDatabase(t)
+	for _, statement := range []string{
+		"CREATE ROLE owner_uf_owner",
+		"CREATE ROLE owner_uf_deploy LOGIN PASSWORD 'pw'",
+		"CREATE SCHEMA app AUTHORIZATION owner_uf_owner",
+		"GRANT USAGE, CREATE ON SCHEMA app TO owner_uf_deploy",
+	} {
+		_, err := conn.Exec(statement)
+		require.NoError(t, err)
+	}
+	require.NoError(t, os.WriteFile("pgschema.toml", []byte("[schema]\nowner = \"owner_uf_owner\"\n"), 0600))
+	require.NoError(t, os.WriteFile("schema.sql", []byte("CREATE TABLE item (id integer PRIMARY KEY);\n"), 0600))
+
+	saved, err := generatePlan(host, port, database, user, password, "app", "schema.sql", sharedEmbeddedPG)
+	require.NoError(t, err)
+	config := func() *apply.ApplyConfig {
+		return &apply.ApplyConfig{
+			TargetConnection: &util.ConnectionConfig{Host: host, Port: port, Database: database, User: "owner_uf_deploy", Password: "pw"},
+			Schema:           "app", AutoApprove: true, Quiet: true,
+		}
+	}
+	fromPlan, fromFile := config(), config()
+	fromPlan.Plan, fromFile.File = saved, "schema.sql"
+	for name, refused := range map[string]*apply.ApplyConfig{"saved plan": fromPlan, "file": fromFile} {
+		err := apply.ApplyMigration(refused, sharedEmbeddedPG)
+		require.ErrorContains(t, err, "role owner_uf_deploy may not make the ownership changes in this plan", name)
+		require.ErrorContains(t, err, "cannot SET ROLE to owner_uf_owner", name)
+		var tables int
+		require.NoError(t, conn.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname = 'app'").Scan(&tables))
+		require.Zero(t, tables, name)
+	}
+
+	_, err = conn.Exec("GRANT owner_uf_owner TO owner_uf_deploy")
+	require.NoError(t, err)
+	require.NoError(t, apply.ApplyMigration(fromPlan, nil))
+	next, err := generatePlan(host, port, database, "owner_uf_deploy", "pw", "app", "schema.sql", sharedEmbeddedPG)
+	require.NoError(t, err)
+	require.False(t, next.HasAnyChanges())
+}

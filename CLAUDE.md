@@ -235,6 +235,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - The target is inspected with `Config.InspectTarget`, which also reads owners (`ir/owners.go`) when the key is set; the desired state and `dump` never carry owners, so fingerprints and fixtures without the key are unchanged
 - `plan` sets the desired schema's `Owner` from the config (`cmd/plan/owner.go`); `internal/diff/owner.go` then adds the `ALTER ... OWNER TO` steps as a pass over the finished step list, one after each `CREATE` and one up front for each existing object with another owner
 - A new way of creating an object needs no ownership code as long as its step carries the IR object as `Source` and starts with `CREATE <kind>`; `TestPlanAndApplySchemaOwner` runs every diff fixture with an owner set and fails if anything is left with the deploying role
+- Before it runs anything, `apply` refuses a plan whose ownership steps the connected role may not make (`cmd/apply/owner_check.go`). It reads the steps (type, path and the role in `OWNER TO`), so it works on saved plans, and reports only what is certain to fail; `TestRefuseForbiddenOwnerChange` compares it with PostgreSQL's own answer
 
 **Database owner (`[database] owner`)**:
 
