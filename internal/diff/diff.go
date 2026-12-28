@@ -405,6 +405,7 @@ type ddlDiff struct {
 	modifiedTables     []*tableDiff
 	allNewTables       map[string]*ir.Table
 	oldTables          map[string]*ir.Table
+	dataDiffs          []Diff // row changes of the tables listed under [data]
 	partitionIndexes   *partitionIndexCreationPlan
 	// inheritanceChildEffects are the DROP COLUMN and DROP CONSTRAINT
 	// statements inheritance descendants need after their parents' drops
@@ -3368,8 +3369,17 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// constraint drops below succeed; they are recreated right after (issue #439)
 	generateDropRecreatedFKsSQL(d.fkPreDrops, targetSchema, collector)
 
-	// Modify tables
+	// Keep the column changes that require a backfill with the row statements.
+	afterRows, beforeViews := d.splitDataColumnChanges(targetSchema)
+	rows := append(d.dataDiffs, afterRows...)
 	generateModifyTablesSQL(d.modifiedTables, d.droppedTables, d.fkPreDrops, d.suppressedInlineFKs, targetSchema, collector)
+
+	// A view reading the column blocks ALTER TYPE. Finish a narrowing
+	// conversion before recreating dependent views, just like other retypes.
+	if beforeViews {
+		collector.diffs = append(collector.diffs, rows...)
+		rows = nil
+	}
 
 	// Columns inheritance descendants drop once every parent has (see inherit.go)
 	generateInheritanceChildDropsSQL(d.inheritanceChildEffects, targetSchema, collector)
@@ -3485,6 +3495,8 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	generateModifyColumnPrivilegesSQL(d.modifiedColumnPrivileges, targetSchema, collector)
 	generateCreatePrivilegesSQL(d.addedPrivileges, targetSchema, collector)
 	generateCreateColumnPrivilegesSQL(d.addedColumnPrivileges, targetSchema, collector)
+
+	collector.diffs = append(collector.diffs, rows...)
 }
 
 // generateDropSQL generates DROP statements in reverse dependency order
