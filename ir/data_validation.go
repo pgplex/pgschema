@@ -182,8 +182,10 @@ func validateDataKeyColumn(dbSchema *Schema, table *Table, column *Column, cfg *
 // prints nextval('seq')::integer as (nextval('seq'::regclass))::integer.
 // Keep the stricter serial shorthand check in nextvalSequenceName unchanged.
 func dataSequenceDefault(value, keyType string) bool {
-	if inner, ok := strings.CutSuffix(value, "::"+keyType); ok {
-		value = inner
+	// The inspector normalizes type names (e.g. character varying to
+	// varchar), while the cast still has the spelling from pg_get_expr.
+	if i := strings.LastIndex(value, "::"); i >= 0 && NormalizeTypeName(value[i+2:]) == keyType {
+		value = value[:i]
 		if strings.HasPrefix(value, "(") && strings.HasSuffix(value, ")") {
 			value = value[1 : len(value)-1]
 		}

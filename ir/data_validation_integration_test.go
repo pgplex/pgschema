@@ -382,8 +382,9 @@ CREATE TABLE second (id bigint PRIMARY KEY DEFAULT nextval('shared_id'));
 			statements: `
 CREATE SEQUENCE id_seq;
 CREATE TABLE country (id integer PRIMARY KEY DEFAULT nextval('id_seq')::integer);
-CREATE TABLE city (id smallint PRIMARY KEY DEFAULT CAST(nextval('id_seq') AS smallint));`,
-			config: listed("country", "city"),
+CREATE TABLE city (id smallint PRIMARY KEY DEFAULT CAST(nextval('id_seq') AS smallint));
+CREATE TABLE district (id varchar PRIMARY KEY DEFAULT nextval('id_seq')::varchar);`,
+			config: listed("country", "city", "district"),
 		},
 		{
 			name: "cast around a computed sequence expression",
