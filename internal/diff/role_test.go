@@ -83,8 +83,10 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 			Existing:           map[string]bool{"deployer": true, "team": true, "bob": true, "postgres": true},
 			CurrentUser:        "deployer",
 			BootstrapSuperuser: "postgres",
+			MaxNameLength:      63,
 		}
 	}
+	long := strings.Repeat("a", 64)
 	tests := []struct {
 		name        string
 		roles       map[string]ir.RoleConfig
@@ -95,6 +97,21 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 			name:  "the bootstrap superuser",
 			roles: map[string]ir.RoleConfig{"postgres": {}},
 			want:  "cannot be managed",
+		},
+		{
+			name:  "a name longer than the target keeps",
+			roles: map[string]ir.RoleConfig{long: {}},
+			want:  "is 64 bytes long, and the target keeps 63",
+		},
+		{
+			name:  "a long name counted in bytes, not letters",
+			roles: map[string]ir.RoleConfig{strings.Repeat("é", 32): {}},
+			want:  "is 64 bytes long",
+		},
+		{
+			name:  "a member with a long name",
+			roles: map[string]ir.RoleConfig{"team": {Members: []string{long}}},
+			want:  "is 64 bytes long",
 		},
 		{
 			name:  "altering the connected role",

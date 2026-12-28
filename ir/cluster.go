@@ -193,11 +193,13 @@ type Cluster struct {
 
 	// Existing is every role the config names that the target has. CurrentUser
 	// is the connected role and BootstrapSuperuser the role the cluster was
-	// initialized with. None is fingerprinted: a plan may be applied by
+	// initialized with. MaxNameLength is the longest name the target keeps, in
+	// bytes. None is fingerprinted: a plan may be applied by
 	// another role than the one that made it.
 	Existing           map[string]bool `json:"-"`
 	CurrentUser        string          `json:"-"`
 	BootstrapSuperuser string          `json:"-"`
+	MaxNameLength      int             `json:"-"`
 }
 
 // Role is a role's attributes. There is no password: rolpassword is never read.
@@ -254,8 +256,9 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 	cluster := &Cluster{Roles: make(map[string]*Role), Existing: make(map[string]bool)}
 
 	if err := i.db.QueryRowContext(ctx, `
-		SELECT current_user, COALESCE((SELECT rolname FROM pg_catalog.pg_roles WHERE oid = 10), '')`,
-	).Scan(&cluster.CurrentUser, &cluster.BootstrapSuperuser); err != nil {
+		SELECT current_user, COALESCE((SELECT rolname FROM pg_catalog.pg_roles WHERE oid = 10), ''),
+		       current_setting('max_identifier_length')::int`,
+	).Scan(&cluster.CurrentUser, &cluster.BootstrapSuperuser, &cluster.MaxNameLength); err != nil {
 		return fmt.Errorf("failed to read the connected role: %w", err)
 	}
 

@@ -221,6 +221,10 @@ state = "absent"
 	write("pgschema.toml", "[cluster.roles.role_it_team]\nmembers = [\"role_it_nobody\"]\n")
 	_, err = planAs(user, password)
 	require.ErrorContains(t, err, "role_it_nobody")
+	// PostgreSQL would shorten a longer name and create another role.
+	write("pgschema.toml", "[cluster.roles."+strings.Repeat("r", 64)+"]\n")
+	_, err = planAs(user, password)
+	require.ErrorContains(t, err, "is 64 bytes long, and the target keeps 63")
 	write("pgschema.toml", "[cluster.roles."+user+"]\n")
 	_, err = planAs(user, password)
 	require.ErrorContains(t, err, "cannot be managed")

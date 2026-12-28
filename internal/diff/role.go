@@ -21,6 +21,15 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 		return nil, nil, nil
 	}
 
+	// PostgreSQL shortens a longer name with no more than a notice. The role
+	// would exist under another name than the config's, and every later plan
+	// would create it again.
+	for _, name := range config.ReferencedRoles() {
+		if current.MaxNameLength > 0 && len(name) > current.MaxNameLength {
+			return nil, nil, fmt.Errorf("[cluster] names role %s, which is %d bytes long, and the target keeps %d", ir.QuoteIdentifier(name), len(name), current.MaxNameLength)
+		}
+	}
+
 	var creates, alters []Diff
 	for _, name := range config.RoleNames() {
 		role := config.Roles[name]
