@@ -360,7 +360,7 @@ func addOwnershipSteps(steps []Diff, oldIR, newIR *ir.IR, scope ownerScope) []Di
 			}},
 			Type:      DiffTypeSchemaOwner,
 			Operation: DiffOperationAlter,
-			Path:      targetSchema,
+			Path:      Path(targetSchema),
 			Source:    &schemaDiff{Old: oldSchema, New: newSchema},
 		})
 	}

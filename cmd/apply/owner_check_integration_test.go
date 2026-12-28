@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
@@ -57,6 +58,9 @@ func TestRefuseForbiddenOwnerChange(t *testing.T) {
 		{name: "schema without CREATE on the database", setup: "GRANT O TO U; CREATE SCHEMA s AUTHORIZATION U", steps: []plan.Step{alter("schema", "s", "ALTER SCHEMA s OWNER TO O;")},
 			want: []string{"takes the CREATE privilege on the database"}},
 		{name: "schema", setup: "GRANT O TO U; CREATE SCHEMA s AUTHORIZATION U; GRANT CREATE ON DATABASE D TO U", steps: []plan.Step{alter("schema", "s", "ALTER SCHEMA s OWNER TO O;")}},
+		{name: "schema of another role, with a dot in its name", setup: `GRANT O TO U; CREATE SCHEMA "sales.eu" AUTHORIZATION X; GRANT CREATE ON DATABASE D TO U`, steps: []plan.Step{
+			alter("schema", diff.Path("sales.eu"), `ALTER SCHEMA "sales.eu" OWNER TO O;`)},
+			want: []string{"privileges of X, which owns schema"}},
 		{name: "database without CREATEDB", setup: "GRANT O TO U; ALTER DATABASE D OWNER TO U", steps: []plan.Step{alter("database", "D", "ALTER DATABASE D OWNER TO O;")},
 			want: []string{"takes the CREATEDB attribute"}},
 		{name: "database of another role", setup: "GRANT O TO U; ALTER ROLE U CREATEDB; ALTER DATABASE D OWNER TO X", steps: []plan.Step{alter("database", "D", "ALTER DATABASE D OWNER TO O;")},

@@ -298,3 +298,20 @@ func TestNewOwner(t *testing.T) {
 		}
 	}
 }
+
+// The path of the schema's step is written like every other path, so a schema
+// name with a dot in it is read back as one name.
+func TestSchemaOwnerStepPath(t *testing.T) {
+	for _, name := range []string{"app", "sales.eu", `odd"name`} {
+		oldIR, newIR := ir.NewIR(), ir.NewIR()
+		oldIR.Schemas[name] = &ir.Schema{Name: name, Owner: "deployer"}
+		newIR.Schemas[name] = &ir.Schema{Name: name, Owner: "app_owner"}
+		steps := GenerateMigration(oldIR, newIR, name)
+		if len(steps) != 1 || steps[0].Type != DiffTypeSchemaOwner {
+			t.Fatalf("%s: got steps %v, want one schema owner step", name, steps)
+		}
+		if got := SplitPath(steps[0].Path); len(got) != 1 || got[0] != name {
+			t.Errorf("%s: path %s reads back as %q", name, steps[0].Path, got)
+		}
+	}
+}
