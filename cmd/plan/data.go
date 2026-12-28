@@ -367,6 +367,18 @@ func sameForeignKey(keys []*ir.IncomingForeignKey, key *ir.IncomingForeignKey) *
 	return nil
 }
 
+// ForeignKeyAction returns the first action of key that change would fire,
+// or "" if it would change no referencing rows. Apply uses the same rule as
+// plan on the foreign keys it reads under lock.
+func ForeignKeyAction(change diff.DataChange, key *ir.IncomingForeignKey) string {
+	for _, event := range rowEvents(change) {
+		if action := event.action(key); action != "" {
+			return action
+		}
+	}
+	return ""
+}
+
 // rowEvent is what a row change does to a table that a foreign key to the
 // table can react to: a row is deleted (column is empty), or a column of a
 // row is updated.
