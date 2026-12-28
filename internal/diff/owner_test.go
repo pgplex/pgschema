@@ -284,3 +284,34 @@ func TestOwnerOfShadowedNamesKeepsSchema(t *testing.T) {
 		t.Errorf("got:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestNewOwner(t *testing.T) {
+	for _, role := range []string{"app_owner", "App Owner", `odd "quoted" name`, `"`, `a OWNER TO b`, `a" OWNER TO "b`, "user"} {
+		sql := "ALTER TABLE \"x OWNER TO y\" OWNER TO " + ir.QuoteIdentifier(role) + ";"
+		if got, ok := NewOwner(sql); !ok || got != role {
+			t.Errorf("NewOwner(%s) = %q, %v, want %q", sql, got, ok, role)
+		}
+	}
+	for _, sql := range []string{"", ";", `"`, "DROP TABLE x;", `ALTER TABLE "x";`} {
+		if got, ok := NewOwner(sql); ok {
+			t.Errorf("NewOwner(%s) = %q, want none", sql, got)
+		}
+	}
+}
+
+// The path of the schema's step is written like every other path, so a schema
+// name with a dot in it is read back as one name.
+func TestSchemaOwnerStepPath(t *testing.T) {
+	for _, name := range []string{"app", "sales.eu", `odd"name`} {
+		oldIR, newIR := ir.NewIR(), ir.NewIR()
+		oldIR.Schemas[name] = &ir.Schema{Name: name, Owner: "deployer"}
+		newIR.Schemas[name] = &ir.Schema{Name: name, Owner: "app_owner"}
+		steps := GenerateMigration(oldIR, newIR, name)
+		if len(steps) != 1 || steps[0].Type != DiffTypeSchemaOwner {
+			t.Fatalf("%s: got steps %v, want one schema owner step", name, steps)
+		}
+		if got := SplitPath(steps[0].Path); len(got) != 1 || got[0] != name {
+			t.Errorf("%s: path %s reads back as %q", name, steps[0].Path, got)
+		}
+	}
+}

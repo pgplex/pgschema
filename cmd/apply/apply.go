@@ -211,6 +211,9 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 	if err := refuseConnectedRoleChange(migrationPlan, &target); err != nil {
 		return err
 	}
+	if err := refuseForbiddenOwnerChange(migrationPlan, &target); err != nil {
+		return err
+	}
 
 	// Check if there are any changes to apply by examining the plan diffs
 	if !migrationPlan.HasAnyChanges() {
