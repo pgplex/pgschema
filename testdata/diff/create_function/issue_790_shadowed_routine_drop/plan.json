@@ -1,0 +1,56 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "f97eba2a580801c25e98bd6e29b503a3eeac727c7dbe80f993ff10a734e0aad2"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP FUNCTION IF EXISTS shout(text);",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.shout"
+        },
+        {
+          "sql": "DROP FUNCTION IF EXISTS public.lower(text);",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.lower"
+        },
+        {
+          "sql": "DROP PROCEDURE IF EXISTS public.abs(IN integer);",
+          "type": "procedure",
+          "operation": "drop",
+          "path": "public.abs"
+        },
+        {
+          "sql": "DROP FUNCTION IF EXISTS public.upper(text);",
+          "type": "function",
+          "operation": "alter",
+          "path": "public.upper"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION upper(\n    text\n)\nRETURNS varchar\nLANGUAGE sql\nIMMUTABLE\nAS $_$ SELECT $1\n$_$;",
+          "type": "function",
+          "operation": "alter",
+          "path": "public.upper"
+        },
+        {
+          "sql": "DROP PROCEDURE IF EXISTS public.length(IN text);",
+          "type": "procedure",
+          "operation": "alter",
+          "path": "public.length"
+        },
+        {
+          "sql": "CREATE OR REPLACE PROCEDURE length(\n    IN text\n)\nLANGUAGE sql\nAS $$ SELECT 2 \n$$;",
+          "type": "procedure",
+          "operation": "alter",
+          "path": "public.length"
+        }
+      ]
+    }
+  ]
+}

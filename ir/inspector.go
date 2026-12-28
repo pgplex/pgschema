@@ -143,6 +143,10 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 		return nil, fmt.Errorf("failed to query shadowed types: %w", err)
 	}
 
+	if err := traced(ctx, "shadowed functions", func(ctx context.Context) error { return i.buildShadowedFunctions(ctx, schema, targetSchema) }); err != nil {
+		return nil, fmt.Errorf("failed to query shadowed functions: %w", err)
+	}
+
 	if err := traced(ctx, "schemas", func(ctx context.Context) error { return i.buildSchemas(ctx, schema, targetSchema) }); err != nil {
 		return nil, fmt.Errorf("failed to build schemas: %w", err)
 	}
@@ -339,6 +343,44 @@ ORDER BY 1`, targetSchema, i.managedSchema)
 		}
 		schema.Metadata.ShadowedTypes = append(schema.Metadata.ShadowedTypes, name)
 		i.shadowedTypes[name] = true
+	}
+	return rows.Err()
+}
+
+// buildShadowedFunctions records the function and procedure names in the
+// inspected and managed schemas of which at least one overload has the name
+// and argument types of a pg_catalog function, such as a public.lower(text).
+// pg_catalog is implicitly first on every search_path, so DROP FUNCTION
+// lower(text) resolves to the built-in, and the drop must name the schema
+// (issue #790). A procedure counts too: DROP PROCEDURE looks the signature up
+// among all routines and stops at the catalog function.
+//
+// The decision is per name, as for operators: the drop is rendered from the
+// normalized parameters, not from the catalog's argument types. Unlike for
+// operators, any shadowed overload marks the name, since qualifying the drop
+// of an overload that is not shadowed is still correct.
+func (i *Inspector) buildShadowedFunctions(ctx context.Context, schema *IR, targetSchema string) error {
+	rows, err := i.db.QueryContext(ctx, `
+SELECT DISTINCT p.proname
+FROM pg_catalog.pg_proc p
+JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname IN ($1, $2)
+  AND EXISTS (
+    SELECT 1 FROM pg_catalog.pg_proc c
+    WHERE c.pronamespace = 'pg_catalog'::regnamespace
+      AND c.proname = p.proname
+      AND c.proargtypes = p.proargtypes)
+ORDER BY 1`, targetSchema, i.managedSchema)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		schema.Metadata.ShadowedFunctions = append(schema.Metadata.ShadowedFunctions, name)
 	}
 	return rows.Err()
 }
