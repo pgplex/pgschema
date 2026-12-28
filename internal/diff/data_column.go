@@ -6,6 +6,20 @@ import (
 	"github.com/pgplex/pgschema/ir"
 )
 
+// DataColumnForAdd returns the ADD COLUMN definition for a populated table.
+// A required column without a default starts nullable when the row changes
+// will supply every value. The plan also checks whether its domain allows NULL.
+func DataColumnForAdd(table *ir.Table, col *ir.Column) *ir.Column {
+	if !table.DataManaged || table.IsExternal || col.IsNullable || col.IsInherited ||
+		col.DefaultValue != nil || col.IsGenerated || col.Identity != nil || col.IsSerial ||
+		slices.Contains(table.IgnoredDataColumns, col.Name) {
+		return col
+	}
+	interim := *col
+	interim.IsNullable = true
+	return &interim
+}
+
 // splitDataColumnChanges leaves the column in a state that accepts both the
 // current and desired rows. The remaining ALTERs run after the updates and
 // deletes. Keep them as ColumnDiffs so the online NOT NULL rewrite (including
@@ -26,12 +40,19 @@ func (d *ddlDiff) splitDataColumnChanges(targetSchema string) ([]Diff, bool) {
 	var narrowed []*tableDiff
 	for _, td := range d.modifiedTables {
 		table := td.Table
-		if !table.DataManaged || len(td.ModifiedColumns) == 0 {
+		if !table.DataManaged || (len(td.ModifiedColumns) == 0 && len(td.AddedColumns) == 0) {
 			continue
 		}
 		old := d.oldTables[table.Schema+"."+table.Name]
 		if old == nil || len(old.Rows) == 0 {
 			continue
+		}
+		for i, col := range td.AddedColumns {
+			if interim := DataColumnForAdd(table, col); interim != col {
+				td.AddedColumns[i] = interim
+				finish := ColumnDiff{Old: interim, New: col}
+				finish.collectSQL(table, targetSchema, after)
+			}
 		}
 		oldIdx := positions(old.DataColumns())
 		newIdx := positions(table.DataColumns())

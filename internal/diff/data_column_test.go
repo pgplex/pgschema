@@ -159,3 +159,37 @@ func TestDataColumnNumericBackfill(t *testing.T) {
 		})
 	}
 }
+
+func TestDataColumnAddRequired(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	before := dataTestTable("item", textColumns("id"), []string{"id"}, []string{"1"}, []string{"2"})
+	cols := textColumns("id", "label")
+	cols[1].IsNullable = false
+	after := dataTestTable("item", cols, []string{"id"}, []string{"1", "one"}, []string{"3", "three"})
+	steps, err := GenerateMigrationForTarget(dataTestIR(before), dataTestIR(after), "public", 0)
+	require.NoError(t, err)
+	require.False(t, cols[1].IsNullable, "the desired schema must stay unchanged")
+
+	db, _, _, _, _, _ := testutil.ConnectToPostgres(t, sharedTestPostgres)
+	defer db.Close()
+	tx, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.Exec("CREATE TEMP TABLE item (id text PRIMARY KEY); INSERT INTO item VALUES ('1'), ('2')")
+	require.NoError(t, err)
+	_, err = tx.Exec(buildSQLFromSteps(steps))
+	require.NoError(t, err, buildSQLFromSteps(steps))
+
+	var labels string
+	require.NoError(t, tx.QueryRow("SELECT string_agg(label, ',' ORDER BY id) FROM item").Scan(&labels))
+	require.Equal(t, "one,three", labels)
+	var required bool
+	require.NoError(t, tx.QueryRow("SELECT attnotnull FROM pg_attribute WHERE attrelid = 'item'::regclass AND attname = 'label'").Scan(&required))
+	require.True(t, required)
+	require.Equal(t, "ALTER TABLE item ADD COLUMN label text;", steps[0].Statements[0].SQL)
+	last := steps[len(steps)-1]
+	require.Equal(t, "ALTER TABLE item ALTER COLUMN label SET NOT NULL;", last.Statements[0].SQL)
+	require.IsType(t, &ColumnDiff{}, last.Source)
+}
