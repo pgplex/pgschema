@@ -177,9 +177,9 @@ func groupDiffs(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) []E
 	// Convert diffs to steps
 	for _, d := range diffs {
 		// The first step of a change lists it; the others continue it.
-		continuation := false
+		continuation := d.Continuation
 		if key := sameChangeKey(d); key != "" {
-			continuation = begun[key]
+			continuation = continuation || begun[key]
 			begun[key] = true
 		}
 		label := changeLabel(d)
@@ -542,12 +542,9 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 	// Single-pass: process all steps, determining parent type from step.Type prefix
 	// Sub-resource types encode their parent: "table.index", "view.index", "materialized_view.index"
 	for _, step := range dataToProcess {
-		// The owner of a non-table object: a change of that object. The step
-		// that follows a CREATE belongs to an object already counted as new.
+		// The owner of a non-table object: a change of that object
 		if parent, ok := ownerStepParent(step.Type); ok {
-			if !isOwnerOfNewObject(step) {
-				nonTableOperations[parent] = append(nonTableOperations[parent], "alter")
-			}
+			nonTableOperations[parent] = append(nonTableOperations[parent], "alter")
 			continue
 		}
 
@@ -780,7 +777,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 		if stepObjTypeStr == "tables" {
 			// This is a table-level change, record the operation
 			tableOperations[step.Path] = step.Operation
-		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "table.") && !isOwnerOfNewObject(step) {
+		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "table.") {
 			// This is a table sub-resource change (skip view sub-resources)
 			tablePath := extractTablePathFromSubResource(step.Path, step.Type)
 			if tablePath != "" {
@@ -930,7 +927,7 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 				viewsRecreating[step.Path] = true
 			}
 			viewOperations[step.Path] = step.Operation
-		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "view.") && !isOwnerOfNewObject(step) {
+		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "view.") {
 			// This is a view sub-resource change
 			viewPath := extractTablePathFromSubResource(step.Path, step.Type)
 			if viewPath != "" {
@@ -1057,7 +1054,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 			}
 			// This is a materialized view-level change, record the operation
 			mvOperations[step.Path] = step.Operation
-		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "materialized_view.") && !isOwnerOfNewObject(step) {
+		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "materialized_view.") {
 			// This is a materialized view sub-resource change
 			mvPath := extractTablePathFromSubResource(step.Path, step.Type)
 			if mvPath != "" {
@@ -1180,10 +1177,9 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 		// Normalize underscores to spaces to match Type constants
 		stepObjTypeStr = strings.ReplaceAll(stepObjTypeStr, "_", " ")
 
-		// An ownership change is listed as a change of its object, except
-		// the one that follows a CREATE: the object is already listed as new
+		// An ownership change is listed as a change of its object
 		if parent, ok := ownerStepParent(step.Type); ok {
-			if parent == objType && !isOwnerOfNewObject(step) {
+			if parent == objType {
 				changes = append(changes, struct {
 					operation string
 					path      string
@@ -1256,13 +1252,6 @@ func ownerStepParent(stepType string) (string, bool) {
 		return "", false
 	}
 	return strings.ReplaceAll(parent, "_", " ") + "s", true
-}
-
-// isOwnerOfNewObject reports whether step gives a newly created object its
-// owner. The object's own entry already says it is new, so the summary does
-// not list the step under it.
-func isOwnerOfNewObject(step change) bool {
-	return strings.HasSuffix(step.Type, ownerStepSuffix) && step.Operation == "create"
 }
 
 // isSubResource checks if the given type is a sub-resource of tables, views, or materialized views

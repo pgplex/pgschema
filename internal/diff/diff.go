@@ -372,6 +372,10 @@ type Diff struct {
 	Operation  DiffOperation  `json:"operation"` // create, alter, drop, replace
 	Path       string         `json:"path"`
 	Source     DiffSource     `json:"-"` // interface; not JSON-serializable (see #305)
+	// Continuation marks a step that carries on a change another step of
+	// the plan lists, so the summary does not list it again: the owner of
+	// an object the plan creates or alters.
+	Continuation bool `json:"continuation,omitempty"`
 }
 
 type ddlDiff struct {

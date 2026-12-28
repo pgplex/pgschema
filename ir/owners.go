@@ -77,9 +77,12 @@ func (i *Inspector) buildOwners(ctx context.Context, schema *IR, targetSchema st
 	// A table's row type is a composite type too; only a standalone one (its
 	// pg_class entry has relkind 'c') has an owner of its own.
 	types, err := i.db.QueryContext(ctx, `
-		SELECT t.typname, pg_catalog.pg_get_userbyid(t.typowner)
+		SELECT t.typname, pg_catalog.pg_get_userbyid(t.typowner),
+		       COALESCE(pg_catalog.pg_get_userbyid(m.typowner), '')
 		FROM pg_catalog.pg_type t
 		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+		LEFT JOIN pg_catalog.pg_range r ON r.rngtypid = t.oid
+		LEFT JOIN pg_catalog.pg_type m ON m.oid = r.rngmultitypid
 		WHERE n.nspname = $1
 		  AND (t.typtype IN ('e', 'd', 'r') OR (t.typtype = 'c' AND EXISTS (
 		      SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c')))`,
@@ -89,12 +92,15 @@ func (i *Inspector) buildOwners(ctx context.Context, schema *IR, targetSchema st
 	}
 	defer types.Close()
 	for types.Next() {
-		var name, owner string
-		if err := types.Scan(&name, &owner); err != nil {
+		var name, owner, multirangeOwner string
+		if err := types.Scan(&name, &owner, &multirangeOwner); err != nil {
 			return fmt.Errorf("failed to scan a type owner: %w", err)
 		}
 		if customType, ok := dbSchema.Types[name]; ok {
 			customType.Owner = owner
+			if multirangeOwner != owner {
+				customType.MultirangeOwner = multirangeOwner
+			}
 		}
 	}
 	if err := types.Err(); err != nil {

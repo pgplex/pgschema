@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -24,11 +25,36 @@ type ownedObject struct {
 	// also names what PostgreSQL made for the object and this server version
 	// does not hand over with it; each gets its own ALTER
 	also []string
+	// alsoOwner is the current owner of what PostgreSQL made for the object,
+	// when it is another role than owner
+	alsoOwner string
 }
 
+// objectType is the type of the object's own steps ("function").
+func (o ownedObject) objectType() string {
+	return strings.TrimSuffix(o.ownerType.String(), ".owner")
+}
+
+// listedUnderParent reports whether the summary lists the ownership change
+// under its table, view or materialized view, which is counted once however
+// many of its parts change.
+func (o ownedObject) listedUnderParent() bool {
+	switch o.ownerType {
+	case DiffTypeTableOwner, DiffTypeViewOwner, DiffTypeMaterializedViewOwner:
+		return true
+	}
+	return false
+}
+
+// step gives the object, and what PostgreSQL made for it, to owner.
 func (o ownedObject) step(owner string, operation DiffOperation) Diff {
+	return o.stepFor(append([]string{o.name}, o.also...), owner, operation)
+}
+
+// stepFor gives the named parts of the object to owner.
+func (o ownedObject) stepFor(names []string, owner string, operation DiffOperation) Diff {
 	var statements []SQLStatement
-	for _, name := range append([]string{o.name}, o.also...) {
+	for _, name := range names {
 		statements = append(statements, SQLStatement{
 			SQL:                 fmt.Sprintf("ALTER %s %s OWNER TO %s;", o.keyword, name, ir.QuoteIdentifier(owner)),
 			CanRunInTransaction: true,
@@ -140,7 +166,7 @@ func (scope ownerScope) ownedObjectOf(source DiffSource) (ownedObject, bool) {
 		if s.Kind == ir.TypeKindDomain {
 			return ownedObject{ownerType: DiffTypeDomainOwner, key: "type\x00" + s.Name, path: Path(s.Schema, s.Name), keyword: "DOMAIN", name: typeName(s.Schema, s.Name), source: s, owner: s.Owner}, true
 		}
-		object := ownedObject{ownerType: DiffTypeTypeOwner, key: "type\x00" + s.Name, path: Path(s.Schema, s.Name), keyword: "TYPE", name: typeName(s.Schema, s.Name), source: s, owner: s.Owner}
+		object := ownedObject{ownerType: DiffTypeTypeOwner, key: "type\x00" + s.Name, path: Path(s.Schema, s.Name), keyword: "TYPE", name: typeName(s.Schema, s.Name), source: s, owner: s.Owner, alsoOwner: s.MultirangeOwner}
 		if s.Kind == ir.TypeKindRange && s.MultirangeTypeName != "" && scope.majorVersion > 0 && scope.majorVersion < rangeOwnerReachesMultirange {
 			object.also = []string{stripSchemaPrefixMode(s.MultirangeTypeName, targetSchema, qualifySchema)}
 		}
@@ -267,10 +293,14 @@ func addOwnershipSteps(steps []Diff, oldIR, newIR *ir.IR, scope ownerScope) []Di
 	}
 	createdBy := make([]bool, len(steps)) // the step leaves a new object behind
 	created := make(map[string]bool)
+	changed := make(map[string]bool) // the plan has a step of the object's own type
 	for i, step := range steps {
 		object, ok := objectOf(step.Source)
 		if !ok {
 			continue
+		}
+		if step.Type.String() == object.objectType() {
+			changed[object.key] = true
 		}
 		for _, statement := range step.Statements {
 			switch ownerStatementKind(statement.SQL, object.keyword) {
@@ -308,10 +338,25 @@ func addOwnershipSteps(steps []Diff, oldIR, newIR *ir.IR, scope ownerScope) []Di
 	changedFirst := make(map[string]bool)
 	for _, object := range desired {
 		was, existed := current[object.key]
-		if !existed || was.owner == "" || was.owner == owner || created[object.key] {
+		if !existed || was.owner == "" || created[object.key] {
 			continue
 		}
-		first = append(first, object.step(owner, DiffOperationAlter))
+		// What still has another owner: the object, and what PostgreSQL made
+		// for it, which can have been left behind by an earlier ALTER
+		var names []string
+		if was.owner != owner {
+			names = append(names, object.name)
+		}
+		if alsoOwner := cmp.Or(was.alsoOwner, was.owner); alsoOwner != owner {
+			names = append(names, object.also...)
+		}
+		if len(names) == 0 {
+			continue
+		}
+		step := object.stepFor(names, owner, DiffOperationAlter)
+		// A function whose body also changes is one changed function
+		step.Continuation = changed[object.key] && !object.listedUnderParent()
+		first = append(first, step)
 		changedFirst[object.key] = true
 	}
 
@@ -323,10 +368,15 @@ func addOwnershipSteps(steps []Diff, oldIR, newIR *ir.IR, scope ownerScope) []Di
 		if !ok {
 			continue
 		}
+		// Both carry on the change the step before them lists
 		if createdBy[i] {
-			out = append(out, object.step(owner, DiffOperationCreate))
+			ownerStep := object.step(owner, DiffOperationCreate)
+			ownerStep.Continuation = true
+			out = append(out, ownerStep)
 		} else if releasedSequenceNeedsOwner(step, object, oldSchema, owner, changedFirst) {
-			out = append(out, object.step(owner, DiffOperationAlter))
+			ownerStep := object.step(owner, DiffOperationAlter)
+			ownerStep.Continuation = true
+			out = append(out, ownerStep)
 		}
 	}
 	return out

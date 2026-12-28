@@ -3,6 +3,7 @@ package cmd
 import (
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/pgplex/pgschema/cmd/apply"
@@ -234,10 +235,67 @@ GRANT SELECT ON audit TO owner_it_reader;
 	require.NoError(t, applyAs(fixed, user, password))
 	require.Empty(t, ownersOtherThan(t, conn, owner))
 
+	// A function whose owner and body both change is one changed function,
+	// in a fresh plan and in one read back from its file.
+	exec("ALTER FUNCTION double(bigint) OWNER TO " + user)
+	write("schema.sql", strings.Replace(schemaV2, "SELECT n * 3", "SELECT n * 4", 1)+"CREATE TABLE late (id integer);\n")
+	both := planAs(user, password)
+	require.Contains(t, both.ToSQL(plan.SQLFormatRaw), "ALTER FUNCTION double(n bigint) OWNER TO "+owner+";")
+	bothJSON, err := both.ToJSON()
+	require.NoError(t, err)
+	bothLoaded, err := plan.FromJSON([]byte(bothJSON))
+	require.NoError(t, err)
+	for _, summary := range []string{both.HumanColored(false), bothLoaded.HumanColored(false)} {
+		require.Contains(t, summary, "functions: 1 to modify\n")
+		require.Equal(t, 1, strings.Count(summary, "~ double"), summary)
+	}
+	require.NoError(t, applyAs(both, user, password))
+	require.Empty(t, ownersOtherThan(t, conn, owner))
+
 	// A role the target does not have is reported before anything is planned.
 	write("pgschema.toml", "[schema]\nowner = \"owner_it_missing\"\n")
 	_, err = generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
 	require.ErrorContains(t, err, "owner_it_missing")
+}
+
+// TestSchemaOwner_MultirangeLeftBehind covers PostgreSQL before 17, where a
+// range type handed over by hand leaves its multirange type with the old
+// owner: the plan gives the multirange alone to the owner.
+func TestSchemaOwner_MultirangeLeftBehind(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	t.Chdir(t.TempDir())
+	var target testutil.SharedPostgres
+	t.Cleanup(target.Stop)
+	conn, host, port, db, user, password := target.CreateDatabase(t)
+	majorVersion, err := testutil.GetMajorVersion(conn)
+	require.NoError(t, err)
+	if majorVersion >= 17 {
+		t.Skipf("PostgreSQL %d hands the multirange type over with its range type", majorVersion)
+	}
+	exec := func(statement string) {
+		t.Helper()
+		_, err := conn.Exec(statement)
+		require.NoError(t, err)
+	}
+	const owner = "owner_it_multirange"
+	exec("CREATE ROLE " + owner)
+	exec("ALTER SCHEMA public OWNER TO " + owner)
+	exec("CREATE TYPE span AS RANGE (subtype = integer)")
+	exec("ALTER TYPE span OWNER TO " + owner)
+	require.NotEmpty(t, ownersOtherThan(t, conn, owner), "the multirange type keeps its owner")
+
+	require.NoError(t, os.WriteFile("schema.sql", []byte("CREATE TYPE span AS RANGE (subtype = integer);\n"), 0o644))
+	require.NoError(t, os.WriteFile("pgschema.toml", []byte("[schema]\nowner = \""+owner+"\"\n"), 0o644))
+	migration, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
+	require.NoError(t, err)
+	require.Equal(t, "ALTER TYPE span_multirange OWNER TO "+owner+";", strings.TrimSpace(migration.ToSQL(plan.SQLFormatRaw)))
+	require.NoError(t, applySchemaChanges(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG))
+	require.Empty(t, ownersOtherThan(t, conn, owner))
+	again, err := generatePlan(host, port, db, user, password, "public", "schema.sql", sharedEmbeddedPG)
+	require.NoError(t, err)
+	require.False(t, again.HasAnyChanges(), "plan after apply:\n%s", again.ToSQL(plan.SQLFormatRaw))
 }
 
 // TestSchemaOwner_SchemaItself covers the owner of the schema: a schema other

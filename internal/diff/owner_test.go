@@ -219,6 +219,27 @@ func TestRangeTypeOwnerBeforePostgres17(t *testing.T) {
 	}
 }
 
+// Before PostgreSQL 17 an ALTER TYPE on the range alone leaves the multirange
+// with its old owner. It is then the only thing to change.
+func TestMultirangeOwnerLeftBehind(t *testing.T) {
+	oldSchema := &ir.Schema{Name: "app", Owner: "app_owner", Types: map[string]*ir.Type{
+		"span": {Schema: "app", Name: "span", Kind: ir.TypeKindRange, MultirangeTypeName: "span_multirange", Owner: "app_owner", MultirangeOwner: "deployer"},
+	}}
+	newSchema := &ir.Schema{Name: "app", Owner: "app_owner", Types: map[string]*ir.Type{
+		"span": {Schema: "app", Name: "span", Kind: ir.TypeKindRange, MultirangeTypeName: "span_multirange"},
+	}}
+	for version, want := range map[int][]string{
+		16: {"type.owner/alter: ALTER TYPE span_multirange OWNER TO app_owner;"},
+		// Later versions refuse the statement
+		17: nil,
+	} {
+		got := stepSQL(addOwnershipSteps(nil, ownerTestIR(oldSchema), ownerTestIR(newSchema), ownerScope{targetSchema: "app", majorVersion: version}))
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("PostgreSQL %d:\n%s\n\nwant:\n%s", version, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
 // A routine or type that has the name of a built-in keeps its schema: the bare
 // name would resolve to pg_catalog, and the statement would then be about the
 // built-in (issue #790 for drops).

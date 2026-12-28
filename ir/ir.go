@@ -584,6 +584,10 @@ type Type struct {
 	Canonical          string `json:"canonical,omitempty"`
 	SubtypeDiff        string `json:"subtype_diff,omitempty"`
 	MultirangeTypeName string `json:"multirange_type_name,omitempty"`
+	// MultirangeOwner is the owner of the multirange type when it is another
+	// role than Owner, read with it. Before PostgreSQL 17 a range type and
+	// its multirange type change owner separately.
+	MultirangeOwner string `json:"multirange_owner,omitempty"`
 }
 
 // Aggregate represents a database aggregate function.
