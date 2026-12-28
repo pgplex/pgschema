@@ -454,7 +454,7 @@ type ddlDiff struct {
 	addedColumnPrivileges    []*ir.ColumnPrivilege
 	droppedColumnPrivileges  []*ir.ColumnPrivilege
 	modifiedColumnPrivileges []*columnPrivilegeDiff
-	// Newly-added views that reference newly-added columns on modified tables.
+	// New views that need added columns or must wait for managed rows.
 	// Created in the modify phase, AFTER generateModifyTablesSQL, so the columns
 	// exist when the view body is parsed (issue #414). New functions whose view
 	// dependency is on those views, or whose SQL-language body reads such a
@@ -3222,12 +3222,15 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 
 	// Create views, deferring any whose body references a newly-added column on a
 	// modified table. Those columns are emitted by generateModifyTablesSQL during
-	// the modify phase, so deferred views are created there (issue #414)
+	// the modify phase, so deferred views are created there (issue #414).
+	// CREATE MATERIALIZED VIEW also reads the rows. Defer it even when the
+	// dependency is indirect, for example through another view or a function.
 	viewsToCreateNow := d.addedViews
-	if len(addedColLookup) > 0 {
+	deferMaterialized := len(d.dataDiffs) > 0 && slices.ContainsFunc(d.addedViews, func(v *ir.View) bool { return v.Materialized })
+	if len(addedColLookup) > 0 || deferMaterialized {
 		viewsToCreateNow = nil
 		for _, v := range d.addedViews {
-			if viewReferencesAddedColumn(v, addedColLookup) {
+			if (deferMaterialized && v.Materialized) || viewReferencesAddedColumn(v, addedColLookup) {
 				d.deferredAddedViews = append(d.deferredAddedViews, v)
 			} else {
 				viewsToCreateNow = append(viewsToCreateNow, v)
@@ -3256,6 +3259,11 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 			if !added {
 				break
 			}
+		}
+		if deferMaterialized {
+			// A regular view moved by the closure can sit between two
+			// materialized views that were both deferred on the first pass.
+			d.deferredAddedViews = topologicallySortViews(d.deferredAddedViews)
 		}
 	}
 	// If any views were deferred to the modify phase, also defer functions whose
@@ -3389,6 +3397,18 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 	// See https://github.com/pgplex/pgschema/issues/324
 }
 
+// populatesMaterializedView includes views rebuilt as dependents. Existing
+// materialized views left in place keep their normal refresh schedule.
+func (d *ddlDiff) populatesMaterializedView() bool {
+	for key, view := range d.allNewViews {
+		_, recreated := d.recreatedViewLookup[strings.ToLower(key)]
+		if view.Materialized && (d.allOldViews[key] == nil || recreated) {
+			return true
+		}
+	}
+	return false
+}
+
 // generateModifySQL generates ALTER statements
 // preDroppedViews contains views that were already dropped in the pre-drop phase
 func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollector, preDroppedViews map[string]bool, typeDropsAfterTables []droppedTypeOrFunction) {
@@ -3450,9 +3470,13 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// copy exists (see partition.go)
 	generatePartitionConstraintCommentsSQL(d.oldTables, d.allNewTables, d.modifiedTables, d.fkPreDrops, d.partitionIndexes, targetSchema, collector)
 
-	// Create views deferred from generateCreateSQL — their bodies reference
-	// columns just added by ALTER TABLE above (issue #414). Likewise, emit
-	// any functions whose view dependency was on those deferred views.
+	// Populate new and recreated materialized views from the final rows.
+	if len(rows) > 0 && d.populatesMaterializedView() {
+		collector.diffs = append(collector.diffs, rows...)
+		rows = nil
+	}
+
+	// Create the deferred views and the routines that depend on them.
 	generateViewsAndDependentRoutinesSQL(d.deferredAddedViews, d.functionsAwaitingDeferredViews, d.aggregatesAwaitingDeferredViews, targetSchema, collector)
 
 	// Find views that depend on views being recreated (issue #268, #308)
