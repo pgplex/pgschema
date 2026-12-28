@@ -1192,20 +1192,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		}
 	}
 
-	// Compare the rows of the tables listed under [data]. What a row holds can
-	// depend on the types, so they come first. A dump has no row changes: it
-	// writes the rows of a table itself, not as a migration.
-	if !dump {
-		dataDiffs, err := diffTableData(oldTables, newTables, dataTypes{old: oldTypes, new: newTypes}, targetSchema)
-		if err != nil {
-			return nil, err
-		}
-		diff.dataDiffs, err = generateDataSQL(dataDiffs, targetSchema, qualifySchema)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	// Compare views across all schemas
 	oldViews := make(map[string]*ir.View)
 	newViews := make(map[string]*ir.View)
@@ -2200,6 +2186,19 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	// Create a diffCollector and generate SQL
 	collector := newDiffCollector()
+	// Plan rows after table and foreign key changes are known. A dump
+	// writes managed rows separately from the schema.
+	if !dump {
+		dataDiffs, err := diffTableData(oldTables, newTables, dataTypes{old: oldTypes, new: newTypes}, targetSchema)
+		if err != nil {
+			return nil, err
+		}
+		collector.afterData = diff.constraintsAfterData(dataDiffs)
+		diff.dataDiffs, err = generateDataSQL(dataDiffs, targetSchema, qualifySchema)
+		if err != nil {
+			return nil, err
+		}
+	}
 	collector.qualifySchema = qualifySchema
 	collector.shadowedTypes = make(map[string]bool)
 	for _, name := range append(oldIR.Metadata.ShadowedTypes, newIR.Metadata.ShadowedTypes...) {
@@ -2211,6 +2210,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	}
 	diff.partitionIndexes = planPartitionIndexCreation(diff.addedTables, newTables, dump)
 	diff.collectMigrationSQL(targetSchema, collector)
+	collector.finishDataConstraints()
 	return addOwnershipSteps(collector.diffs, oldIR, newIR, ownerScope{
 		targetSchema:      targetSchema,
 		qualifySchema:     qualifySchema,

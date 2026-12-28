@@ -1688,6 +1688,10 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		// Check for single-column constraints that can be added inline
 		var inlineConstraint string
 		for _, constraint := range td.AddedConstraints {
+			// Emit constraints that need a backfill separately from ADD COLUMN.
+			if collector.afterData[constraint] {
+				continue
+			}
 			// Deferred FKs are emitted by the post-add step. (#591)
 			if deferredFKSet[constraintPathKey(constraint)] {
 				continue
