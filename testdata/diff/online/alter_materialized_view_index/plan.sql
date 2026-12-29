@@ -1,3 +1,4 @@
+-- pgschema:can_run_in_transaction=false
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_user_summary_email_pgschema_new ON user_summary (email, status);
 
 -- pgschema:wait

@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE VIEW active_employees AS\n SELECT status,\n    count(*) AS employee_count,\n    avg(salary) AS avg_salary\n   FROM employees\n  WHERE status::text = 'active'::text\n  GROUP BY status\n HAVING avg(salary) > 50000::numeric\n  ORDER BY (count(*)), (avg(salary)) DESC;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "alter",
           "path": "public.active_employees"
         },
         {
           "sql": "COMMENT ON COLUMN active_employees.avg_salary IS 'Average salary of active employees';",
+          "can_run_in_transaction": true,
           "type": "view.column.comment",
           "operation": "alter",
           "path": "public.active_employees.avg_salary"

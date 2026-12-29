@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "DROP POLICY IF EXISTS agents_app_tenant ON agents;",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "drop",
           "path": "public.agents.agents_app_tenant"
         },
         {
           "sql": "CREATE POLICY agents_app_tenant ON agents TO PUBLIC USING (organization_id = '00000000-0000-0000-0000-000000000001'::uuid);",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.agents.agents_app_tenant"

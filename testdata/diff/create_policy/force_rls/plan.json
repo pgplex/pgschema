@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE users FORCE ROW LEVEL SECURITY;",
+          "can_run_in_transaction": true,
           "type": "table.rls",
           "operation": "alter",
           "path": "public.users"

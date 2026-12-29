@@ -95,6 +95,56 @@ func TestPlanSummary(t *testing.T) {
 	}
 }
 
+func TestStepTransactionEligibility(t *testing.T) {
+	// Eligibility comes from the statement, including when the SQL is ambiguous.
+	p := NewPlan([]diff.Diff{{
+		Type:      diff.DiffTypeTable,
+		Operation: diff.DiffOperationAlter,
+		Statements: []diff.SQLStatement{
+			{SQL: "SELECT 'CONCURRENTLY';", CanRunInTransaction: true},
+			{SQL: "VACUUM orders;", CanRunInTransaction: false},
+		},
+	}}, 0, nil)
+	data, err := p.ToJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := FromJSON([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []*bool
+	for _, group := range loaded.Groups {
+		for _, step := range group.Steps {
+			got = append(got, step.CanRunInTransaction)
+		}
+	}
+	if d := cmp.Diff([]*bool{new(true), new(false)}, got); d != "" {
+		t.Errorf("transaction eligibility (-want +got):\n%s", d)
+	}
+	const want = "SELECT 'CONCURRENTLY';\n\n-- pgschema:can_run_in_transaction=false\nVACUUM orders;\n"
+	if got := loaded.ToSQL(SQLFormatRaw); got != want {
+		t.Errorf("unexpected SQL (-want +got):\n%s", cmp.Diff(want, got))
+	}
+}
+
+func TestLegacyStepTransactionEligibility(t *testing.T) {
+	p, err := FromJSON([]byte(`{"groups":[{"steps":[{"sql":"SELECT 1;"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := p.ToJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(data, "can_run_in_transaction") {
+		t.Errorf("legacy plan gained transaction metadata: %s", data)
+	}
+	if sql := p.ToSQL(SQLFormatRaw); sql != "SELECT 1;\n" {
+		t.Errorf("unexpected SQL for legacy plan: %s", sql)
+	}
+}
+
 func TestPlanJSONRoundTrip(t *testing.T) {
 	testDataDir := "../../testdata/diff/migrate"
 
@@ -732,17 +782,20 @@ func TestRowChanges_JSON(t *testing.T) {
 	}
 	want := []map[string]any{
 		{
-			"sql": "ALTER TABLE country ADD COLUMN region text;", "type": "table.column", "operation": "create", "path": "public.country.region",
+			"can_run_in_transaction": true,
+			"sql":                    "ALTER TABLE country ADD COLUMN region text;", "type": "table.column", "operation": "create", "path": "public.country.region",
 		},
 		{
-			"sql": "UPDATE country SET name = 'Aotearoa', region = 'Oceania' WHERE code = 'NZ';", "type": "table.data", "operation": "alter", "path": "public.country.NZ",
+			"can_run_in_transaction": true,
+			"sql":                    "UPDATE country SET name = 'Aotearoa', region = 'Oceania' WHERE code = 'NZ';", "type": "table.data", "operation": "alter", "path": "public.country.NZ",
 			"row": map[string]any{"schema": "public", "table": "country", "key": "NZ", "changes": []any{
 				map[string]any{"column": "name", "old": "'New Zealand'", "new": "'Aotearoa'"},
 				map[string]any{"column": "region", "new": "'Oceania'"},
 			}},
 		},
 		{
-			"sql": "UPDATE country SET name = '', region = '' WHERE code = 'AU';", "type": "table.data", "operation": "alter", "path": "public.country.AU",
+			"can_run_in_transaction": true,
+			"sql":                    "UPDATE country SET name = '', region = '' WHERE code = 'AU';", "type": "table.data", "operation": "alter", "path": "public.country.AU",
 			"row": map[string]any{"schema": "public", "table": "country", "key": "AU", "changes": []any{
 				map[string]any{"column": "name", "old": "'NULL'", "new": "''"},
 				map[string]any{"column": "region", "new": "''"},

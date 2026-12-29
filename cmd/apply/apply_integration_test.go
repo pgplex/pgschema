@@ -144,6 +144,23 @@ func TestApplyCommand_WithPlanFile(t *testing.T) {
 	`))
 	planJSON, err := migrationPlan.ToJSON()
 	require.NoError(t, err)
+
+	// Only the concurrent index build needs to run outside a transaction.
+	// Its wait directive has its own group but permits a transaction.
+	loaded, err := plan.FromJSON([]byte(planJSON))
+	require.NoError(t, err)
+	var nonTransactional []string
+	for _, group := range loaded.Groups {
+		for _, step := range group.Steps {
+			require.NotNil(t, step.CanRunInTransaction, step.SQL)
+			if !*step.CanRunInTransaction {
+				nonTransactional = append(nonTransactional, step.SQL)
+			}
+		}
+	}
+	require.Len(t, nonTransactional, 1)
+	require.Contains(t, nonTransactional[0], "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email")
+
 	file := filepath.Join(t.TempDir(), "plan.json")
 	require.NoError(t, os.WriteFile(file, []byte(planJSON), 0644))
 

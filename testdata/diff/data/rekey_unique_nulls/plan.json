@@ -23,6 +23,7 @@
       "steps": [
         {
           "sql": "DELETE FROM country WHERE id = 2;",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.country.2",
@@ -34,6 +35,7 @@
         },
         {
           "sql": "INSERT INTO country (id, code, region) VALUES (20, 'US', NULL);",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.20",

@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "GRANT USAGE ON TYPE email_address TO app_role;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.TYPE.email_address.app_role"

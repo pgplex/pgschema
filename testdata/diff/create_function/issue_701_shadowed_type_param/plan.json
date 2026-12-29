@@ -10,36 +10,42 @@
       "steps": [
         {
           "sql": "DROP FUNCTION IF EXISTS nc_core(name);",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.nc_core"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION nc_core(\n    nm public.name\n)\nRETURNS text\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT nm.full_name\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.nc_core"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION nc_default(\n    nm public.name DEFAULT '(1,main)'::public.name\n)\nRETURNS text\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT nm.full_name\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.nc_default"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION nc_list(\n    nms public.name[]\n)\nRETURNS SETOF public.name\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT * FROM unnest(nms)\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.nc_list"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE nc_proc(\n    IN nm public.name DEFAULT '(2,other)'::public.name\n)\nLANGUAGE sql\nAS $$ SELECT 1 \n$$;",
+          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "create",
           "path": "public.nc_proc"
         },
         {
           "sql": "REVOKE EXECUTE ON FUNCTION nc_core(nm public.name) FROM PUBLIC;",
+          "can_run_in_transaction": true,
           "type": "revoked_default_privilege",
           "operation": "create",
           "path": "revoked_default.FUNCTION.nc_core(nm public.name)"

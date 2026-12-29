@@ -10,30 +10,35 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS activity_x (\n    id integer,\n    title text NOT NULL,\n    priority_user_id integer,\n    CONSTRAINT activity_x_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.activity_x"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS priority (\n    id integer,\n    name text NOT NULL,\n    level integer NOT NULL,\n    CONSTRAINT priority_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.priority"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS priority_user (\n    id integer,\n    user_id integer NOT NULL,\n    priority_id integer,\n    CONSTRAINT priority_user_pkey PRIMARY KEY (id),\n    CONSTRAINT priority_user_priority_id_fkey FOREIGN KEY (priority_id) REFERENCES priority (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.priority_user"
         },
         {
           "sql": "CREATE OR REPLACE VIEW priority_expanded AS\n SELECT pu.id,\n    pu.user_id,\n    p.name AS priority_name,\n    p.level\n   FROM priority_user pu\n     JOIN priority p ON p.id = pu.priority_id;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.priority_expanded"
         },
         {
           "sql": "CREATE OR REPLACE VIEW activity AS\n SELECT a.id,\n    a.title,\n    upe.priority_name\n   FROM activity_x a\n     JOIN priority_expanded upe ON upe.id = a.priority_user_id;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.activity"

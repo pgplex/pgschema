@@ -10,30 +10,35 @@
       "steps": [
         {
           "sql": "ALTER TABLE metrics DROP COLUMN legacy;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.metrics.legacy"
         },
         {
           "sql": "ALTER TABLE metrics ALTER COLUMN amount DROP DEFAULT;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.metrics.amount"
         },
         {
           "sql": "ALTER TABLE metrics ALTER COLUMN amount TYPE bigint USING amount::bigint;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.metrics.amount"
         },
         {
           "sql": "ALTER TABLE metrics ALTER COLUMN amount SET DEFAULT 1;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.metrics.amount"
         },
         {
           "sql": "ALTER TABLE metrics\nADD CONSTRAINT metrics_id_check CHECK (id >= 0) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.metrics.metrics_id_check"
@@ -44,6 +49,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE metrics VALIDATE CONSTRAINT metrics_id_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.metrics.metrics_id_check",
@@ -55,12 +61,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE metrics DROP CONSTRAINT metrics_amount_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.metrics.metrics_amount_check"
         },
         {
           "sql": "ALTER TABLE metrics\nADD CONSTRAINT metrics_amount_check CHECK (amount >= 1) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.metrics.metrics_amount_check"
@@ -71,6 +79,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE metrics VALIDATE CONSTRAINT metrics_amount_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.metrics.metrics_amount_check",
@@ -82,6 +91,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE ONLY a_metrics_low ALTER COLUMN amount SET DEFAULT 5;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.a_metrics_low.amount"

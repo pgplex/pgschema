@@ -46,6 +46,7 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS employee_salary_summary AS
 
 CREATE INDEX IF NOT EXISTS idx_emp_salary_summary_dept_no ON employee_salary_summary (dept_no);
 
+-- pgschema:can_run_in_transaction=false
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_audit_operation ON audit (operation);
 
 -- pgschema:wait
@@ -62,6 +63,7 @@ LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
 WHERE c.relname = 'idx_audit_operation'
   AND n.nspname = 'public';
 
+-- pgschema:can_run_in_transaction=false
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_audit_username ON audit (user_name);
 
 -- pgschema:wait

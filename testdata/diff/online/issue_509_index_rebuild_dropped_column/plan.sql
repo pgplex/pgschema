@@ -1,5 +1,6 @@
 ALTER TABLE notifications DROP COLUMN valid_period;
 
+-- pgschema:can_run_in_transaction=false
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_notifications_tenant_user_pgschema_new ON notifications (tenant_id, user_id);
 
 -- pgschema:wait

@@ -10,24 +10,28 @@
       "steps": [
         {
           "sql": "ALTER FUNCTION expand_order(integer) ROWS 1;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.expand_order"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION order_items(\n    order_id integer\n)\nRETURNS SETOF integer\nLANGUAGE sql\nVOLATILE\nROWS 10\nAS $$\n    SELECT order_id + 1;\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.order_items"
         },
         {
           "sql": "ALTER FUNCTION order_lines(integer) ROWS 1000;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.order_lines"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION process_order(\n    order_id integer,\n    discount_percent numeric DEFAULT 0,\n    status order_status DEFAULT 'pending'::order_status,\n    priority utils.priority_level DEFAULT 'medium'::utils.priority_level\n)\nRETURNS numeric\nLANGUAGE plpgsql\nSTABLE\nAS $$\nDECLARE\n    base_price numeric;\n    tax_rate numeric := 0.08;\nBEGIN\n    -- Different logic: calculate with tax instead of just discount\n    -- Status and priority parameters are available but not used in this simplified version\n    SELECT price INTO base_price FROM products WHERE id = order_id;\n    RETURN base_price * (1 - discount_percent / 100) * (1 + tax_rate);\nEND;\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.process_order"

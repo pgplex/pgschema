@@ -20,12 +20,14 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS country (\n    code text,\n    name text NOT NULL,\n    active boolean DEFAULT true NOT NULL,\n    CONSTRAINT country_pkey PRIMARY KEY (code)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.country"
         },
         {
           "sql": "INSERT INTO country (code, name, active) VALUES ('IL', 'Israel', true);",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.IL",
@@ -37,6 +39,7 @@
         },
         {
           "sql": "INSERT INTO country (code, name, active) VALUES ('US', 'United States', true);",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.US",

@@ -10,60 +10,70 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS users (\n    id integer,\n    email varchar(255) NOT NULL,\n    name varchar(100),\n    code text COLLATE \"C\",\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.users"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_code ON users (lower(code));",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_code"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_code_default ON users (lower(code) COLLATE \"default\");",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_code_default"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_email ON users (email varchar_pattern_ops);",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_email"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_email_include ON users (email) INCLUDE (name);",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_email_include"
         },
         {
           "sql": "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (email) NULLS NOT DISTINCT;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_email_unique"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_id ON users (id);",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_id"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_name ON users (name);",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_name"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_name_collate ON users (name COLLATE \"C\" DESC, lower(email::text) COLLATE \"C\");",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_name_collate"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS \"public.idx_users\" ON users (email, name);",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.\"public.idx_users\""

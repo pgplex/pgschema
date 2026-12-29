@@ -32,7 +32,10 @@ ALTER INDEX parent_lookup ATTACH PARTITION later_lookup;
 	var attachments []string
 	for _, d := range diffs {
 		for _, stmt := range d.Statements {
-			canonical = append(canonical, Step{SQL: stmt.SQL, Type: d.Type.String(), Operation: d.Operation.String(), Path: d.Path})
+			canonical = append(canonical, Step{
+				SQL: stmt.SQL, CanRunInTransaction: new(stmt.CanRunInTransaction),
+				Type: d.Type.String(), Operation: d.Operation.String(), Path: d.Path,
+			})
 			if d.Operation == diff.DiffOperationAttach {
 				attachments = append(attachments, stmt.SQL)
 				index, ok := d.Source.(*ir.Index)

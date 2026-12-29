@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-95791dbc_pgschema_new\" ON entries (b);",
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "alter",
           "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
@@ -20,6 +21,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-95791dbc_pgschema_new'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-95791dbc_pgschema_new"
@@ -35,6 +37,7 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
@@ -42,6 +45,7 @@
         },
         {
           "sql": "ALTER INDEX \"iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-95791dbc_pgschema_new\" RENAME TO iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.entries.iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",

@@ -15,6 +15,7 @@ SQL to be executed:
 ALTER TABLE notifications DROP COLUMN valid_period;
 
 -- Transaction Group #2
+-- pgschema:can_run_in_transaction=false
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_notifications_tenant_user_pgschema_new ON notifications (tenant_id, user_id);
 
 -- Transaction Group #3

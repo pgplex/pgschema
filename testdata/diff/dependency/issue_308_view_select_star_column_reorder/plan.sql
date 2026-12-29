@@ -18,6 +18,7 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS item_summary AS
     title
    FROM item_extended;
 
+-- pgschema:can_run_in_transaction=false
 CREATE INDEX CONCURRENTLY IF NOT EXISTS item_summary_id_idx ON item_summary (id);
 
 -- pgschema:wait

@@ -24,18 +24,21 @@
       "steps": [
         {
           "sql": "CREATE DOMAIN region_name AS text\n  DEFAULT 'Unknown';",
+          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "create",
           "path": "public.region_name"
         },
         {
           "sql": "ALTER TABLE country ADD COLUMN region region_name;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.country.region"
         },
         {
           "sql": "UPDATE country SET region = NULL WHERE code = 'AU';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.AU",
@@ -53,6 +56,7 @@
         },
         {
           "sql": "UPDATE country SET region = 'Unknown' WHERE code = 'NZ';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.NZ",

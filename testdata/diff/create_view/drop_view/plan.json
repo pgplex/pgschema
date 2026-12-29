@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "DROP VIEW IF EXISTS active_employees CASCADE;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "drop",
           "path": "public.active_employees"

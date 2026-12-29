@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS entries_lookup_idx_pgschema_new;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "drop",
           "path": "public.entries.entries_lookup_idx_pgschema_new"
@@ -20,6 +21,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS entries_lookup_idx_pgschema_new ON entries (b);",
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "alter",
           "path": "public.entries.entries_lookup_idx"
@@ -30,6 +32,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'entries_lookup_idx_pgschema_new'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index entries_lookup_idx_pgschema_new"
@@ -45,6 +48,7 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS entries_lookup_idx;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.entries.entries_lookup_idx",
@@ -52,6 +56,7 @@
         },
         {
           "sql": "ALTER INDEX entries_lookup_idx_pgschema_new RENAME TO entries_lookup_idx;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.entries.entries_lookup_idx",
@@ -59,6 +64,7 @@
         },
         {
           "sql": "DROP INDEX IF EXISTS entries_sort_idx;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.entries.entries_sort_idx",
@@ -66,6 +72,7 @@
         },
         {
           "sql": "ALTER INDEX entries_sort_idx_pgschema_new RENAME TO entries_sort_idx;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.entries.entries_sort_idx",
@@ -73,6 +80,7 @@
         },
         {
           "sql": "DROP INDEX IF EXISTS entries_summary_idx;",
+          "can_run_in_transaction": true,
           "type": "materialized_view.index",
           "operation": "alter",
           "path": "public.entries_summary.entries_summary_idx",
@@ -80,6 +88,7 @@
         },
         {
           "sql": "ALTER INDEX entries_summary_idx_pgschema_new RENAME TO entries_summary_idx;",
+          "can_run_in_transaction": true,
           "type": "materialized_view.index",
           "operation": "alter",
           "path": "public.entries_summary.entries_summary_idx",

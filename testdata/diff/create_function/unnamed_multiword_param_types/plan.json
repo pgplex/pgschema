@@ -10,24 +10,28 @@
       "steps": [
         {
           "sql": "DROP FUNCTION IF EXISTS named_like_types(integer, text, boolean, integer, date);",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.named_like_types"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS is_active(boolean, timestamptz);",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.is_active"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION since(\n    timestamptz,\n    double precision\n)\nRETURNS timestamptz\nLANGUAGE sql\nVOLATILE\nAS $_$ SELECT $1\n$_$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.since"
         },
         {
           "sql": "COMMENT ON FUNCTION since(timestamptz, double precision) IS 'Start of the window';",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.since",
@@ -35,18 +39,21 @@
         },
         {
           "sql": "COMMENT ON FUNCTION mask(bit varying, time without time zone, timestamp without time zone[]) IS 'Number of flags';",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.mask"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS scale(double precision, varchar);",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.scale"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION scale(\n    double precision,\n    varchar\n)\nRETURNS numeric\nLANGUAGE sql\nVOLATILE\nAS $_$ SELECT ($1 * length($2))::numeric\n$_$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.scale",
@@ -54,12 +61,14 @@
         },
         {
           "sql": "DROP PROCEDURE IF EXISTS log_at(IN timestamptz, IN timetz);",
+          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.log_at"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE log_at(\n    IN timestamptz,\n    IN timetz\n)\nLANGUAGE sql\nAS $$ SELECT 2 \n$$;",
+          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.log_at",
@@ -67,6 +76,7 @@
         },
         {
           "sql": "COMMENT ON PROCEDURE log_at(timestamptz, timetz) IS 'Records the time';",
+          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.log_at"

@@ -281,62 +281,41 @@ pgschema plan \
   --output-json stdout
 ```
 
+Each step in `groups[].steps[]` includes `can_run_in_transaction`. A value of `false` means the statement must run outside a transaction block, as with `CREATE INDEX CONCURRENTLY`. A value of `true` allows a transaction even when the step has its own execution group. Older plans omit this field, so their transaction eligibility is unknown.
+
 ```json
 {
   "version": "1.0.0",
-  "pgschema_version": "1.0.0", 
-  "created_at": "2025-01-15T10:30:00Z",
+  "pgschema_version": "2.1.0",
+  "created_at": "2026-01-15T00:00:00Z",
   "source_fingerprint": {
-    "hash": "abc123def456..."
+    "hash": "965b1131737c955e24c7f827c55bd78e4cb49a75adfd04229e0ba297376f5085"
   },
-  "diffs": [
+  "groups": [
     {
-      "sql": "CREATE TABLE IF NOT EXISTS users (\n    id SERIAL PRIMARY KEY,\n    name VARCHAR(255) NOT NULL,\n    email VARCHAR(255) UNIQUE\n);",
-      "type": "table",
-      "operation": "create",
-      "path": "public.users",
-      "source": {
-        "schema": "public",
-        "name": "users",
-        "type": "BASE_TABLE",
-        "columns": [
-          {
-            "name": "id",
-            "position": 1,
-            "data_type": "integer",
-            "is_nullable": false,
-            "default_value": "nextval('users_id_seq'::regclass)"
-          },
-          {
-            "name": "name",
-            "position": 2,
-            "data_type": "character varying",
-            "is_nullable": false,
-            "character_maximum_length": 255
-          }
-        ],
-        "constraints": {
-          "users_pkey": {
-            "schema": "public",
-            "table": "users",
-            "name": "users_pkey",
-            "type": "PRIMARY_KEY",
-            "columns": [
-              {
-                "name": "id",
-                "position": 1
-              }
-            ]
-          }
+      "steps": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS users (\n    id SERIAL,\n    name text,\n    email text,\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
+          "type": "table",
+          "operation": "create",
+          "path": "public.users"
         }
-      },
-      "can_run_in_transaction": true
+      ]
     }
   ]
 }
 ```
 
+For example, CI can require review unless every step explicitly allows a transaction. This check also sends older plans with missing metadata for review.
+
+```bash
+jq -e 'all(.groups[]?.steps[]?; .can_run_in_transaction == true)' plan.json
+```
+
 ### SQL Migration Script
+
+SQL and human-readable output mark statements that must run outside a transaction block with `-- pgschema:can_run_in_transaction=false`. The comment describes the following statement. It does not change how the script runs.
 
 ```bash
 pgschema plan \

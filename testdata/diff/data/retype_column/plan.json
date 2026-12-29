@@ -24,12 +24,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE product ALTER COLUMN price TYPE numeric;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.product.price"
         },
         {
           "sql": "UPDATE product SET price = 20.00 WHERE sku = 'A1';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.product.A1",
@@ -48,6 +50,7 @@
         },
         {
           "sql": "UPDATE product SET price = 5.00 WHERE sku = 'B2';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.product.B2",
@@ -66,6 +69,7 @@
         },
         {
           "sql": "ALTER TABLE product ALTER COLUMN price TYPE numeric(10,2);",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.product.price"

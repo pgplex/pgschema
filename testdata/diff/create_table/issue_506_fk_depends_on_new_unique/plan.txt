@@ -35,6 +35,7 @@ ALTER TABLE parent
 ADD CONSTRAINT parent_id_tenant_key UNIQUE (id, tenant);
 
 -- Transaction Group #2
+-- pgschema:can_run_in_transaction=false
 CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS parent2_id_tenant_key ON parent2 (id, tenant);
 
 -- Transaction Group #3

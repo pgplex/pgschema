@@ -10,42 +10,49 @@
       "steps": [
         {
           "sql": "ALTER TABLE foo ADD COLUMN run_id uuid;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.foo.run_id"
         },
         {
           "sql": "CREATE OR REPLACE VIEW foo_base AS\n SELECT id,\n    run_id\n   FROM foo\n  WHERE run_id IS NOT NULL;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.foo_base"
         },
         {
           "sql": "CREATE OR REPLACE VIEW foo_summary AS\n SELECT id\n   FROM foo_base;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.foo_summary"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION foo_summary_step(\n    state bigint,\n    r foo_summary\n)\nRETURNS bigint\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT state + r.id\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.foo_summary_step"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION get_foo_summary()\nRETURNS SETOF foo_summary\nLANGUAGE sql\nSTABLE\nAS $$ SELECT * FROM foo_summary\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.get_foo_summary"
         },
         {
           "sql": "CREATE AGGREGATE sum_foo_summary(foo_summary) (\n    SFUNC = foo_summary_step,\n    STYPE = bigint,\n    INITCOND = '0'\n);",
+          "can_run_in_transaction": true,
           "type": "aggregate",
           "operation": "create",
           "path": "public.sum_foo_summary"
         },
         {
           "sql": "CREATE OR REPLACE VIEW foo_total AS\n SELECT sum_foo_summary(foo_summary.*) AS total\n   FROM foo_summary;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.foo_total"

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS child2 (
 ALTER TABLE parent
 ADD CONSTRAINT parent_id_tenant_key UNIQUE (id, tenant);
 
+-- pgschema:can_run_in_transaction=false
 CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS parent2_id_tenant_key ON parent2 (id, tenant);
 
 -- pgschema:wait

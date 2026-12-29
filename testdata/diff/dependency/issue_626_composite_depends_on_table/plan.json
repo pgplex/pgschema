@@ -10,108 +10,126 @@
       "steps": [
         {
           "sql": "CREATE TYPE payload AS (value text);",
+          "can_run_in_transaction": true,
           "type": "type",
           "operation": "create",
           "path": "public.payload"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS example (\n    id integer,\n    CONSTRAINT example_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.example"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS text (\n    id integer\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.text"
         },
         {
           "sql": "ALTER TYPE replay_result ADD ATTRIBUTE rows example[];",
+          "can_run_in_transaction": true,
           "type": "type",
           "operation": "alter",
           "path": "public.replay_result"
         },
         {
           "sql": "ALTER TYPE replay_result ADD ATTRIBUTE label text;",
+          "can_run_in_transaction": true,
           "type": "type",
           "operation": "alter",
           "path": "public.replay_result"
         },
         {
           "sql": "ALTER TYPE stored_result ALTER ATTRIBUTE row_data TYPE example;",
+          "can_run_in_transaction": true,
           "type": "type",
           "operation": "alter",
           "path": "public.stored_result"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION check_payload(\n    p payload\n)\nRETURNS boolean\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT p.value IS NOT NULL\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.check_payload"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS holder (\n    p payload,\n    CONSTRAINT holder_p_check CHECK (check_payload(p))\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.holder"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS stored_results (\n    result stored_result\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.stored_results"
         },
         {
           "sql": "ALTER TYPE holder_result ADD ATTRIBUTE row_data holder;",
+          "can_run_in_transaction": true,
           "type": "type",
           "operation": "alter",
           "path": "public.holder_result"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION has_holder(\n    r holder_result\n)\nRETURNS boolean\nLANGUAGE sql\nVOLATILE\nRETURN ((r).row_data IS NOT NULL);",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.has_holder"
         },
         {
           "sql": "CREATE TYPE example_result AS (rows example[]);",
+          "can_run_in_transaction": true,
           "type": "type",
           "operation": "create",
           "path": "public.example_result"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS holder_audit (\n    present boolean DEFAULT has_holder(NULL)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.holder_audit"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS \"replay.archive\" (\n    result example_result\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.\"replay.archive\""
         },
         {
           "sql": "ALTER TYPE archive_result ALTER ATTRIBUTE row_data TYPE \"replay.archive\";",
+          "can_run_in_transaction": true,
           "type": "type",
           "operation": "alter",
           "path": "public.archive_result"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION collect_examples()\nRETURNS example_result\nLANGUAGE sql\nSTABLE\nAS $$ SELECT ARRAY(SELECT e FROM example e)\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.collect_examples"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION has_archive(\n    r archive_result\n)\nRETURNS boolean\nLANGUAGE sql\nVOLATILE\nRETURN ((r).row_data.result IS NOT NULL);",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.has_archive"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE consume_examples(\n    IN r example_result\n)\nLANGUAGE plpgsql\nAS $$ BEGIN NULL; END \n$$;",
+          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "create",
           "path": "public.consume_examples"
