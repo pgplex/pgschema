@@ -3,7 +3,6 @@ package plan
 import (
 	"testing"
 
-	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/testutil"
 )
 
@@ -18,7 +17,6 @@ var (
 func TestMain(m *testing.M) {
 	defer sharedTarget.Stop()
 	defer sharedPlanDB.Stop()
-	util.DataEnabled = true
 
 	m.Run()
 }

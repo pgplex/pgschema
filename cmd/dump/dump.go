@@ -7,6 +7,7 @@ import (
 	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/internal/dump"
+	"github.com/pgplex/pgschema/ir"
 	"github.com/spf13/cobra"
 )
 
@@ -105,6 +106,16 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 		return "", fmt.Errorf("failed to get database schema: %w", err)
 	}
 
+	// The dump is a desired state, so it is held to the [data] rules that plan
+	// applies to one.
+	if err := ir.ValidateDataTables(schemaIR, config.Schema, projectConfig.Data); err != nil {
+		return "", err
+	}
+	if err := requireListedTables(schemaIR, config.Schema, projectConfig.Data); err != nil {
+		return "", err
+	}
+	warnMissingParentRows(os.Stderr, schemaIR, config.Schema)
+
 	// Generate the complete schema, preserving partitioned index identities.
 	diffs, err := diff.GenerateDump(schemaIR, config.Schema, config.QualifySchema)
 	if err != nil {
@@ -113,6 +124,8 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 
 	// Create dump formatter
 	formatter := dump.NewDumpFormatter(schemaIR.Metadata.DatabaseVersion, config.Schema, config.NoComments, config.QualifySchema)
+
+	diffs = append(diffs, formatter.DataSteps(schemaIR)...)
 
 	if config.MultiFile {
 		// Multi-file mode - output to files

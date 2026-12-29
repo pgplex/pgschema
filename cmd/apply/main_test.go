@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	planCmd "github.com/pgplex/pgschema/cmd/plan"
-	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/internal/postgres"
 	"github.com/pgplex/pgschema/testutil"
@@ -22,7 +21,6 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	util.DataEnabled = true
 	sharedEmbeddedPG = testutil.SetupPostgres(nil)
 	defer sharedEmbeddedPG.Stop()
 	defer sharedTarget.Stop()

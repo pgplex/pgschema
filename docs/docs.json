@@ -46,6 +46,7 @@
               "workflow/tenant-schema",
               "workflow/online-ddl",
               "workflow/rollback",
+              "workflow/config-data",
               "workflow/data-migration",
               "workflow/modular-schema-files",
               "workflow/gitops",

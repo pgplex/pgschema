@@ -31,11 +31,6 @@ const (
 	removedStorageParametersKey = "manage_table_storage_parameters"
 )
 
-// DataEnabled makes LoadConfig accept the [data] table. Only tests set it: plan
-// and apply handle row changes, but dump cannot write the rows yet. Remove it
-// once dump does.
-var DataEnabled = false
-
 // Config represents the structure of pgschema.toml. Each top-level TOML table
 // maps to one field.
 type Config struct {
@@ -153,11 +148,6 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 	md, err := toml.DecodeFile(filePath, &config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load %s: %w (see %s)", filePath, err, configDocsURL)
-	}
-
-	// Not md.IsDefined, which is case-sensitive: [Data] fills the field as well.
-	if config.Data != nil && !DataEnabled {
-		return nil, fmt.Errorf("[data] in %s is not supported yet: delete the table", filePath)
 	}
 
 	// Reject unknown tables/keys. A typo such as "tabels" would otherwise be
