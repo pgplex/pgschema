@@ -11,9 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestClusterRoles covers [cluster]: managed roles are created, reconciled on
-// the keys that are written and dropped only when declared absent, declared
-// memberships are granted and never revoked, and the next plan is empty.
+// Managed roles converge on explicit attributes and PostgreSQL defaults.
+// Removing a section stops management. Only an explicit absent drops a role.
 func TestClusterRoles(t *testing.T) {
 	db := newTargetDB(t)
 	majorVersion, err := testutil.GetMajorVersion(db.Conn)
@@ -31,8 +30,8 @@ func TestClusterRoles(t *testing.T) {
 			WHERE r.rolname = $1 AND m.rolname = $2`, role, member) > 0
 	}
 
-	// Roles that exist before pgschema manages any. The two logins are only
-	// ever named as members, and one shares a prefix with a managed role.
+	// The first two logins start as external members. The third shares a
+	// prefix with a managed role but is never named in the config.
 	exec("CREATE ROLE role_it_deploy LOGIN")
 	exec("CREATE ROLE role_it_login LOGIN")
 	exec("CREATE ROLE role_it_runtime_old LOGIN")
@@ -47,12 +46,11 @@ GRANT SELECT ON item TO role_it_runtime;
 members = ["role_it_deploy"]
 
 [cluster.roles.role_it_runtime]
-members = ["role_it_login"]
+members = ["role_it_login", "role_it_report"]
 
 [cluster.roles.role_it_report]
 login = true
 connection_limit = 5
-member_of = ["pg_read_all_data", "role_it_runtime"]
 
 [schema]
 owner = "role_it_owner"
@@ -66,7 +64,6 @@ owner = "role_it_owner"
 		"CREATE ROLE role_it_owner;",
 		"CREATE ROLE role_it_report WITH LOGIN CONNECTION LIMIT 5;",
 		"CREATE ROLE role_it_runtime;",
-		"GRANT pg_read_all_data TO role_it_report;",
 		"GRANT role_it_owner TO role_it_deploy;",
 		"GRANT role_it_runtime TO role_it_login;",
 		"GRANT role_it_runtime TO role_it_report;",
@@ -84,36 +81,36 @@ owner = "role_it_owner"
 	loaded := reload(t, first)
 	for _, summary := range []string{first.HumanColored(false), loaded.HumanColored(false)} {
 		require.Contains(t, summary, "roles: 3 to add\n")
-		require.Contains(t, summary, "memberships: 4 to add\n")
+		require.Contains(t, summary, "memberships: 3 to add\n")
 		require.Contains(t, summary, "  + role_it_report\n")
 		require.Contains(t, summary, "  + role_it_login in role_it_runtime\n")
 	}
 	db.apply(t, "public", loaded)
 	require.True(t, isMember("role_it_owner", "role_it_deploy"))
-	require.True(t, isMember("pg_read_all_data", "role_it_report"))
+	require.True(t, isMember("role_it_runtime", "role_it_report"))
 	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_report' AND rolcanlogin AND rolconnlimit = 5 AND NOT rolcreatedb"))
 	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_owner' AND NOT rolcanlogin AND rolinherit"), "a created role gets PostgreSQL's defaults")
 	require.Empty(t, ownersOtherThan(t, db.Conn, "role_it_owner"))
 	db.requireNoChanges(t, "public")
 
-	// A written key is reconciled; one that is not written is left alone.
+	// Drift is repaired on both declared and defaulted attributes.
 	exec("ALTER ROLE role_it_report CREATEDB CONNECTION LIMIT 9")
 	second := db.plan(t, "public")
-	require.Equal(t, "ALTER ROLE role_it_report WITH CONNECTION LIMIT 5;", strings.TrimSpace(sqlOf(second)))
+	require.Equal(t, "ALTER ROLE role_it_report WITH NOCREATEDB CONNECTION LIMIT 5;", strings.TrimSpace(sqlOf(second)))
 	require.Contains(t, second.HumanColored(false), "roles: 1 to modify\n")
 	db.apply(t, "public", second)
-	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_report' AND rolcreatedb AND rolconnlimit = 5"))
+	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_report' AND NOT rolcreatedb AND rolconnlimit = 5"))
 	db.requireNoChanges(t, "public")
 
-	// An empty section adopts a role as it is. Removing a section, or a name
-	// from a list, stops managing it and takes nothing away.
+	// Removing the role sections leaves the grants of those roles alone,
+	// even when their recipients still have sections.
 	writeFile(t, "pgschema.toml", `
-[cluster.roles.role_it_owner]
-
 [cluster.roles.role_it_login]
+login = true
 
 [cluster.roles.role_it_report]
 login = true
+connection_limit = 5
 
 [schema]
 owner = "role_it_owner"
@@ -140,7 +137,7 @@ connection_limit = 3
 	// Only state = "absent" drops a role, and only the one it names. The role
 	// goes after the schema's steps, which take its grants away first.
 	exec("CREATE ROLE role_it_report_2")
-	exec("REVOKE pg_read_all_data, role_it_runtime FROM role_it_report")
+	exec("REVOKE role_it_runtime FROM role_it_report")
 	writeFile(t, "schema.sql", "CREATE TABLE item (id integer PRIMARY KEY);\n")
 	writeFile(t, "pgschema.toml", `
 [cluster.roles.role_it_runtime]
@@ -185,9 +182,9 @@ state = "absent"
 	// neither the role that plans nor, for a saved plan, the one that applies.
 	exec("CREATE ROLE role_it_admin LOGIN SUPERUSER PASSWORD 'role_it_admin_pw'")
 	admin := db.as("role_it_admin", "role_it_admin_pw")
-	writeFile(t, "pgschema.toml", "[cluster.roles.role_it_admin]\nsuperuser = true\n")
+	writeFile(t, "pgschema.toml", "[cluster.roles.role_it_admin]\nlogin = true\nsuperuser = true\n")
 	admin.requireNoChanges(t, "public")
-	writeFile(t, "pgschema.toml", "[cluster.roles.role_it_admin]\ncreatedb = true\n")
+	writeFile(t, "pgschema.toml", "[cluster.roles.role_it_admin]\nlogin = true\nsuperuser = true\ncreatedb = true\n")
 	_, err = admin.tryPlan("public")
 	require.ErrorContains(t, err, "which is the role running it")
 	byOther := db.plan(t, "public")
@@ -228,6 +225,103 @@ state = "absent"
 		_, err = db.tryPlan("public")
 		require.ErrorContains(t, err, "GRANT role_it_made TO role_it_cradmin WITH INHERIT TRUE, SET TRUE;")
 	}
+}
+
+func TestClusterRoles_EmptySection(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `
+		CREATE ROLE reset_managed SUPERUSER CREATEDB CREATEROLE NOINHERIT LOGIN REPLICATION BYPASSRLS CONNECTION LIMIT 3;
+		CREATE ROLE reset_external LOGIN CREATEDB;
+		GRANT reset_managed TO reset_external;
+		ALTER ROLE reset_managed SET work_mem = '8MB';
+	`)
+	writeFile(t, "schema.sql", "")
+	writeFile(t, "pgschema.toml", "[cluster.roles.reset_managed]")
+	saved := reload(t, db.plan(t, "public"))
+	require.Contains(t, sqlOf(saved), "ALTER ROLE reset_managed WITH NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOLOGIN NOREPLICATION NOBYPASSRLS CONNECTION LIMIT -1;")
+	require.Contains(t, sqlOf(saved), "REVOKE reset_managed FROM reset_external")
+	db.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+	require.Equal(t, 1, db.Count(t, `
+		SELECT count(*) FROM pg_roles WHERE rolname = 'reset_managed'
+		AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND rolinherit
+		AND NOT rolcanlogin AND NOT rolreplication AND NOT rolbypassrls AND rolconnlimit = -1
+		AND 'work_mem=8MB' = ANY(rolconfig)`))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'reset_external' AND rolcanlogin AND rolcreatedb"))
+}
+
+func TestClusterRoles_ExactMembers(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `
+		CREATE ROLE exact_team;
+		CREATE ROLE exact_keep;
+		CREATE ROLE exact_old;
+		CREATE ROLE exact_new;
+		CREATE ROLE exact_late;
+		CREATE ROLE exact_other;
+		GRANT exact_team TO exact_keep, exact_old;
+	`)
+	members := func(role string) string {
+		t.Helper()
+		var names string
+		require.NoError(t, db.Conn.QueryRow(`
+			SELECT coalesce(string_agg(m.rolname, ',' ORDER BY m.rolname), '')
+			FROM pg_auth_members am JOIN pg_roles m ON m.oid = am.member
+			WHERE am.roleid = $1::text::regrole`, role).Scan(&names))
+		return names
+	}
+
+	writeFile(t, "schema.sql", "")
+	const roles = "[cluster.roles.exact_team]\n"
+
+	// The list keeps one member, replaces another and names no other roles.
+	writeFile(t, "pgschema.toml", roles+`members = ["exact_keep", "exact_new"]`)
+	saved := reload(t, db.plan(t, "public"))
+	grantor := ""
+	version, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	if version >= 16 {
+		grantor = " GRANTED BY " + db.User
+	}
+	var statements []string
+	for _, group := range saved.Groups {
+		for _, step := range group.Steps {
+			statements = append(statements, step.SQL)
+		}
+	}
+	require.ElementsMatch(t, []string{
+		"GRANT exact_team TO exact_new;",
+		"REVOKE exact_team FROM exact_old" + grantor + ";",
+	}, statements)
+	require.Contains(t, saved.HumanColored(false), "  - exact_old in exact_team\n")
+	require.Equal(t, "exact_keep,exact_old", members("exact_team"))
+
+	// Neither exact_old nor exact_late appears in the file. Losing or gaining
+	// either membership must invalidate the saved list before anything runs.
+	db.Exec(t, "REVOKE exact_team FROM exact_old")
+	require.ErrorContains(t, db.tryApply("public", saved), "schema fingerprint mismatch")
+	require.Equal(t, "exact_keep", members("exact_team"))
+	db.Exec(t, "GRANT exact_team TO exact_old, exact_late")
+	require.ErrorContains(t, db.tryApply("public", saved), "schema fingerprint mismatch")
+	require.Equal(t, "exact_keep,exact_late,exact_old", members("exact_team"))
+
+	// A grant of a role without a section neither invalidates the plan
+	// nor gets revoked by it.
+	db.Exec(t, "REVOKE exact_team FROM exact_late; GRANT exact_other TO exact_keep")
+	db.apply(t, "public", saved)
+	require.Equal(t, "exact_keep,exact_new", members("exact_team"))
+	db.requireNoChanges(t, "public")
+
+	writeFile(t, "pgschema.toml", roles+"members = []")
+	explicit := db.plan(t, "public")
+	writeFile(t, "pgschema.toml", roles)
+	clearMembers := reload(t, db.plan(t, "public"))
+	require.Equal(t, sqlOf(explicit), sqlOf(clearMembers))
+	require.Contains(t, clearMembers.HumanColored(false), "memberships: 2 to drop\n")
+	db.apply(t, "public", clearMembers)
+	require.Empty(t, members("exact_team"))
+	require.Equal(t, "exact_keep", members("exact_other"))
+	db.requireNoChanges(t, "public")
 }
 
 // TestClusterRoles_PlanDatabaseOnTargetCluster covers apply --file with a plan
@@ -396,5 +490,68 @@ owner = "PUBLIC"
 	require.Contains(t, sqlOf(p), `TO PUBLIC USING`)
 	require.Contains(t, sqlOf(p), "GRANT SELECT ON TABLE t TO PUBLIC;")
 	db.apply(t, "public", p)
+	db.requireNoChanges(t, "public")
+}
+
+func TestClusterRoles_ReverseMembership(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE reverse_a; CREATE ROLE reverse_b; GRANT reverse_a TO reverse_b")
+	writeFile(t, "schema.sql", "")
+	writeFile(t, "pgschema.toml", `
+[cluster.roles.reverse_a]
+members = []
+[cluster.roles.reverse_b]
+members = ["reverse_a"]
+`)
+	saved := reload(t, db.plan(t, "public"))
+	require.Less(t, strings.Index(sqlOf(saved), "REVOKE reverse_a"), strings.Index(sqlOf(saved), "GRANT reverse_b"))
+	db.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+}
+
+func TestClusterRoles_RevokeMultipleGrantors(t *testing.T) {
+	db := newTargetDB(t)
+	version, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	if version < 16 {
+		t.Skip("Multiple grantors and automatic creator administration require PostgreSQL 16")
+	}
+	// Two grants to the same member, one depending on an ADMIN grant
+	// that sorts before it. The creator also has two grants, only one
+	// of which should be removed.
+	db.Exec(t, `
+		CREATE ROLE "exact.creator" CREATEROLE;
+		CREATE ROLE "exact.admin";
+		CREATE ROLE "exact.login";
+		SET ROLE "exact.creator";
+		CREATE ROLE exact_shared;
+		GRANT exact_shared TO "exact.creator";
+		RESET ROLE;
+		GRANT exact_shared TO "exact.admin" WITH ADMIN OPTION;
+		SET ROLE "exact.admin";
+		GRANT exact_shared TO "exact.login";
+		RESET ROLE;
+		GRANT exact_shared TO "exact.login";
+	`)
+	writeFile(t, "schema.sql", "")
+	// Keeping a dependent grant must not implicitly cascade a revoke.
+	writeFile(t, "pgschema.toml", `
+[cluster.roles.exact_shared]
+members = ["exact.login"]
+`)
+	_, err = db.tryPlan("public")
+	require.ErrorContains(t, err, `cannot revoke exact_shared from "exact.admin": the grant to "exact.login" depends`)
+
+	writeFile(t, "pgschema.toml", "[cluster.roles.exact_shared]\nmembers = []\n")
+	saved := reload(t, db.plan(t, "public"))
+	require.Contains(t, saved.HumanColored(false), "memberships: 3 to drop")
+	require.Contains(t, sqlOf(saved), `REVOKE exact_shared FROM "exact.login" GRANTED BY "exact.admin";`)
+	require.Equal(t, sqlOf(saved), sqlOf(db.plan(t, "public")))
+	db.apply(t, "public", saved)
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_auth_members WHERE roleid = 'exact_shared'::regrole"))
+	require.Equal(t, 1, db.Count(t, `
+		SELECT count(*) FROM pg_auth_members WHERE roleid = 'exact_shared'::regrole
+		    AND member = '"exact.creator"'::regrole AND grantor = 10
+		    AND admin_option AND NOT inherit_option AND NOT set_option`))
 	db.requireNoChanges(t, "public")
 }

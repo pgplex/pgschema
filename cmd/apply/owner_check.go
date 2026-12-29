@@ -68,7 +68,7 @@ func ownerChanges(migrationPlan *plan.Plan) (changes []ownerChange, roles planne
 				}
 				continue
 			case diff.DiffTypeRoleMembership.String():
-				if names := diff.SplitPath(step.Path); len(names) == 2 {
+				if names := diff.SplitPath(step.Path); step.Operation == diff.DiffOperationCreate.String() && len(names) == 2 {
 					roles.members = append(roles.members, names[1])
 				}
 				continue

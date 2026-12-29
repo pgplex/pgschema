@@ -230,7 +230,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `[ignore]` holds one key per object type (`tables = ["temp_*"]`) and decodes straight into `ir.IgnoreConfig`
 - `[schema] owner` names the role that owns the schema and every object in it; unset means ownership is not managed
 - `[database] owner` names the role that owns the database the run targets; unset means it is not managed. `[database.default_privileges]` is deliberately not supported
-- `[cluster.roles.<name>]` declares a role pgschema manages (attributes, `members`, `member_of`, `state = "absent"`); without the table roles are not managed
+- `[cluster.roles.<name>]` declares a role pgschema manages (attributes, `members`, `state = "absent"`); without the table roles are not managed
 - `[data] tables` lists the tables whose rows are part of the schema. `plan` compares them (`cmd/plan/data.go`, `internal/plan/data.go`) and `apply` checks the rows and incoming foreign keys under lock in the transaction that changes them (`cmd/apply/data_guard.go`). `dump` writes the rows as `INSERT` statements after the schema objects (`internal/dump/data.go`), in `data/` with `--multi-file`
 - Unknown tables/keys are rejected; add a new config block as a field on `util.Config`
 
@@ -249,8 +249,8 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 **Roles (`[cluster]`)**:
 
-- The config is the desired state (`ir.ClusterConfig` in `ir/cluster.go`); nothing about roles runs on the plan database. `Config.InspectTarget` reads the managed roles and the declared memberships into `IR.Cluster`, which joins the fingerprint only when the table is present
-- `internal/diff/role.go` (`GenerateClusterMigration`) compares the two: `CREATE ROLE`, `ALTER ROLE` and membership `GRANT` go before the schema's steps, `DROP ROLE` after them (`cmd/plan/plan.go`). Only written keys are compared, memberships are never revoked, and a role with no section is never touched
+- The config is the desired state (`ir.ClusterConfig` in `ir/cluster.go`); nothing about roles runs on the plan database. `Config.InspectTarget` reads the managed roles and all their direct memberships into `IR.Cluster`, which joins the fingerprint only when the table is present
+- `internal/diff/role.go` (`GenerateClusterMigration`) compares the two: `CREATE ROLE`, `ALTER ROLE` and membership `GRANT` go before the schema's steps, `DROP ROLE` after them (`cmd/plan/plan.go`). Omitted attributes take PostgreSQL defaults and omitted `members` means an empty list. Revoke unlisted direct grants while preserving bootstrap ADMIN-only creator grants. Omit the role section to leave that role unmanaged
 - Plan and apply both refuse a plan that alters or drops the role running it
 - Role statements in schema files are stripped with a warning by `internal/postgres/no_effect.go` (`NoEffectRole`), like `OWNER TO`
 
@@ -291,7 +291,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `privilege.go`, `column_privilege.go`, `default_privilege.go` - Permission management (GRANT/REVOKE, column-level privileges)
 - `owner.go` - Ownership steps for `[schema] owner` (`ALTER ... OWNER TO`)
 - `database.go` - The database owner step for `[database] owner` (`ALTER DATABASE ... OWNER TO`)
-- `role.go` - Role and membership steps for `[cluster]` (`CREATE`/`ALTER`/`DROP ROLE`, `GRANT role TO member`)
+- `role.go` - Role and membership steps for `[cluster]` (`CREATE`/`ALTER`/`DROP ROLE`, `GRANT role TO member`, `REVOKE role FROM member`)
 - `collector.go` - SQL collection with context
 - `topological.go` - Dependency sorting for migration ordering
 
