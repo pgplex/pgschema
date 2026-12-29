@@ -29,13 +29,18 @@ CREATE ROLE reader;
 GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 
 	project := func(creators ...string) *util.Config {
-		return &util.Config{Database: &util.DatabaseConfig{DefaultPrivileges: creators}}
+		return &util.Config{
+			Database: &util.DatabaseConfig{DefaultPrivileges: creators},
+			Cluster: &ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
+				"team": {Members: []ir.MembershipConfig{{Role: "manager", Admin: new(false)}}},
+			}},
+		}
 	}
 	check := func(name, user, want string, steps ...plan.Step) {
 		t.Run(name, func(t *testing.T) {
 			target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: "pw"}
 			p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}}
-			refusal := checkRolePermissions(p, target, "public", project("new_team", "staff"))
+			refusal := checkRolePermissions(p, target, "public", project("new_team", "staff", "team"))
 
 			conn, err := util.Connect(target)
 			require.NoError(t, err)
@@ -111,9 +116,34 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 	check("create with REPLICATION", "deploy", replication, role("create", "writer", "CREATE ROLE writer WITH REPLICATION;"))
 	check("create with BYPASSRLS", "deploy", bypass, role("create", "writer", "CREATE ROLE writer WITH BYPASSRLS;"))
 	check("create with own attributes", "privileged", elevated, role("create", "writer", "CREATE ROLE writer WITH CREATEDB REPLICATION BYPASSRLS;"))
+	demote := plan.Step{Type: "role.membership", Operation: "alter", Path: "team.manager", SQL: "REVOKE ADMIN OPTION FOR team FROM manager;"}
+	if version >= 16 {
+		demote.SQL = "GRANT team TO manager WITH ADMIN FALSE GRANTED BY " + ir.QuoteIdentifier(db.User) + ";"
+	}
+	t.Run("saved demotion requires explicit configuration", func(t *testing.T) {
+		target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: db.User, Password: db.Password}
+		p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{demote}}}}
+		require.NoError(t, checkRolePermissions(p, target, "public", project()))
+		cfg := project()
+		cfg.Cluster.Roles["team"].Members[0].Admin = nil
+		require.ErrorContains(t, checkRolePermissions(p, target, "public", cfg), "explicit admin = false")
+		cfg.Cluster = nil
+		require.ErrorContains(t, checkRolePermissions(p, target, "public", cfg), "explicit admin = false")
+	})
 	if version < 16 {
+		check("demotion retains membership", "manager", "", demote, defaults("team"))
+		check("demotion removes grant authority", "manager", "ADMIN OPTION", demote, grant("team", "reader"))
 		return
 	}
+
+	t.Run("cannot disable creator ADMIN", func(t *testing.T) {
+		target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: "deploy", Password: "pw"}
+		add := grant("new_team", "deploy")
+		add.SQL = "GRANT new_team TO deploy WITH ADMIN FALSE;"
+		p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{create, add}}}}
+		require.ErrorContains(t, checkRolePermissions(p, target, "public", project()), "ADMIN FALSE conflicts")
+	})
+	check("cannot alter bootstrap grant", "deploy", "privileges of grantor", demote)
 
 	// ALTER and DROP can follow a non-inheriting path to an administrator.
 	// Granting membership requires actually inheriting its privileges.
@@ -128,6 +158,17 @@ GRANT gateway TO manager WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;`)
 	check("earlier grant enables admin", "manager", "", grant("gateway", "manager"), grant("staff", "reader"))
 
 	db.Exec(t, "GRANT gateway TO manager GRANTED BY manager;")
+	disable := plan.Step{Type: "role.membership", Operation: "alter", Path: "gateway.manager", SQL: "GRANT gateway TO manager WITH INHERIT FALSE GRANTED BY manager;"}
+	check("disable inheritance after defaults", "manager", "", defaults("staff"), disable)
+	check("disable inheritance before defaults", "manager", denied+"staff", disable, defaults("staff"))
+	check("disabling inheritance retains separate admin grant", "manager", "", disable, grant("gateway", "reader"))
+	t.Run("protected creator grant", func(t *testing.T) {
+		target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: db.User, Password: db.Password}
+		alter := disable
+		alter.SQL = "GRANT gateway TO manager WITH SET TRUE GRANTED BY " + ir.QuoteIdentifier(db.User) + ";"
+		p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{alter}}}}
+		require.ErrorContains(t, checkRolePermissions(p, target, "public", project()), "protected administrator grant")
+	})
 	removeAccess := plan.Step{Type: "role.membership", Operation: "drop", Path: "gateway.manager", SQL: "REVOKE gateway FROM manager GRANTED BY manager;"}
 	check("inherit defaults through gateway", "manager", "", defaults("staff"), removeAccess)
 	check("revoke before defaults", "manager", denied+"staff", removeAccess, defaults("staff"))
@@ -144,8 +185,29 @@ GRANT team TO reader GRANTED BY deploy;`)
 	other.SQL = `revoke team from reader granted by "other. GRANTED BY admin";`
 	check("own grant", "deploy", "", revoke)
 	check("second grantor", "deploy", `privileges of grantor "other. GRANTED BY admin"`, revoke, other)
+	change := plan.Step{Type: "role.membership", Operation: "alter", Path: "team.reader",
+		SQL: `grant team to reader with ADMIN TRUE, SET FALSE granted by "other. GRANTED BY admin";`}
+	check("alter as another grantor", "deploy", `privileges of grantor "other. GRANTED BY admin"`, change)
 	db.Exec(t, `GRANT "other. GRANTED BY admin" TO deploy;`)
 	check("inherited grantor", "deploy", "", revoke, other)
+	check("alter as inherited grantor", "deploy", "", change)
+	db.Exec(t, `GRANT team TO "other. GRANTED BY admin" WITH ADMIN FALSE;`)
+	check("revoke after grantor loses admin", "deploy", "", revoke, other)
+	check("cannot alter after grantor loses admin", "deploy", "ADMIN OPTION", change)
+	t.Run("implicit grantor cannot be demoted with a new dependent grant", func(t *testing.T) {
+		db.Exec(t, `CREATE ROLE devteam;
+GRANT devteam TO manager WITH ADMIN TRUE;
+GRANT devteam TO deploy WITH ADMIN TRUE GRANTED BY manager;
+GRANT manager TO deploy;`)
+		target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: "deploy", Password: "pw"}
+		cfg := project()
+		cfg.Cluster.Roles["devteam"] = ir.RoleConfig{Members: []ir.MembershipConfig{{Role: "deploy", Admin: new(false)}, {Role: "reader"}}}
+		reduce := plan.Step{Type: "role.membership", Operation: "alter", Path: "devteam.deploy", SQL: "GRANT devteam TO deploy WITH ADMIN FALSE GRANTED BY manager;"}
+		p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{reduce}}}}
+		require.NoError(t, checkRolePermissions(p, target, "public", cfg))
+		p.Groups[0].Steps = []plan.Step{grant("devteam", "reader"), reduce}
+		require.ErrorContains(t, checkRolePermissions(p, target, "public", cfg), "depends on this administrator")
+	})
 
 	db.Exec(t, "ALTER ROLE deploy SET createrole_self_grant = 'set'")
 	check("creator SET alone", "deploy", denied+"new_team", create, defaults("new_team"))

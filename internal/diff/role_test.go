@@ -23,9 +23,9 @@ func TestGenerateClusterMigration(t *testing.T) {
 		// Created, with only the written keys spelled out
 		"app_reporting": {Login: &yes, Inherit: &no, ConnectionLimit: &limit},
 		// Created with nothing written
-		"App Owner": {Members: []string{"deploy_bot", "app_admin"}},
+		"App Owner": {Members: []ir.MembershipConfig{{Role: "deploy_bot"}, {Role: "app_admin"}}},
 		// Existing role with drift in both explicit and defaulted attributes
-		"app_runtime": {Login: &no, CreateDB: &no, Members: []string{"app_login"}},
+		"app_runtime": {Login: &no, CreateDB: &no, Members: []ir.MembershipConfig{{Role: "app_login"}}},
 		// Exists and matches
 		"app_admin": {CreateRole: &yes},
 		// Declared absent: one exists, one is already gone
@@ -116,7 +116,7 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 		},
 		{
 			name:  "a member with a long name",
-			roles: map[string]ir.RoleConfig{"team": {Members: []string{long}}},
+			roles: map[string]ir.RoleConfig{"team": {Members: []ir.MembershipConfig{{Role: long}}}},
 			want:  "is 64 bytes long",
 		},
 		{
@@ -131,12 +131,12 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 		},
 		{
 			name:  "a member that neither exists nor is declared",
-			roles: map[string]ir.RoleConfig{"team": {Members: []string{"nobody"}}},
+			roles: map[string]ir.RoleConfig{"team": {Members: []ir.MembershipConfig{{Role: "nobody"}}}},
 			want:  "role nobody is named in a membership",
 		},
 		{
 			name:        "a membership with neither INHERIT nor SET",
-			roles:       map[string]ir.RoleConfig{"team": {Members: []string{"bob"}}},
+			roles:       map[string]ir.RoleConfig{"team": {Members: []ir.MembershipConfig{{Role: "bob"}}}},
 			memberships: []*ir.RoleMembership{{Role: "team", Member: "bob", Grantor: "postgres", Admin: true}},
 			want:        "granted by postgres, but without INHERIT or SET, so bob cannot use the role",
 		},
@@ -159,7 +159,7 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 	// as the role itself is left as it is.
 	first, _, err := GenerateClusterMigration(&ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
 		"deployer": {Login: &yes},
-		"team":     {Members: []string{"deployer"}},
+		"team":     {Members: []ir.MembershipConfig{{Role: "deployer"}}},
 	}}, target())
 	if err != nil {
 		t.Fatalf("GenerateClusterMigration() error = %v", err)
@@ -174,7 +174,7 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 		{Role: "team", Member: "bob", Grantor: "postgres", Admin: true},
 		{Role: "team", Member: "bob", Grantor: "deployer", Set: true},
 	}
-	first, _, err = GenerateClusterMigration(&ir.ClusterConfig{Roles: map[string]ir.RoleConfig{"team": {Members: []string{"bob"}}}}, current)
+	first, _, err = GenerateClusterMigration(&ir.ClusterConfig{Roles: map[string]ir.RoleConfig{"team": {Members: []ir.MembershipConfig{{Role: "bob"}}}}}, current)
 	if err != nil || len(first) != 0 {
 		t.Errorf("got %v, %v, want nothing to do", roleTestSQL(first), err)
 	}
@@ -209,5 +209,35 @@ func TestRoleStepTypesRoundTrip(t *testing.T) {
 		if err := back.UnmarshalJSON(data); err != nil || back != stepType {
 			t.Errorf("%s does not round trip: got %v, %v", data, back, err)
 		}
+	}
+}
+
+func TestMembershipOptionsCreatorGrant(t *testing.T) {
+	member := ir.MembershipConfig{Role: "creator", Admin: new(true), Inherit: new(true)}
+	config := &ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
+		"team": {Members: []ir.MembershipConfig{member}},
+	}}
+	current := &ir.Cluster{
+		Roles:              map[string]*ir.Role{"team": {Name: "team", Inherit: true, ConnectionLimit: -1}},
+		Existing:           map[string]bool{"creator": true},
+		BootstrapSuperuser: "postgres", MultipleGrantors: true,
+		Memberships: []*ir.RoleMembership{
+			{Role: "team", Member: "creator", Grantor: "postgres", Admin: true},
+		},
+	}
+	// The creator's grant counts towards ADMIN but must never be edited.
+	if _, _, err := GenerateClusterMigration(config, current); err == nil || !strings.Contains(err.Error(), "separate membership") {
+		t.Fatalf("expected to need a separate grant, got %v", err)
+	}
+	current.Memberships = append(current.Memberships,
+		&ir.RoleMembership{Role: "team", Member: "creator", Grantor: "creator", Set: true})
+	first, last, err := GenerateClusterMigration(config, current)
+	const want = "role.membership/alter team.creator: GRANT team TO creator WITH INHERIT TRUE GRANTED BY creator;"
+	if got := roleTestSQL(first); err != nil || len(got) != 1 || got[0] != want || len(last) != 0 {
+		t.Fatalf("expected to change only the separate grant, got %v %v, %v", got, roleTestSQL(last), err)
+	}
+	config.Roles["team"].Members[0].Admin = new(false)
+	if _, _, err := GenerateClusterMigration(config, current); err == nil || !strings.Contains(err.Error(), "creator ADMIN") {
+		t.Fatalf("expected to preserve creator ADMIN, got %v", err)
 	}
 }

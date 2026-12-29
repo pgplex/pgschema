@@ -20,9 +20,19 @@ CREATE TABLE documents(id bigint PRIMARY KEY);
 ALTER TABLE documents OWNER TO provider_admin;
 ALTER SCHEMA public OWNER TO provider_admin;`)
 	db.Exec(t, "ALTER DATABASE "+db.Name+" OWNER TO provider_admin;")
+	version, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	member := `{role = "app_login", admin = false}`
+	membership := "GRANT app_runtime TO app_login;"
+	repairAdmin := "REVOKE ADMIN OPTION FOR app_runtime FROM app_login;"
+	if version >= 16 {
+		member = `{role = "app_login", admin = false, inherit = true, set = false}`
+		membership = "GRANT app_runtime TO app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE;"
+		repairAdmin = "GRANT app_runtime TO app_login WITH ADMIN FALSE GRANTED BY " + db.User + ";"
+	}
 	writeFile(t, "pgschema.toml", `[cluster.roles.app_owner]
 [cluster.roles.app_runtime]
-members = ["app_login"]
+members = [`+member+`]
 
 [database]
 owner = "app_owner"
@@ -61,7 +71,6 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUB
 		db.requireNoChanges(t, "public")
 	}
 
-	membership := "GRANT app_runtime TO app_login;"
 	database := "ALTER DATABASE " + db.Name + " OWNER TO app_owner;"
 	defaults := "ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;"
 	schema := "ALTER SCHEMA public OWNER TO app_owner;"
@@ -72,6 +81,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUB
 	for _, drift := range []struct{ change, repair string }{
 		{"ALTER ROLE app_runtime LOGIN", "ALTER ROLE app_runtime WITH NOLOGIN;"},
 		{"REVOKE app_runtime FROM app_login", membership},
+		{"GRANT app_runtime TO app_login WITH ADMIN OPTION", repairAdmin},
 		{"ALTER DATABASE " + db.Name + " OWNER TO provider_admin", database},
 		{"ALTER SCHEMA public OWNER TO provider_admin", schema},
 		{"ALTER TABLE documents OWNER TO provider_admin", table},
@@ -82,14 +92,12 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUB
 		apply(drift.repair)
 	}
 
-	// Names alone describe membership. Keep the options of a usable grant.
-	db.Exec(t, "GRANT app_runtime TO app_login WITH ADMIN OPTION")
-	version, err := testutil.GetMajorVersion(db.Conn)
-	require.NoError(t, err)
 	if version >= 16 {
-		db.Exec(t, "GRANT app_runtime TO app_login WITH SET FALSE")
+		db.Exec(t, "GRANT app_runtime TO app_login WITH SET TRUE")
+		apply("GRANT app_runtime TO app_login WITH SET FALSE GRANTED BY " + db.User + ";")
+		db.Exec(t, "GRANT app_runtime TO app_login WITH INHERIT FALSE")
+		apply("GRANT app_runtime TO app_login WITH INHERIT TRUE GRANTED BY " + db.User + ";")
 	}
-	db.requireNoChanges(t, "public")
 	require.Equal(t, 1, db.Count(t, `SELECT count(*) FROM pg_auth_members a
 		JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member
 		WHERE r.rolname = 'provider_admin' AND m.rolname = 'app_login'

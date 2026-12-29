@@ -320,6 +320,8 @@ jq -r '.groups[]?.steps[] | [.type, .operation, .path] | @tsv' plan.json
 | `role.membership` | `drop` | `app_runtime.old_login` | Revoke `app_runtime` from `old_login` |
 | `role` | `drop` | `legacy_reader` | Drop the role |
 
+Changing [membership options](/cli/roles#membership-options) produces a `role.membership` step with operation `alter`, including when PostgreSQL 15 uses `REVOKE ADMIN OPTION FOR`. When a change both enables and disables options, pgschema enables access before schema work and disables options after dependent revokes. If either this ordering or multiple grantors require several steps, the additional steps have `continuation: true` and the summary counts the membership once.
+
 Use the [CI/CD example](#cicd-integration) to check these fields before deployment. Keep the complete JSON file for [`pgschema apply --plan plan.json`](/cli/apply#plan-mode-execute-pre-generated-plan).
 
 ### SQL Migration Script
@@ -379,7 +381,7 @@ pgschema apply \
 
 ### CI/CD Integration
 
-This GitHub Actions step fails the job for any `drop` operation, role attribute change, or ownership assignment. In particular, revoking a membership or a global default privilege counts as a `drop`. Transferring ownership of an existing table is an `alter`. The check reads every group, including steps after a concurrent index build.
+This GitHub Actions step fails the job for any `drop` operation, role attribute change, membership option change, or ownership assignment. In particular, revoking a membership or a global default privilege counts as a `drop`. Transferring ownership of an existing table is an `alter`. The check reads every group, including steps after a concurrent index build.
 
 Run this step after checkout with `pgschema` and `jq` installed. Set the four repository secrets to the connection details of the database to compare against.
 
@@ -401,7 +403,7 @@ Run this step after checkout with `pgschema` and `jq` installed. Set the four re
       end
       | [.[].steps[]
          | select(.operation == "drop"
-                  or (.type == "role" and .operation == "alter")
+                  or ((.type == "role" or .type == "role.membership") and .operation == "alter")
                   or (.type | endswith(".owner")))
          | {type, operation, path}]
       | if length == 0 then true

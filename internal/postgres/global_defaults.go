@@ -11,7 +11,7 @@ import (
 // ParseGlobalDefault reads one database-wide ALTER DEFAULT PRIVILEGES without
 // executing it. An implicit creator would depend on who applied the plan.
 func ParseGlobalDefault(sql string) (ir.GlobalDefaultRule, error) {
-	tokens, err := globalDefaultTokens(sql)
+	tokens, err := roleStatementTokens(sql, "ALTER DEFAULT PRIVILEGES")
 	if err != nil {
 		return ir.GlobalDefaultRule{}, err
 	}
@@ -93,11 +93,11 @@ func ParseGlobalDefault(sql string) (ir.GlobalDefaultRule, error) {
 	return rule, nil
 }
 
-type defaultTokens []sqlToken
+type roleTokens []sqlToken
 
 // Unlike maskNonCode, blank only comments. A string or dollar-quoted literal
 // anywhere in the rule is a syntax error, even between two valid tokens.
-func globalDefaultTokens(sql string) (defaultTokens, error) {
+func roleStatementTokens(sql, kind string) (roleTokens, error) {
 	sql += " " // a closed block comment ends before this byte
 	code := []byte(sql)
 	for i := 0; i < len(sql); {
@@ -107,10 +107,10 @@ func globalDefaultTokens(sql string) (defaultTokens, error) {
 		}
 		if next := skipStringOrComment(sql, i); next > i {
 			if sql[i] == '\'' {
-				return nil, fmt.Errorf("unexpected string literal in ALTER DEFAULT PRIVILEGES")
+				return nil, fmt.Errorf("unexpected string literal in %s", kind)
 			}
 			if sql[i] == '/' && next == len(sql) {
-				return nil, fmt.Errorf("unterminated comment in ALTER DEFAULT PRIVILEGES")
+				return nil, fmt.Errorf("unterminated comment in %s", kind)
 			}
 			copy(code[i:next], blankKeepingNewlines(sql[i:next]))
 			i = next
@@ -121,7 +121,7 @@ func globalDefaultTokens(sql string) (defaultTokens, error) {
 	return tokenize(string(code)), nil
 }
 
-func (p *defaultTokens) take(words ...string) bool {
+func (p *roleTokens) take(words ...string) bool {
 	if len(*p) < len(words) {
 		return false
 	}
@@ -134,7 +134,7 @@ func (p *defaultTokens) take(words ...string) bool {
 	return true
 }
 
-func (p *defaultTokens) roles(grantees bool) ([]string, error) {
+func (p *roleTokens) roles(grantees bool) ([]string, error) {
 	var names []string
 	for {
 		if grantees {

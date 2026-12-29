@@ -3,6 +3,7 @@ package ir
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -42,7 +43,63 @@ type RoleConfig struct {
 	BypassRLS       *bool  `toml:"bypassrls,omitempty"`
 	ConnectionLimit *int   `toml:"connection_limit,omitempty"`
 	// Members is the complete set of direct members. Omitted means empty.
-	Members []string `toml:"members,omitempty"`
+	Members []MembershipConfig `toml:"members,omitempty"`
+}
+
+// MembershipConfig names a direct member. A nil option leaves the value
+// unchanged on an existing grant and uses PostgreSQL's default on a new one.
+type MembershipConfig struct {
+	Role    string `toml:"role"`
+	Admin   *bool  `toml:"admin,omitempty"`
+	Inherit *bool  `toml:"inherit,omitempty"`
+	Set     *bool  `toml:"set,omitempty"`
+}
+
+// UnmarshalTOML accepts a role name or an inline table in the same list.
+// The TOML decoder marks all keys consumed by this method as decoded, so
+// we must reject unknown keys here as well.
+func (m *MembershipConfig) UnmarshalTOML(value any) error {
+	if role, ok := value.(string); ok {
+		*m = MembershipConfig{Role: role}
+		return nil
+	}
+	table, ok := value.(map[string]any)
+	if !ok {
+		return fmt.Errorf("each member must be a role name or a table with a role key")
+	}
+	role, ok := table["role"].(string)
+	if !ok {
+		return fmt.Errorf("each member table must include a string role key")
+	}
+	*m = MembershipConfig{Role: role}
+	for _, key := range slices.Sorted(maps.Keys(table)) {
+		var option **bool
+		switch key {
+		case "role":
+			continue
+		case "admin":
+			option = &m.Admin
+		case "inherit":
+			option = &m.Inherit
+		case "set":
+			option = &m.Set
+		default:
+			return fmt.Errorf("unknown key %q for member %q", key, role)
+		}
+		flag, ok := table[key].(bool)
+		if !ok {
+			return fmt.Errorf("%s for member %q must be a boolean", key, role)
+		}
+		*option = &flag
+	}
+	return nil
+}
+
+func (m MembershipConfig) sameOptions(other MembershipConfig) bool {
+	equal := func(a, b *bool) bool {
+		return a == b || (a != nil && b != nil && *a == *b)
+	}
+	return equal(m.Admin, other.Admin) && equal(m.Inherit, other.Inherit) && equal(m.Set, other.Set)
 }
 
 // Absent reports whether the section retires the role.
@@ -100,13 +157,34 @@ func (cluster *ClusterConfig) Retires(name string) bool {
 func (cluster *ClusterConfig) Memberships() []RoleMembershipPair {
 	var pairs []RoleMembershipPair
 	for _, name := range cluster.RoleNames() {
-		members := slices.Clone(cluster.Roles[name].Members)
+		entries := cluster.Roles[name].Members
+		members := make([]string, len(entries))
+		for i, member := range entries {
+			members[i] = member.Role
+		}
 		slices.Sort(members)
 		for _, member := range slices.Compact(members) {
 			pairs = append(pairs, RoleMembershipPair{Role: name, Member: member})
 		}
 	}
 	return pairs
+}
+
+// MembershipOptions returns only the memberships with explicit options.
+// Memberships supplies the sorted pairs for both forms of declaration.
+func (cluster *ClusterConfig) MembershipOptions() map[RoleMembershipPair]MembershipConfig {
+	if cluster == nil {
+		return nil
+	}
+	options := make(map[RoleMembershipPair]MembershipConfig)
+	for role, config := range cluster.Roles {
+		for _, member := range config.Members {
+			if member.Admin != nil || member.Inherit != nil || member.Set != nil {
+				options[RoleMembershipPair{Role: role, Member: member.Role}] = member
+			}
+		}
+	}
+	return options
 }
 
 // ReferencedRoles returns every role the config names, managed or not, sorted.
@@ -149,7 +227,9 @@ func (cluster *ClusterConfig) Validate() error {
 		if role.ConnectionLimit != nil && (*role.ConnectionLimit < -1 || *role.ConnectionLimit > math.MaxInt32) {
 			return fmt.Errorf("%s: connection_limit is %d, want -1 (no limit) or 0 to %d", section, *role.ConnectionLimit, math.MaxInt32)
 		}
-		for _, member := range role.Members {
+		seen := make(map[string]MembershipConfig)
+		for _, entry := range role.Members {
+			member := entry.Role
 			switch {
 			case strings.TrimSpace(member) == "":
 				return fmt.Errorf("%s: members has an empty role name", section)
@@ -160,6 +240,10 @@ func (cluster *ClusterConfig) Validate() error {
 			case cluster.Retires(member):
 				return fmt.Errorf("%s: members names %s, which cluster.roles.%s declares absent", section, member, member)
 			}
+			if previous, exists := seen[member]; exists && !previous.sameOptions(entry) {
+				return fmt.Errorf("%s: conflicting membership options for %q", section, member)
+			}
+			seen[member] = entry
 		}
 	}
 	return validateMemberships(cluster.Memberships())
@@ -235,8 +319,9 @@ type Cluster struct {
 	Existing map[string]bool `json:"-"`
 	// SET ROLE can make CurrentUser differ from SessionUser. Neither is
 	// fingerprinted because another role may apply the plan.
-	CurrentUser string `json:"-"`
-	SessionUser string `json:"-"`
+	CurrentUser          string `json:"-"`
+	CurrentUserSuperuser bool   `json:"-"`
+	SessionUser          string `json:"-"`
 	// BootstrapSuperuser is the role the cluster was initialized with.
 	BootstrapSuperuser string `json:"-"`
 	// MultipleGrantors is true on PostgreSQL 16+, where each grantor
@@ -318,8 +403,11 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 
 	if err := i.db.QueryRowContext(ctx, `
 		SELECT current_user, session_user, COALESCE((SELECT rolname FROM pg_catalog.pg_roles WHERE oid = 10), ''),
-		       current_setting('max_identifier_length')::int, current_setting('server_version_num')::int >= 160000`,
-	).Scan(&cluster.CurrentUser, &cluster.SessionUser, &cluster.BootstrapSuperuser, &cluster.MaxNameLength, &cluster.MultipleGrantors); err != nil {
+		       current_setting('max_identifier_length')::int, current_setting('server_version_num')::int >= 160000,
+		       rolsuper
+		FROM pg_catalog.pg_roles WHERE rolname = current_user`,
+	).Scan(&cluster.CurrentUser, &cluster.SessionUser, &cluster.BootstrapSuperuser,
+		&cluster.MaxNameLength, &cluster.MultipleGrantors, &cluster.CurrentUserSuperuser); err != nil {
 		return fmt.Errorf("failed to read the connected role: %w", err)
 	}
 
