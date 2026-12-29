@@ -212,7 +212,7 @@ ALTER TABLE t OWNER TO ocl_user;`)
 	}
 	check := func(user, password string, steps ...plan.Step) error {
 		return checkRolePermissions(&plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}},
-			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password}, &util.Config{})
+			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password}, &util.Config{Cluster: declaredRoles(steps)})
 	}
 	limited := func(steps ...plan.Step) error { return check("ocl_user", "pw", steps...) }
 	change := plan.Step{Type: "table.owner", Operation: "alter", Path: "public.t", SQL: "ALTER TABLE t OWNER TO ocl_owner;"}
@@ -248,15 +248,17 @@ ALTER TABLE t OWNER TO ocl_user;`)
 		require.ErrorContains(t, limited(unrelated, change), "cannot SET ROLE to ocl_owner")
 	}
 	require.NoError(t, limited(otherGrant, grantOther, change))
-	require.ErrorContains(t, limited(otherGrant, grantOther, revoke, change), "cannot SET ROLE to ocl_owner")
-	require.NoError(t, limited(otherGrant, grantOther, change, revoke))
 	db.Exec(t, "GRANT ocl_owner TO ocl_other")
 	require.NoError(t, limited(grantOther, change), "follow existing grants above the planned one")
 	db.Exec(t, "REVOKE ocl_owner FROM ocl_other")
+	// Use an existing grant for the revoke. A single member list cannot
+	// request both a grant and a revoke of the same membership.
+	db.Exec(t, "SET ROLE ocl_user; GRANT ocl_other TO ocl_user; RESET ROLE")
+	require.ErrorContains(t, limited(otherGrant, revoke, change), "cannot SET ROLE to ocl_owner")
+	require.NoError(t, limited(otherGrant, change, revoke))
 	if version >= 16 {
+		db.Exec(t, "SET ROLE ocl_user; REVOKE ocl_other FROM ocl_user; RESET ROLE")
 		db.Exec(t, "GRANT ocl_other TO ocl_user WITH SET TRUE")
-	} else {
-		db.Exec(t, "GRANT ocl_other TO ocl_user")
 	}
 	require.NoError(t, limited(otherGrant, change), "an indirect grant can help")
 

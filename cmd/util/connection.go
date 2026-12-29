@@ -223,6 +223,7 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 		inspector.SetManagedSchema(managedSchema)
 	}
 	if target {
+		inspector.ObserveObjectDefaults = true
 		inspector.SetInspectOwners(project.SchemaOwner() != "")
 		inspector.SetInspectDatabaseOwner(project.DatabaseOwner() != "")
 		inspector.SetManagedCluster(project.Cluster)

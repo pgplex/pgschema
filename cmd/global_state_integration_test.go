@@ -191,40 +191,60 @@ CREATE INDEX search_by_label ON documents (label);`)
 	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname='retire.me'"))
 }
 
-// An external administrator of a managed role can also be its grantor.
-// Keep the administrator while reconciling ordinary members.
+// A missing role contributes no row to the catalog fingerprint. Removing
+// its section must still prevent a saved plan creating it, even as superuser.
+func TestClusterRoles_RemovedBeforeCreate(t *testing.T) {
+	db := newTargetDB(t)
+	writeFile(t, "schema.sql", "")
+	const keep = "[cluster.roles.keep_me]\n"
+	writeFile(t, "pgschema.toml", keep+`[cluster.roles."removed.login"]
+login = true`)
+	saved := reload(t, db.plan(t, "public"))
+	require.Contains(t, sqlOf(saved), `CREATE ROLE "removed.login" WITH LOGIN;`)
+	writeFile(t, "pgschema.toml", keep)
+	fresh := db.plan(t, "public")
+	require.Equal(t, saved.SourceFingerprint, fresh.SourceFingerprint)
+	require.Equal(t, "CREATE ROLE keep_me;", strings.TrimSpace(sqlOf(fresh)))
+	err := db.tryApply("public", saved)
+	require.ErrorContains(t, err, `"removed.login" outside the configured`)
+	require.ErrorContains(t, err, "Regenerate the plan")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname IN ('keep_me', 'removed.login')"))
+	db.apply(t, "public", fresh)
+	db.requireNoChanges(t, "public")
+}
+
+// Removing an external administrator revokes the membership, not the login.
+// A saved revoke must still match the current managed member list.
 func TestClusterRoles_ExternalAdministrator(t *testing.T) {
 	db := newTargetDB(t)
-	db.Exec(t, `CREATE ROLE ext_runtime;
-CREATE ROLE "provider.admin";
-CREATE ROLE ext_login;
-CREATE ROLE ext_old;
-GRANT ext_runtime TO "provider.admin" WITH ADMIN OPTION;
-GRANT ext_runtime TO ext_old;`)
-	writeFile(t, "pgschema.toml", `[cluster.roles.ext_runtime]
-members = ["ext_login"]`)
+	db.Exec(t, `CREATE ROLE "external.admin" LOGIN;`)
 	writeFile(t, "schema.sql", "")
-	saved := reload(t, db.plan(t, "public"))
-	require.NotContains(t, sqlOf(saved), "provider.admin")
-	require.Contains(t, sqlOf(saved), "REVOKE ext_runtime FROM ext_old")
+	const team = "[cluster.roles.ext_runtime]\n"
+	const listed = team + `members = [{role = "external.admin", admin = true}]`
+	writeFile(t, "pgschema.toml", listed)
+	add := reload(t, db.plan(t, "public"))
+	writeFile(t, "pgschema.toml", team)
+	require.ErrorContains(t, db.tryApply("public", add), "configured members")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'ext_runtime'"))
+	writeFile(t, "pgschema.toml", listed)
+	db.apply(t, "public", add)
+	db.requireNoChanges(t, "public")
+	const grants = `SELECT count(*) FROM pg_auth_members
+		WHERE roleid='ext_runtime'::regrole AND member='"external.admin"'::regrole`
+	require.Equal(t, 1, db.Count(t, grants+" AND admin_option"))
 
-	// An older saved plan can have the same fingerprint and still revoke
-	// the administrator. Reject it even when applying as a superuser.
-	old := reload(t, saved)
-	for _, group := range old.Groups {
-		for i, step := range group.Steps {
-			if step.Path == "ext_runtime.ext_old" {
-				group.Steps[i].Path = `ext_runtime."provider.admin"`
-				group.Steps[i].SQL = strings.Replace(step.SQL, "ext_old", `"provider.admin"`, 1)
-			}
-		}
-	}
-	require.ErrorContains(t, db.tryApply("public", old), "protected administrator")
-	old.SourceFingerprint = nil
-	require.ErrorContains(t, db.tryApply("public", old), "protected administrator")
+	writeFile(t, "pgschema.toml", team+"members = []")
+	saved := reload(t, db.plan(t, "public"))
+	require.Contains(t, sqlOf(saved), `REVOKE ext_runtime FROM "external.admin"`)
+	writeFile(t, "pgschema.toml", team+`members = ["external.admin"]`)
+	require.ErrorContains(t, db.tryApply("public", saved), "configured members")
+	require.Equal(t, 1, db.Count(t, grants+" AND admin_option"))
+	db.requireNoChanges(t, "public")
+
+	writeFile(t, "pgschema.toml", team)
 	db.apply(t, "public", saved)
-	require.Equal(t, 1, db.Count(t, `SELECT count(*) FROM pg_auth_members
-		WHERE roleid='ext_runtime'::regrole AND member='"provider.admin"'::regrole AND admin_option`))
+	require.Zero(t, db.Count(t, grants))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'external.admin' AND rolcanlogin"))
 	db.requireNoChanges(t, "public")
 }
 

@@ -181,26 +181,22 @@ connection_limit = 3
 	cradmin.apply(t, "public", cradmin.plan(t, "public"))
 	cradmin.requireNoChanges(t, "public")
 
-	// A membership that exists but lets the member do nothing with the role
-	// is reported with the statement that repairs it. Before PostgreSQL 16
-	// a membership has no such options.
+	// A bare name preserves even a grant with neither INHERIT nor SET.
 	if majorVersion >= 16 {
 		exec("CREATE ROLE role_it_team")
 		exec("CREATE ROLE role_it_bob")
 		exec("GRANT role_it_team TO role_it_bob WITH INHERIT FALSE, SET FALSE")
 		writeFile(t, "pgschema.toml", "[cluster.roles.role_it_team]\nmembers = [\"role_it_bob\"]\n")
-		_, err = db.tryPlan("public")
-		require.ErrorContains(t, err, "GRANT role_it_team TO role_it_bob WITH INHERIT TRUE, SET TRUE;")
+		db.requireNoChanges(t, "public")
 
-		// So is the row a role's creator gets, which carries ADMIN alone.
+		// The creator's automatic ADMIN grant also counts.
 		asCreator, err := util.Connect(cradmin.connection())
 		require.NoError(t, err)
 		_, err = asCreator.Exec("CREATE ROLE role_it_made")
 		require.NoError(t, err)
 		require.NoError(t, asCreator.Close())
 		writeFile(t, "pgschema.toml", "[cluster.roles.role_it_made]\nmembers = [\"role_it_cradmin\"]\n")
-		_, err = db.tryPlan("public")
-		require.ErrorContains(t, err, "GRANT role_it_made TO role_it_cradmin WITH INHERIT TRUE, SET TRUE;")
+		db.requireNoChanges(t, "public")
 	}
 }
 
@@ -531,17 +527,11 @@ members = ["exact.login"]
 	writeFile(t, "pgschema.toml", `[cluster.roles."exact.admin"]
 [cluster.roles.exact_shared]
 members = []`)
-	// An external administrator is retained even when omitted. Revoking
-	// its grantor would invalidate that protected grant as well.
+	// Unlisted administrators lose membership too. Revoke a dependent
+	// grant before revoking its grantor, without touching creator ADMIN.
 	db.Exec(t, `SET ROLE "exact.admin";
 		GRANT exact_shared TO "exact.login" WITH ADMIN OPTION;
 		RESET ROLE;`)
-	_, err = db.tryPlan("public")
-	require.ErrorContains(t, err, `cannot revoke exact_shared from "exact.admin": the grant to "exact.login" depends`)
-	db.Exec(t, `SET ROLE "exact.admin";
-		REVOKE ADMIN OPTION FOR exact_shared FROM "exact.login";
-		RESET ROLE;`)
-
 	saved := reload(t, db.plan(t, "public"))
 	require.Contains(t, saved.HumanColored(false), "memberships: 3 to drop")
 	require.Contains(t, sqlOf(saved), `REVOKE exact_shared FROM "exact.login" GRANTED BY "exact.admin";`)

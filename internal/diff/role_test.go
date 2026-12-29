@@ -90,10 +90,9 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 	}
 	long := strings.Repeat("a", 64)
 	tests := []struct {
-		name        string
-		roles       map[string]ir.RoleConfig
-		memberships []*ir.RoleMembership
-		want        string
+		name  string
+		roles map[string]ir.RoleConfig
+		want  string
 	}{
 		{
 			name:  "the bootstrap superuser",
@@ -125,17 +124,10 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 			roles: map[string]ir.RoleConfig{"team": {Members: []ir.MembershipConfig{{Role: "nobody"}}}},
 			want:  "role nobody is named in a membership",
 		},
-		{
-			name:        "a membership with neither INHERIT nor SET",
-			roles:       map[string]ir.RoleConfig{"team": {Members: []ir.MembershipConfig{{Role: "bob"}}}},
-			memberships: []*ir.RoleMembership{{Role: "team", Member: "bob", Grantor: "postgres", Admin: true}},
-			want:        "granted by postgres, but without INHERIT or SET, so bob cannot use the role",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			current := target()
-			current.Memberships = tt.memberships
 			first, last, err := GenerateClusterMigration(&ir.ClusterConfig{Roles: tt.roles}, current)
 			if err == nil {
 				t.Fatalf("want an error, got %v and %v", roleTestSQL(first), roleTestSQL(last))
@@ -159,11 +151,10 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 		t.Errorf("got %v, want the membership alone", got)
 	}
 
-	// One usable row is enough, whatever the others are.
+	// An ADMIN-only grant satisfies a name-only membership.
 	current := target()
 	current.Memberships = []*ir.RoleMembership{
 		{Role: "team", Member: "bob", Grantor: "postgres", Admin: true},
-		{Role: "team", Member: "bob", Grantor: "deployer", Set: true},
 	}
 	first, _, err = GenerateClusterMigration(&ir.ClusterConfig{Roles: map[string]ir.RoleConfig{"team": {Members: []ir.MembershipConfig{{Role: "bob"}}}}}, current)
 	if err != nil || len(first) != 0 {

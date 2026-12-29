@@ -96,6 +96,8 @@ type Inspector struct {
 	// SetInspectDatabaseOwner).
 	inspectDatabaseOwner     bool
 	defaultPrivilegeCreators []string
+	// Observe object owners' defaults only on the target, never on dump or the plan database.
+	ObserveObjectDefaults bool
 	// clusterConfig is the [cluster] table whose roles and memberships are
 	// read; nil reads none (see SetManagedCluster).
 	clusterConfig *ClusterConfig
@@ -306,8 +308,8 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 		}
 	}
 
-	if i.inspectDatabaseOwner || len(i.defaultPrivilegeCreators) > 0 {
-		if err := traced(ctx, "database", func(ctx context.Context) error { return i.buildDatabase(ctx, schema) }); err != nil {
+	if i.inspectDatabaseOwner || len(i.defaultPrivilegeCreators) > 0 || i.ObserveObjectDefaults {
+		if err := traced(ctx, "database", func(ctx context.Context) error { return i.buildDatabase(ctx, schema, targetSchema) }); err != nil {
 			return nil, err
 		}
 	}
@@ -2998,7 +3000,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 			WithGrantOption: isGrantable,
 		}
 
-		if len(i.defaultPrivilegeCreators) > 0 {
+		if i.ObserveObjectDefaults || len(i.defaultPrivilegeCreators) > 0 {
 			key.Owner = owner
 		}
 		grouped[key] = append(grouped[key], privilegeType)
@@ -3106,6 +3108,9 @@ func (i *Inspector) buildRevokedDefaultPrivileges(ctx context.Context, targetSch
 			ObjectType: objType,
 			ObjectName: objectName,
 			Privileges: privs,
+		}
+		if i.ObserveObjectDefaults {
+			r.Owner = row.Owner.String
 		}
 		revoked = append(revoked, r)
 	}

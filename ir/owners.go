@@ -21,8 +21,17 @@ func (i *Inspector) SetInspectDatabaseOwner(inspect bool) {
 }
 
 // buildDatabase reads the database the session is connected to.
-func (i *Inspector) buildDatabase(ctx context.Context, schema *IR) error {
+func (i *Inspector) buildDatabase(ctx context.Context, schema *IR, targetSchema string) error {
 	database := &Database{}
+	if i.ObserveObjectDefaults || len(i.defaultPrivilegeCreators) > 0 {
+		objects, _ := schema.GetSchema(targetSchema)
+		if err := i.buildGlobalDefaults(ctx, database, objects); err != nil {
+			return fmt.Errorf("failed to read database default privileges: %w", err)
+		}
+	}
+	if !i.inspectDatabaseOwner && database.DefaultPrivileges == nil {
+		return nil
+	}
 	if err := i.db.QueryRowContext(ctx, `
 		SELECT datname, pg_catalog.pg_get_userbyid(datdba)
 		FROM pg_catalog.pg_database
@@ -31,11 +40,6 @@ func (i *Inspector) buildDatabase(ctx context.Context, schema *IR) error {
 	}
 	if !i.inspectDatabaseOwner {
 		database.Owner = ""
-	}
-	if len(i.defaultPrivilegeCreators) > 0 {
-		if err := i.buildGlobalDefaults(ctx, database); err != nil {
-			return fmt.Errorf("failed to read database default privileges: %w", err)
-		}
 	}
 	schema.Database = database
 	return nil

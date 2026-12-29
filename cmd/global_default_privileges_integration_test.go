@@ -379,3 +379,99 @@ default_privileges = ["defaults_owner"]`)
 	deploy.apply(t, "public", saved)
 	deploy.requireNoChanges(t, "public")
 }
+
+// Stopping management must not turn an inherited restriction into a public
+// grant, or revoke a reader's access. The objects remain in schema.sql.
+func TestGlobalDefaultPrivilegesOptOut(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE opt_reader; CREATE ROLE other_creator")
+	objects := `CREATE TABLE opt_item(id integer);
+CREATE FUNCTION opt_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+CREATE TYPE opt_color AS ENUM ('green');
+`
+	rules := `ALTER DEFAULT PRIVILEGES FOR ROLE ` + db.User + ` REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE ` + db.User + ` REVOKE USAGE ON TYPES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE ` + db.User + ` GRANT SELECT ON TABLES TO opt_reader;`
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["`+db.User+`"]`)
+	writeFile(t, "schema.sql", objects+rules)
+	db.apply(t, "public", reload(t, db.plan(t, "public")))
+	db.requireNoChanges(t, "public")
+	writeFile(t, "pgschema.toml", "")
+	db.requireNoChanges(t, "public")
+	writeFile(t, "schema.sql", objects)
+	db.requireNoChanges(t, "public")
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["other_creator"]`)
+	db.requireNoChanges(t, "public")
+	dump, err := db.cli(t, "dump")
+	require.NoError(t, err)
+	require.NotContains(t, dump, "ALTER DEFAULT PRIVILEGES")
+	// An explicit change to an existing object still wins. A separate
+	// privilege on that same table must still be reconciled.
+	db.Exec(t, "GRANT UPDATE ON opt_item TO opt_reader")
+	require.Equal(t, "REVOKE UPDATE ON TABLE opt_item FROM opt_reader;", strings.TrimSpace(sqlOf(db.plan(t, "public"))))
+	writeFile(t, "schema.sql", objects+`GRANT EXECUTE ON FUNCTION opt_fn() TO PUBLIC;
+GRANT USAGE ON TYPE opt_color TO PUBLIC;
+REVOKE SELECT ON opt_item FROM opt_reader;`)
+	p := reload(t, db.plan(t, "public"))
+	require.NotContains(t, sqlOf(p), "ALTER DEFAULT PRIVILEGES")
+	db.apply(t, "public", p)
+	db.requireNoChanges(t, "public")
+	require.Equal(t, 1, db.Count(t, "SELECT has_function_privilege('opt_reader','opt_fn()','EXECUTE')::int"))
+	require.Equal(t, 1, db.Count(t, "SELECT has_type_privilege('opt_reader','opt_color','USAGE')::int"))
+	require.Zero(t, db.Count(t, "SELECT has_table_privilege('opt_reader','opt_item','SELECT')::int"))
+}
+
+// The same ACL can be implicit for one owner and ordinary drift for another.
+func TestGlobalDefaultPrivilegesObservedOwners(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `CREATE ROLE observed_owner;
+CREATE ROLE observed_reader;
+GRANT CREATE ON SCHEMA public TO observed_owner;
+ALTER DEFAULT PRIVILEGES FOR ROLE observed_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE observed_owner GRANT SELECT ON TABLES TO observed_reader;
+SET ROLE observed_owner;
+CREATE FUNCTION private_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+CREATE TABLE private_item(id integer);
+RESET ROLE;
+CREATE FUNCTION ordinary_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+CREATE TABLE ordinary_item(id integer);
+REVOKE EXECUTE ON FUNCTION ordinary_fn() FROM PUBLIC;
+GRANT SELECT ON ordinary_item TO observed_reader;`)
+	writeFile(t, "schema.sql", `CREATE FUNCTION private_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+CREATE TABLE private_item(id integer);
+CREATE FUNCTION ordinary_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+CREATE TABLE ordinary_item(id integer);`)
+	p := reload(t, db.plan(t, "public"))
+	require.Contains(t, sqlOf(p), "GRANT EXECUTE ON FUNCTION ordinary_fn() TO PUBLIC;")
+	require.Contains(t, sqlOf(p), "REVOKE SELECT ON TABLE ordinary_item FROM observed_reader;")
+	require.NotContains(t, sqlOf(p), "private_")
+	require.NotContains(t, sqlOf(p), "ALTER DEFAULT PRIVILEGES")
+	db.apply(t, "public", p)
+	db.requireNoChanges(t, "public")
+}
+
+func TestGlobalDefaultPrivilegesOptOutAfterTransfer(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `CREATE ROLE original_creator;
+CREATE ROLE final_owner;
+GRANT CREATE ON SCHEMA public TO original_creator;
+ALTER DEFAULT PRIVILEGES FOR ROLE original_creator REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+SET ROLE original_creator;
+CREATE FUNCTION transferred_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+RESET ROLE;
+ALTER FUNCTION transferred_fn() OWNER TO final_owner;
+ALTER SCHEMA public OWNER TO final_owner;`)
+	const objects = "CREATE FUNCTION transferred_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1';"
+	const owner = "[schema]\nowner = 'final_owner'\n"
+	writeFile(t, "pgschema.toml", owner+"[database]\ndefault_privileges = ['original_creator']")
+	writeFile(t, "schema.sql", objects+"\nALTER DEFAULT PRIVILEGES FOR ROLE original_creator REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;")
+	db.requireNoChanges(t, "public")
+	// The current login is neither the creator nor the new owner.
+	writeFile(t, "pgschema.toml", owner)
+	writeFile(t, "schema.sql", objects)
+	db.requireNoChanges(t, "public")
+	writeFile(t, "schema.sql", objects+"\nGRANT EXECUTE ON FUNCTION transferred_fn() TO PUBLIC;")
+	require.Equal(t, "GRANT EXECUTE ON FUNCTION transferred_fn() TO PUBLIC;", strings.TrimSpace(sqlOf(db.plan(t, "public"))))
+}
