@@ -29,6 +29,7 @@ members = ["option_plain", {role = "member.one", `+options+`}]`)
 		grant = `GRANT "option.team" TO "member.one" WITH ADMIN TRUE;`
 	}
 	require.Equal(t, grant, strings.TrimSpace(sqlOf(create)))
+	require.Contains(t, create.HumanColored(false), "  + member.one in option.team (ADMIN TRUE)\n")
 	db.apply(t, "public", create)
 	db.requireNoChanges(t, "public")
 
@@ -39,6 +40,7 @@ members = ["option_plain", {role = "member.one", `+options+`}]`)
 	step := saved.Groups[0].Steps[0]
 	require.Equal(t, "role.membership", step.Type)
 	require.Equal(t, "alter", step.Operation)
+	require.Contains(t, saved.HumanColored(false), "  ~ member.one in option.team (ADMIN FALSE)\n")
 	require.Equal(t, `"option.team"."member.one"`, step.Path)
 	require.Contains(t, saved.HumanColored(false), "memberships: 1 to modify")
 	// The saved plan still matches the catalog, but the project no longer
@@ -197,6 +199,7 @@ default_privileges = ["mixed_team"]`)
 	require.Equal(t, "REVOKE mixed_team FROM mixed_old GRANTED BY mixed_deploy;", steps[2].SQL)
 	require.Equal(t, "GRANT mixed_team TO mixed_deploy WITH ADMIN FALSE GRANTED BY mixed_issuer;", steps[3].SQL)
 	require.True(t, steps[3].Continuation)
+	require.Contains(t, saved.HumanColored(false), "  ~ mixed_deploy in mixed_team (ADMIN FALSE, INHERIT TRUE)\n")
 	deploy.apply(t, "public", saved)
 	deploy.requireNoChanges(t, "public")
 }

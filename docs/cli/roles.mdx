@@ -128,7 +128,7 @@ Summary by type:
   privileges: 1 to add
 
 Roles:
-  + app_reporting
+  + app_reporting (LOGIN)
   + app_runtime
 
 Memberships:
@@ -153,7 +153,17 @@ CREATE TABLE IF NOT EXISTS item (
 GRANT SELECT ON TABLE item TO app_runtime;
 ```
 
-A role whose attributes differ from the target gets one `ALTER ROLE` with only the differing options.
+The `plan` and `apply` summaries show the role flags and membership options that the SQL changes. For example, this plan creates a login that can bypass row-level security and lets `job_login` grant membership in that role to others.
+
+```text
+Roles:
+  + reporting (LOGIN, BYPASSRLS)
+
+Memberships:
+  + job_login in reporting (ADMIN TRUE)
+```
+
+An `ALTER ROLE` lists only the flags it changes, such as `NOLOGIN` or `NOCREATEROLE`. A membership change such as `ADMIN FALSE, SET TRUE` appears once even when it takes several statements. Review the SQL for connection limits, grantors and execution order. See the [CI/CD example](/cli/plan#cicd-integration) to flag these changes before deployment.
 
 ## Dropping a Role
 

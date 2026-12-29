@@ -94,6 +94,67 @@ func assertLines(t *testing.T, got, want []string) {
 	}
 }
 
+func TestListing_RoleFlags(t *testing.T) {
+	p := &Plan{Groups: []ExecutionGroup{{Steps: []Step{
+		{Type: "role", Operation: "create", Path: "reporting", SQL: "CREATE ROLE reporting WITH LOGIN BYPASSRLS;"},
+		{Type: "role", Operation: "alter", Path: "operator", SQL: "ALTER ROLE operator WITH SUPERUSER CREATEDB CREATEROLE INHERIT LOGIN REPLICATION BYPASSRLS;"},
+		{Type: "role", Operation: "alter", Path: "retired", SQL: "ALTER ROLE retired WITH NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOLOGIN NOREPLICATION NOBYPASSRLS;"},
+		{Type: "role", Operation: "create", Path: "plain", SQL: "CREATE ROLE plain;"},
+		{Type: "role", Operation: "create", Path: `"user.SUPERUSER"`, SQL: `CREATE ROLE "user.SUPERUSER" /* LOGIN */ WITH CONNECTION LIMIT 5 PASSWORD 'BYPASSRLS';`},
+	}}}}
+	assertLines(t, listingOf(t, humanBothWays(t, p), "Roles:"), []string{
+		"  ~ operator (SUPERUSER, CREATEDB, CREATEROLE, INHERIT, LOGIN, REPLICATION, BYPASSRLS)",
+		"  + plain",
+		"  + reporting (LOGIN, BYPASSRLS)",
+		"  ~ retired (NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOLOGIN, NOREPLICATION, NOBYPASSRLS)",
+		"  + user.SUPERUSER",
+	})
+}
+
+func TestListing_SeparateRoleChanges(t *testing.T) {
+	// An edited plan may contain two independent changes to the same role.
+	p := &Plan{Groups: []ExecutionGroup{{Steps: []Step{
+		{Type: "role", Operation: "alter", Path: "deploy", SQL: "ALTER ROLE deploy SUPERUSER;"},
+		{Type: "role", Operation: "alter", Path: "deploy", SQL: "ALTER ROLE deploy NOSUPERUSER;"},
+	}}}}
+	assertLines(t, listingOf(t, humanBothWays(t, p), "Roles:"), []string{
+		"  ~ deploy (SUPERUSER)",
+		"  ~ deploy (NOSUPERUSER)",
+	})
+}
+
+func TestListing_MembershipOptions(t *testing.T) {
+	p := &Plan{Groups: []ExecutionGroup{{Steps: []Step{
+		{Type: "role.membership", Operation: "create", Path: "reporting.job", SQL: "GRANT reporting TO job WITH ADMIN TRUE;"},
+		{Type: "role.membership", Operation: "create", Path: `reporting."job.admin"`, SQL: `GRANT reporting TO "job.admin" /* WITH ADMIN TRUE */;`},
+		{Type: "role.membership", Operation: "alter", Path: "team.job", SQL: "GRANT team TO job WITH INHERIT TRUE GRANTED BY alice;"},
+	}}, {Steps: []Step{
+		// Two grantors supply SET. Both reductions belong to the earlier change.
+		{Type: "role.membership", Operation: "alter", Path: "team.job", Continuation: true, SQL: "GRANT team TO job WITH ADMIN FALSE, SET FALSE GRANTED BY alice;"},
+		{Type: "role.membership", Operation: "alter", Path: "team.job", Continuation: true, SQL: "GRANT team TO job WITH SET FALSE GRANTED BY bob;"},
+	}}}}
+	human := humanBothWays(t, p)
+	assertLines(t, listingOf(t, human, "Memberships:"), []string{
+		"  + job in reporting (ADMIN TRUE)",
+		"  + job.admin in reporting",
+		"  ~ job in team (ADMIN FALSE, INHERIT TRUE, SET FALSE)",
+	})
+	if !strings.Contains(human, "  memberships: 2 to add, 1 to modify\n") {
+		t.Errorf("expected one membership modification across groups, got:\n%s", human)
+	}
+}
+
+func TestListing_MembershipAdminPostgres15(t *testing.T) {
+	p := &Plan{Groups: []ExecutionGroup{{Steps: []Step{
+		{Type: "role.membership", Operation: "alter", Path: "team.alice", SQL: "GRANT team TO alice WITH ADMIN OPTION;"},
+		{Type: "role.membership", Operation: "alter", Path: "team.bob", SQL: "REVOKE ADMIN OPTION FOR team FROM bob;"},
+	}}}}
+	assertLines(t, listingOf(t, humanBothWays(t, p), "Memberships:"), []string{
+		"  ~ alice in team (ADMIN TRUE)",
+		"  ~ bob in team (ADMIN FALSE)",
+	})
+}
+
 func TestListing_TableNameWithDot(t *testing.T) {
 	oldIR := parseSQL(t, `CREATE TABLE "a.b" (id integer);`)
 	newIR := parseSQL(t, `
