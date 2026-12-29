@@ -67,6 +67,7 @@ const (
 	DiffTypeRoleMembership
 	// Database-level state, from the [database] table (see database.go)
 	DiffTypeDatabaseOwner
+	DiffTypeGlobalDefaultPrivilege
 )
 
 // String returns the string representation of DiffType
@@ -166,6 +167,8 @@ func (d DiffType) String() string {
 		return "role"
 	case DiffTypeRoleMembership:
 		return "role.membership"
+	case DiffTypeGlobalDefaultPrivilege:
+		return "global_default_privilege"
 	case DiffTypeDatabaseOwner:
 		return "database.owner"
 	default:
@@ -280,6 +283,8 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeRole
 	case "role.membership":
 		*d = DiffTypeRoleMembership
+	case "global_default_privilege":
+		*d = DiffTypeGlobalDefaultPrivilege
 	case "database.owner":
 		*d = DiffTypeDatabaseOwner
 	default:
@@ -767,6 +772,9 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 	}
 	// Object grants are explicit in a dump. Restoring defaults earlier would
 	// grant access that individual objects may have revoked (issue #728).
+	if schema.Database != nil && schema.Database.DefaultPrivileges != nil {
+		defaults = append(defaults, GlobalDefaultSteps(nil, schema.Database.DefaultPrivileges)...)
+	}
 	return append(objects, defaults...), nil
 }
 
@@ -1827,13 +1835,15 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	// Build index by GetObjectKey() to find matching privileges for modification detection
 	oldPrivsByObjectKey := make(map[string][]*ir.Privilege)
 	newPrivsByObjectKey := make(map[string][]*ir.Privilege)
-	for _, p := range oldPrivs {
-		key := p.GetObjectKey()
-		oldPrivsByObjectKey[key] = append(oldPrivsByObjectKey[key], p)
-	}
 	for _, p := range newPrivs {
 		key := p.GetObjectKey()
 		newPrivsByObjectKey[key] = append(newPrivsByObjectKey[key], p)
+	}
+	implicit := globalObjectPrivileges(oldIR.Database, newIR.Database)
+	implicit.excludeGrants(oldPrivs, newPrivsByObjectKey, newIR.Database, diff)
+	for _, p := range oldPrivs {
+		key := p.GetObjectKey()
+		oldPrivsByObjectKey[key] = append(oldPrivsByObjectKey[key], p)
 	}
 
 	// Track which privileges have been matched for modification
@@ -1995,6 +2005,8 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		}
 	}
 
+	diff.globalExceptions(newIR.Database, newPrivsByObjectKey, oldRevokedPrivs, newRevokedPrivs, dump)
+
 	// Find added revoked default privileges (new revokes)
 	for key, r := range newRevokedPrivs {
 		if _, exists := oldRevokedPrivs[key]; !exists {
@@ -2004,7 +2016,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	// Find dropped revoked default privileges (restored defaults)
 	for key, r := range oldRevokedPrivs {
-		if _, exists := newRevokedPrivs[key]; !exists {
+		if _, exists := newRevokedPrivs[key]; !exists && !implicit.revokesPublic(r) {
 			diff.droppedRevokedDefaultPrivs = append(diff.droppedRevokedDefaultPrivs, r)
 		}
 	}

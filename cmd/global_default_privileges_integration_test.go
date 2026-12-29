@@ -1,0 +1,218 @@
+package cmd
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/pgplex/pgschema/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+func TestGlobalDefaultPrivileges(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE global_reader; CREATE ROLE global_other")
+	const (
+		revoke  = "ALTER DEFAULT PRIVILEGES FOR ROLE global_creator REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;"
+		grant   = "ALTER DEFAULT PRIVILEGES FOR ROLE global_creator GRANT SELECT ON TABLES TO global_reader;"
+		restore = "ALTER DEFAULT PRIVILEGES FOR ROLE global_creator GRANT EXECUTE ON FUNCTIONS TO PUBLIC;"
+	)
+	writeFile(t, "schema.sql", revoke+"\n"+grant+"\n")
+	// Without an explicit list of creators the statements are skipped.
+	db.requireNoChanges(t, "public")
+
+	writeFile(t, "pgschema.toml", `
+[database]
+default_privileges = ["global_creator"]
+[cluster.roles.global_creator]
+`)
+	saved := reload(t, db.plan(t, "public"))
+	sql := sqlOf(saved)
+	require.Contains(t, sql, "CREATE ROLE global_creator;")
+	require.Contains(t, sql, revoke)
+	require.Contains(t, sql, grant)
+	require.Equal(t, 2, strings.Count(sql, "ALTER DEFAULT PRIVILEGES"))
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'global_creator'"))
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 0"))
+
+	// Changes to an unlisted creator neither invalidate the plan nor get managed.
+	db.Exec(t, "ALTER DEFAULT PRIVILEGES FOR ROLE global_other GRANT INSERT ON TABLES TO global_reader")
+	db.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+
+	// The defaults must take effect outside the managed schema, too.
+	db.Exec(t, `
+		CREATE SCHEMA global_probe AUTHORIZATION global_creator;
+		SET ROLE global_creator;
+		CREATE TABLE global_probe.item (id integer);
+		CREATE FUNCTION global_probe.f() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+		RESET ROLE;
+	`)
+	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('global_reader', 'global_probe.item', 'SELECT')::int"))
+	require.Zero(t, db.Count(t, "SELECT has_function_privilege('global_reader', 'global_probe.f()', 'EXECUTE')::int"))
+
+	dump, err := db.cli(t, "dump")
+	require.NoError(t, err)
+	require.Contains(t, dump, revoke)
+	require.Contains(t, dump, grant)
+	require.NotContains(t, dump, "global_other")
+	writeFile(t, "schema.sql", dump)
+	db.requireNoChanges(t, "public")
+	writeFile(t, "schema.sql", "")
+	_, err = db.cli(t, "dump", "--multi-file", "--file", "schema.sql")
+	require.NoError(t, err)
+	db.requireNoChanges(t, "public")
+
+	// One drift produces one repair. Another change to the same creator's
+	// defaults invalidates the saved plan before that repair can run.
+	db.Exec(t, restore)
+	repair := reload(t, db.plan(t, "public"))
+	require.Equal(t, revoke, strings.TrimSpace(sqlOf(repair)))
+	db.Exec(t, "ALTER DEFAULT PRIVILEGES FOR ROLE global_creator GRANT INSERT ON TABLES TO global_reader")
+	require.ErrorContains(t, db.tryApply("public", repair), "schema fingerprint mismatch")
+	fresh := db.plan(t, "public")
+	require.Contains(t, sqlOf(fresh), revoke)
+	db.apply(t, "public", reload(t, fresh))
+	db.requireNoChanges(t, "public")
+
+	// Keeping the creator but removing the SQL restores PostgreSQL's defaults.
+	writeFile(t, "schema.sql", "")
+	reset := db.plan(t, "public")
+	require.Contains(t, sqlOf(reset), restore)
+	require.Contains(t, sqlOf(reset), "REVOKE SELECT ON TABLES FROM global_reader;")
+	db.apply(t, "public", reset)
+	db.requireNoChanges(t, "public")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclrole = 'global_creator'::regrole"))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclrole = 'global_other'::regrole AND defaclnamespace = 0"))
+}
+
+func TestGlobalDefaultPrivilegesOnCreation(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE global_object_reader")
+	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = [\""+db.User+"\"]")
+	// Even when the declarations come last in the file, they must apply
+	// before CREATE. Replanning must not reopen access to the function.
+	writeFile(t, "schema.sql", `
+CREATE TABLE g_item (id integer);
+CREATE TABLE g_secret (id integer);
+REVOKE GRANT OPTION FOR SELECT ON g_item FROM global_object_reader;
+REVOKE SELECT ON g_secret FROM global_object_reader;
+CREATE FUNCTION g_open() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+GRANT EXECUTE ON FUNCTION g_open() TO PUBLIC;
+CREATE FUNCTION g_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` GRANT SELECT ON TABLES TO global_object_reader WITH GRANT OPTION;
+`)
+	saved := reload(t, db.plan(t, "public"))
+	require.Contains(t, saved.HumanColored(false), "global default privileges:")
+	db.apply(t, "public", saved)
+	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('global_object_reader','g_item','SELECT')::int"))
+	require.Zero(t, db.Count(t, "SELECT has_table_privilege('global_object_reader','g_item','SELECT WITH GRANT OPTION')::int"))
+	require.Zero(t, db.Count(t, "SELECT has_function_privilege('global_object_reader','g_fn()','EXECUTE')::int"))
+	require.Zero(t, db.Count(t, "SELECT has_table_privilege('global_object_reader','g_secret','SELECT')::int"))
+	require.Equal(t, 1, db.Count(t, "SELECT has_function_privilege('global_object_reader','g_open()','EXECUTE')::int"))
+	db.requireNoChanges(t, "public")
+	db.Exec(t, "GRANT SELECT ON g_secret TO global_object_reader; REVOKE EXECUTE ON FUNCTION g_open() FROM PUBLIC")
+	repair := db.plan(t, "public")
+	require.Contains(t, sqlOf(repair), "REVOKE SELECT ON TABLE g_secret")
+	require.Contains(t, sqlOf(repair), "GRANT EXECUTE ON FUNCTION g_open() TO PUBLIC")
+	db.apply(t, "public", repair)
+	db.requireNoChanges(t, "public")
+	dump, err := db.cli(t, "dump")
+	require.NoError(t, err)
+	require.Contains(t, dump, "REVOKE SELECT ON TABLE g_secret FROM global_object_reader;")
+	require.Contains(t, dump, "GRANT EXECUTE ON FUNCTION g_open() TO PUBLIC;")
+	writeFile(t, "schema.sql", dump)
+	db.requireNoChanges(t, "public")
+	db.Exec(t, "DROP TABLE g_item, g_secret; DROP FUNCTION g_fn(), g_open()")
+	db.apply(t, "public", db.plan(t, "public"))
+	require.Zero(t, db.Count(t, "SELECT has_table_privilege('global_object_reader','g_secret','SELECT')::int"))
+	require.Equal(t, 1, db.Count(t, "SELECT has_function_privilege('global_object_reader','g_open()','EXECUTE')::int"))
+	db.requireNoChanges(t, "public")
+}
+
+func TestGlobalDefaultPrivilegesClasses(t *testing.T) {
+	db := newTargetDB(t)
+	major, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	db.Exec(t, `CREATE ROLE "acl.a  b"; CREATE ROLE "acl.target"; CREATE ROLE acl_outside;`)
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["acl.a  b", "acl.a  b"]`)
+	const base = `
+ALTER DEFAULT PRIVILEGES FOR USER "acl.a  b", acl_outside GRANT ALL ON TABLES TO "acl.target" WITH GRANT OPTION;
+ALTER DEFAULT PRIVILEGES FOR ROLE "acl.a  b" REVOKE GRANT OPTION FOR INSERT ON TABLES FROM "acl.target";
+ALTER DEFAULT PRIVILEGES FOR ROLE "acl.a  b" GRANT ALL ON SEQUENCES TO "acl.target";
+ALTER DEFAULT PRIVILEGES FOR ROLE "acl.a  b" GRANT CREATE ON SCHEMAS TO "acl.target";
+ALTER DEFAULT PRIVILEGES FOR ROLE "acl.a  b" REVOKE USAGE ON TYPES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE "acl.a  b" REVOKE ALL ON ROUTINES FROM PUBLIC, "acl.a  b";
+ALTER DEFAULT PRIVILEGES FOR ROLE "acl.a  b" IN SCHEMA public GRANT UPDATE ON TABLES TO "acl.target";
+`
+	const large = `ALTER DEFAULT PRIVILEGES FOR ROLE "acl.a  b" GRANT SELECT ON LARGE OBJECTS TO "acl.target";`
+	writeFile(t, "schema.sql", base+large)
+	file := base
+	if major < 18 {
+		_, err := db.tryPlan("public")
+		require.ErrorContains(t, err, "LARGE OBJECTS")
+	} else {
+		file += large
+	}
+	writeFile(t, "schema.sql", file)
+	saved := reload(t, db.plan(t, "public"))
+	require.NotContains(t, sqlOf(saved), "acl_outside")
+	require.Equal(t, major >= 17, strings.Contains(sqlOf(saved), "MAINTAIN"))
+	db.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+	dump, err := db.cli(t, "dump")
+	require.NoError(t, err)
+	writeFile(t, "schema.sql", dump)
+	db.requireNoChanges(t, "public")
+
+	writeFile(t, "schema.sql", strings.Replace(file, " WITH GRANT OPTION", "", 1))
+	downgrade := db.plan(t, "public")
+	require.Contains(t, sqlOf(downgrade), "REVOKE GRANT OPTION FOR SELECT ON TABLES")
+	db.apply(t, "public", downgrade)
+	db.requireNoChanges(t, "public")
+	writeFile(t, "pgschema.toml", "[database]")
+	require.Zero(t, strings.Count(sqlOf(db.plan(t, "public")), "ALTER DEFAULT PRIVILEGES"))
+}
+
+func TestGlobalDefaultPrivilegesValidation(t *testing.T) {
+	db := newTargetDB(t)
+	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = [\"validation_creator\"]")
+	writeFile(t, "schema.sql", "")
+	_, err := db.tryPlan("public")
+	require.ErrorContains(t, err, "validation_creator does not exist")
+	db.Exec(t, `
+CREATE ROLE validation_creator;
+CREATE ROLE validation_reader;
+CREATE ROLE validation_deploy LOGIN PASSWORD 'pw';
+`)
+	writeFile(t, "schema.sql", "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO validation_reader;")
+	_, err = db.tryPlan("public")
+	require.ErrorContains(t, err, "explicit FOR ROLE")
+	writeFile(t, "schema.sql", "ALTER DEFAULT PRIVILEGES FOR ROLE validation_creator GRANT UPDATE ON TYPES TO validation_reader;")
+	_, err = db.tryPlan("public")
+	require.ErrorContains(t, err, "invalid default privilege")
+	writeFile(t, "schema.sql", "ALTER DEFAULT PRIVILEGES FOR ROLE validation_creator GRANT SELECT ON TABLES TO validation_reader;")
+	saved := reload(t, db.plan(t, "public"))
+	limited := db.as("validation_deploy", "pw")
+	require.ErrorContains(t, limited.tryApply("public", saved), "cannot change database default privileges for validation_creator")
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["validation_creator"]
+[cluster.roles.unrelated]
+members = ["validation_deploy"]`)
+	unrelated := reload(t, db.plan(t, "public"))
+	require.ErrorContains(t, limited.tryApply("public", unrelated), "cannot change database default privileges for validation_creator")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'unrelated'"))
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["validation_creator"]`)
+	db.Exec(t, "DROP ROLE validation_reader")
+	require.ErrorContains(t, db.tryApply("public", saved), "validation_reader, which no longer exists")
+	_, err = db.tryPlan("public")
+	require.ErrorContains(t, err, "validation_reader is referenced")
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["validation_creator"]
+[ignore]
+default_privileges = ["validation_reader"]`)
+	db.requireNoChanges(t, "public")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 0"))
+}

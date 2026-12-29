@@ -4,8 +4,7 @@ import (
 	"strings"
 )
 
-// NoEffectKind names a kind of statement pgschema accepts in a schema file but
-// never plans, because the state it sets is outside what inspection reads.
+// NoEffectKind names a kind of statement handled outside schema inspection.
 type NoEffectKind string
 
 const (
@@ -22,11 +21,14 @@ const (
 	NoEffectRole NoEffectKind = "role"
 )
 
-// NoEffectStatement is one statement in the desired-state SQL that cannot
-// change the plan.
+// NoEffectStatement is a statement removed before loading the plan database.
 type NoEffectStatement struct {
 	Kind NoEffectKind
 	SQL  string // statement text with whitespace collapsed, without the trailing ';'
+	// RawSQL is populated only for database-wide default privileges. Parsing
+	// needs the original identifiers and must not silently skip literals.
+	// Use SQL for warnings since it omits potentially sensitive values.
+	RawSQL string
 	// Partial is set when only one action of the statement has no effect: an
 	// OWNER TO sharing an ALTER TABLE with other actions. The rest still plans.
 	Partial bool
@@ -108,9 +110,9 @@ var ownerNameIntroducers = map[string]bool{
 	"rename": true, "column": true, "attribute": true, "constraint": true,
 }
 
-// StripNoEffectStatements finds the statements in sql that cannot affect the
-// plan and returns sql without them, so they neither fail nor leave state behind
-// in the plan database. On an external plan database a global ALTER DEFAULT
+// StripNoEffectStatements removes statements that cannot be applied in the
+// plan schema. Global default privileges can be planned separately, directly
+// from the target catalogs. On an external plan database a global ALTER DEFAULT
 // PRIVILEGES would otherwise persist and a schema or database OWNER TO would
 // change a real owner; an OWNER TO role is not stubbed there either.
 //
@@ -134,11 +136,15 @@ func StripNoEffectStatements(sql string) (string, []NoEffectStatement) {
 			continue
 		}
 		first := span.start + tokens[0].pos
-		found = append(found, NoEffectStatement{
+		stmt := NoEffectStatement{
 			Kind:    kind,
 			SQL:     strings.Join(strings.Fields(masked[first:span.end]), " "),
 			Partial: partial,
-		})
+		}
+		if kind == NoEffectGlobalDefaultPrivileges {
+			stmt.RawSQL = sql[span.start:span.end]
+		}
+		found = append(found, stmt)
 		// Blank in place, so leading comments stay and PostgreSQL error
 		// positions still point into the user's file.
 		from, to := span.start+cut.start, span.start+cut.end
@@ -153,7 +159,7 @@ func StripNoEffectStatements(sql string) (string, []NoEffectStatement) {
 	return string(out), found
 }
 
-// classifyNoEffect reports whether the statement is one pgschema never plans,
+// classifyNoEffect reports whether the statement stays out of the plan database,
 // and the range of it to drop from the plan database SQL: the whole statement,
 // or with partial set, just the OWNER TO action among others.
 func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial bool) {

@@ -208,6 +208,11 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 	// Build IR using the IR system with ignore config
 	inspector := ir.NewInspector(conn, project.Ignore)
 	inspector.DataConfig = project.Data
+	// Both dump and target inspection read global defaults. The temporary
+	// plan schema has a nonempty managedSchema and must never supply them.
+	if target || managedSchema == "" {
+		inspector.SetDefaultPrivilegeCreators(project.DefaultPrivilegeCreators())
+	}
 	if managedSchema != "" {
 		inspector.SetManagedSchema(managedSchema)
 	}

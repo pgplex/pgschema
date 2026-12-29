@@ -29,6 +29,14 @@ func (i *Inspector) buildDatabase(ctx context.Context, schema *IR) error {
 		WHERE datname = pg_catalog.current_database()`).Scan(&database.Name, &database.Owner); err != nil {
 		return fmt.Errorf("failed to read the database owner: %w", err)
 	}
+	if !i.inspectDatabaseOwner {
+		database.Owner = ""
+	}
+	if len(i.defaultPrivilegeCreators) > 0 {
+		if err := i.buildGlobalDefaults(ctx, database); err != nil {
+			return fmt.Errorf("failed to read database default privileges: %w", err)
+		}
+	}
 	schema.Database = database
 	return nil
 }

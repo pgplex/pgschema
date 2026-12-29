@@ -229,7 +229,8 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - Loaded by `util.LoadConfig(path)` in dump, plan, and apply; optional in the current directory, but a file named with `--config` must exist
 - `[ignore]` holds one key per object type (`tables = ["temp_*"]`) and decodes straight into `ir.IgnoreConfig`
 - `[schema] owner` names the role that owns the schema and every object in it; unset means ownership is not managed
-- `[database] owner` names the role that owns the database the run targets; unset means it is not managed. `[database.default_privileges]` is deliberately not supported
+- `[database] owner` names the role that owns the database the run targets; unset means it is not managed
+- `[database] default_privileges` lists the creators whose database-wide defaults are managed through explicit `ALTER DEFAULT PRIVILEGES FOR ROLE` statements without `IN SCHEMA`. Omitted SQL restores built-in defaults. Removing a creator stops management.
 - `[cluster.roles.<name>]` declares a role pgschema manages (attributes, `members`, `state = "absent"`); without the table roles are not managed
 - `[data] tables` lists the tables whose rows are part of the schema. `plan` compares them (`cmd/plan/data.go`, `internal/plan/data.go`) and `apply` checks the rows and incoming foreign keys under lock in the transaction that changes them (`cmd/apply/data_guard.go`). `dump` writes the rows as `INSERT` statements after the schema objects (`internal/dump/data.go`), in `data/` with `--multi-file`
 - Unknown tables/keys are rejected; add a new config block as a field on `util.Config`

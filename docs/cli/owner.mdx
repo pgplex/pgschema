@@ -44,7 +44,7 @@ When the owner differs, the plan contains one statement, after any [role changes
 ALTER DATABASE app OWNER TO app_owner;
 ```
 
-Only the owner is managed. `pgschema` does not create, drop or rename databases, or change their settings.
+Set `[database] default_privileges` separately to manage [database-wide defaults](/syntax/alter_default_privileges#database-wide-defaults) for selected creator roles. `pgschema` does not create, drop or rename databases, or change their settings.
 
 If you run `pgschema` for several schemas in one database, put `[database]` in the config of one of those runs only. Two configs that name different owners would undo each other.
 
