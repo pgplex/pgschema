@@ -80,7 +80,7 @@ A superuser can apply any ownership change. For any other role, PostgreSQL requi
 - owns the object being changed, which is the case for everything it created
 - is able to `SET ROLE` to the new owner, usually by being a member of it
 
-The new owner needs the `CREATE` privilege on the schema to receive objects, which it has once it owns the schema. To change the owner of the schema itself, the role running `apply` needs the `CREATE` privilege on the database.
+The new owner needs `CREATE` on the schema to receive objects. A schema owner can revoke its own `CREATE` privilege. Transferring the schema preserves that restriction, so `apply` checks the effective grants before running the first step. To change the owner of the schema itself, the role running `apply` needs the `CREATE` privilege on the database.
 
 To change the owner of the database, the role running `apply` must also have `CREATEDB`. If the same plan goes on to change a `public` schema that [follows the database](#the-public-schema), that role must inherit the privileges of the new database owner, because it no longer owns the database itself. A plain `GRANT` does that, unless the role is `NOINHERIT`.
 

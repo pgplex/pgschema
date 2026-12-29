@@ -388,6 +388,9 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, err
 	}
+	if _, external := provider.(*postgres.ExternalDatabase); external && len(exceptions) > 0 {
+		return nil, fmt.Errorf("object privileges overriding database-wide defaults require temporary roles; use the embedded plan database")
+	}
 	// Markers only represent grantees which passed the project's ignore
 	// rules. Keep them visible even with privileges = ["*", "!reader"].
 	inspection := *projectConfig
@@ -480,8 +483,14 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 // that the files were loaded into, which is the second result; GeneratePlan
 // renames it to the target schema.
 func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres.DesiredStateProvider, projectConfig *util.Config, desiredState string) (*ir.IR, string, error) {
-	// Apply desired state SQL to the provider (embedded postgres or external database)
-	if err := provider.ApplySchema(ctx, config.Schema, desiredState, dataLoadSettings(projectConfig.Data)); err != nil {
+	// Roles are shared across databases. A placeholder on an external plan
+	// host could create the very role whose absence the plan just recorded.
+	applySchema := provider.ApplySchema
+	if external, ok := provider.(*postgres.ExternalDatabase); ok && (projectConfig.Cluster != nil ||
+		projectConfig.SchemaOwner() != "" || projectConfig.DatabaseOwner() != "" || len(projectConfig.DefaultPrivilegeCreators()) > 0) {
+		applySchema = external.ApplySchemaWithExistingRoles
+	}
+	if err := applySchema(ctx, config.Schema, desiredState, dataLoadSettings(projectConfig.Data)); err != nil {
 		return nil, "", fmt.Errorf("failed to apply desired state: %w", err)
 	}
 
@@ -511,9 +520,7 @@ func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres
 		return nil, "", err
 	}
 
-	// The desired state has been read. Take it down now rather than at Stop:
-	// apply runs the plan before that, and a stub role on the target's own
-	// cluster would be in the way of the role the plan creates.
+	// Remove the temporary schema and any schema-only stubs before apply.
 	if external, ok := provider.(*postgres.ExternalDatabase); ok {
 		external.DropDesiredState(ctx)
 	}

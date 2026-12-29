@@ -200,17 +200,22 @@ func TestPlan_ExternalGlobalDefaultPrivileges(t *testing.T) {
 	for _, db := range []*testutil.Database{target, planDB} {
 		db.Exec(t, "CREATE ROLE external_creator; CREATE ROLE external_grantee")
 	}
-	config := externalConfig(target, planDB, writeSchemaFile(t, `
+	const desired = `
 CREATE TABLE private_item (id int);
-REVOKE SELECT ON private_item FROM external_grantee;
 ALTER DEFAULT PRIVILEGES FOR ROLE external_creator GRANT SELECT ON TABLES TO external_grantee;
 ALTER DEFAULT PRIVILEGES FOR ROLE external_creator REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
-`))
+`
+	config := externalConfig(target, planDB, writeSchemaFile(t, desired+"REVOKE SELECT ON private_item FROM external_grantee;"))
 	config.ConfigFile = filepath.Join(t.TempDir(), "pgschema.toml")
 	require.NoError(t, os.WriteFile(config.ConfigFile, []byte("[database]\ndefault_privileges = [\"external_creator\"]"), 0644))
 	provider, err := CreateDesiredStateProvider(config)
 	require.NoError(t, err)
 	defer provider.Stop()
+	_, err = GeneratePlan(config, provider)
+	require.ErrorContains(t, err, "temporary roles")
+	require.ErrorContains(t, err, "embedded plan database")
+	require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_namespace WHERE nspname = $1", provider.GetSchemaName()))
+	config.File = writeSchemaFile(t, desired)
 	p, err := GeneratePlan(config, provider)
 	require.NoError(t, err)
 	require.Contains(t, p.HumanColored(false), "global default privileges:")

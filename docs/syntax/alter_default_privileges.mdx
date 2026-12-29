@@ -76,7 +76,7 @@ Before the first step, `apply` checks whether the applying account can change ea
 
 `plan` compares the selected defaults with the target catalogs. `apply` updates them before creating schema objects. Changes to the selected defaults invalidate saved plans. To exclude a grantee, see [ignore rules](/cli/ignore).
 
-To make an exception for one object, declare it explicitly in the schema file. For example, to keep one table private, add `REVOKE SELECT ON TABLE private_notes FROM app_reader;` after its definition. See [plan database permissions](/cli/plan-db#roles) if you use an external plan database.
+To make an exception for one object, declare it explicitly in the schema file. For example, to keep one table private, add `REVOKE SELECT ON TABLE private_notes FROM app_reader;` after its definition. Use the embedded plan database for these exceptions. The [external plan database](/cli/plan-db#roles) refuses exceptions that require temporary roles.
 
 Database-wide rules support `SCHEMAS` and, on PostgreSQL 18 and later, `LARGE OBJECTS`. Use explicit role names. Dynamic names such as `CURRENT_USER` and cascading revokes are unsupported.
 

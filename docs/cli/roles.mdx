@@ -21,16 +21,16 @@ state = "absent"
 
 To manage [database-wide default privileges](/syntax/alter_default_privileges#database-wide-defaults) for objects a role creates, list it in `[database] default_privileges`. You can do this with or without a role section.
 
-If you use an [external plan database](/cli/plan-db#roles) on the target cluster, temporary placeholder roles can be visible on the target during planning. Use the embedded database or a separate cluster for isolation.
+With `[cluster]` enabled, pgschema never creates placeholder roles on an [external plan database](/cli/plan-db#roles). If schema SQL references a role the plan will create, use the embedded database or provision that role on a separate plan cluster.
 
 ## What Is Managed
 
-**A role section manages every supported attribute and the complete list of direct members.** PostgreSQL defaults apply to omitted attributes on both new and existing roles. Omitting `members` means `members = []`.
+**A role section manages every supported attribute and all direct memberships except [protected administrative grants](#memberships).** PostgreSQL defaults apply to omitted attributes on both new and existing roles. Omitting `members` means `members = []`.
 
 | Section | Result |
 | --- | --- |
 | No section | Leave the role and its list of members alone. |
-| `[cluster.roles.app]` with no keys | Ensure the role exists with default attributes and no direct members. |
+| `[cluster.roles.app]` with no keys | Ensure the role exists with default attributes and only protected grants. |
 | `[cluster.roles.app]` with keys | Enforce the supplied values and defaults for everything else in the table below. |
 | `state = "absent"` | Drop the role if it exists. |
 
@@ -55,7 +55,7 @@ To stop managing a role, remove its section. To drop it, set `state = "absent"`.
 | `replication` | `false` | `REPLICATION` / `NOREPLICATION` |
 | `bypassrls` | `false` | `BYPASSRLS` / `NOBYPASSRLS` |
 | `connection_limit` | `-1` | Integer connection limit, `-1` for no limit |
-| `members` | `[]` | All direct members of this role |
+| `members` | `[]` | All direct members apart from protected administrators |
 
 There is no password key. `pgschema` never reads or writes passwords: set them with `ALTER ROLE ... PASSWORD`, `\password` or your secret manager.
 
@@ -71,6 +71,8 @@ members = ["alice", "charlie"]
 ```
 
 A login without its own section must already exist on the target. Changing its membership leaves the login itself untouched. Only direct grants count. Bob may still inherit access through another role.
+
+pgschema preserves `ADMIN OPTION` grants to members without their own role section, including provider administrators. PostgreSQL does not distinguish a provider administrator from any other external administrator. To remove such a grant, revoke it explicitly outside pgschema. Separate ordinary grants to the same member still follow the list. A saved plan that revokes a protected grant must be regenerated.
 
 If another tool issues temporary memberships in `app_runtime`, omit the entire `app_runtime` section. You can still grant object privileges to it in your schema files.
 
@@ -148,7 +150,7 @@ Before running the first step, `apply` checks the role and membership changes ag
 
 Before a `DROP ROLE`, `apply` checks the cluster's shared dependency catalog for dependencies in other databases. If the role owns another database, has privileges on it, or owns objects or holds grants inside it, `apply` names the blocking database and stops before the first step. Resolve the dependencies there and retry.
 
-The current database is different. Earlier steps in the same plan may transfer ownership or revoke privileges before dropping the role. PostgreSQL checks remaining dependencies when it executes `DROP ROLE`.
+In the current database, `apply` also checks for dependencies outside the managed schema, such as a table in another schema or a database privilege. Earlier steps may transfer ownership or revoke privileges in the managed schema, or change the database owner or database-wide defaults. PostgreSQL checks remaining dependencies when it executes `DROP ROLE`.
 
 A common setup is a deployment role with `CREATEROLE` that declares itself a member of the roles it creates:
 

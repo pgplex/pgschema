@@ -17,13 +17,13 @@ import (
 // Role revokes and drops generally come last, possibly after a committed
 // concurrent index build. Check the actual applying login before group one.
 // Read the saved steps, not today's desired attributes in pgschema.toml.
-func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, defaultCreators []string) error {
+func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema string, project *util.Config) error {
 	type checkedStep struct {
 		plan.Step
 		owner            string
 		creator, grantee string // database-wide default privilege
 	}
-	var hasDefaults bool
+	var hasDefaults, hasRevokes bool
 	var steps []checkedStep
 	var names, drops []string
 	for _, group := range p.Groups {
@@ -34,10 +34,12 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, defaultCr
 				names = append(names, path...)
 				if step.Type == diff.DiffTypeRole.String() && step.Operation == diff.DiffOperationDrop.String() {
 					drops = append(drops, path[0])
+				} else if step.Type == diff.DiffTypeRoleMembership.String() && step.Operation == diff.DiffOperationDrop.String() {
+					hasRevokes = true
 				}
 			} else if step.Type == diff.DiffTypeGlobalDefaultPrivilege.String() {
 				path := diff.SplitPath(step.Path)
-				if len(path) != 4 || path[2] == "" || !slices.Contains(defaultCreators, path[0]) {
+				if len(path) != 4 || path[2] == "" || !slices.Contains(project.DefaultPrivilegeCreators(), path[0]) {
 					return fmt.Errorf("database default privilege %s is outside the configured [database] default_privileges", step.Path)
 				}
 				hasDefaults = true
@@ -82,10 +84,10 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, defaultCr
 			}
 		}
 	}
-	if err := checkOtherDatabaseDependencies(conn, drops); err != nil {
+	if err := checkDropDependencies(conn, drops, schema, p); err != nil {
 		return err
 	}
-	if super && !hasDefaults {
+	if super && !hasDefaults && !hasRevokes {
 		return nil
 	}
 	if err := a.load(conn, names); err != nil {
@@ -102,6 +104,27 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, defaultCr
 				return err
 			}
 			continue
+		}
+		// Older saved plans may revoke an external administrator even
+		// when their fingerprints still match. Check the specific grantor.
+		if step.Type == diff.DiffTypeRoleMembership.String() && step.Operation == diff.DiffOperationDrop.String() {
+			path := diff.SplitPath(step.Path)
+			if len(path) != 2 {
+				return fmt.Errorf("invalid membership path %s", step.Path)
+			}
+			member := path[1]
+			grantor, named := postgres.MembershipGrantor(step.SQL)
+			if a.pg16 && !named && !super {
+				// A plain REVOKE only removes the acting grantor's row.
+				grantor = a.holder(path[0], membershipAdmin)
+				named = grantor != ""
+			}
+			for _, m := range a.parents[member] {
+				if m.Role == path[0] && m.Admin && (!a.pg16 || !named || m.Grantor == grantor) &&
+					!project.Cluster.Creates(member) && !project.Cluster.Retires(member) {
+					return fmt.Errorf("cannot revoke protected administrator membership %s. Generate a new plan. Nothing was applied", step.Path)
+				}
+			}
 		}
 		if super {
 			// Even a superuser needs the creator and grantee to exist.
@@ -150,6 +173,7 @@ type roleAuthority struct {
 	pg16                                         bool // PostgreSQL 16 and later
 	roles                                        map[string]*ir.Role
 	parents                                      map[string][]ir.RoleMembership
+	schemaOwners                                 map[string]string // earlier ALTER SCHEMA ... OWNER TO
 }
 
 // Start with named roles too: a planned grant can connect the applying
@@ -178,6 +202,7 @@ func (a *roleAuthority) load(conn *sql.DB, names []string) error {
 	defer rows.Close()
 	a.roles = make(map[string]*ir.Role)
 	a.parents = make(map[string][]ir.RoleMembership)
+	a.schemaOwners = make(map[string]string)
 	for rows.Next() {
 		var r ir.Role
 		var m ir.RoleMembership
@@ -318,7 +343,7 @@ func (a *roleAuthority) has(name string, need roleRequirement) bool {
 func (a *roleAuthority) holder(name string, need roleRequirement) string {
 	admin := need == roleAdmin || need == membershipAdmin
 	inherit := need == inheritedPrivileges || (a.pg16 && need == membershipAdmin)
-	if name == diff.DatabaseOwnerRole && !admin {
+	if name == diff.DatabaseOwnerRole && !admin && a.user != name {
 		// pg_database_owner has a single implicit member.
 		name = a.databaseOwner
 		if !a.pg16 && inherit && (a.roles[name] == nil || !a.roles[name].Inherit) {
