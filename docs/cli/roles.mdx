@@ -138,10 +138,13 @@ PostgreSQL refuses to drop a role that still owns objects or holds privileges, i
 
 ## Requirements
 
-A superuser can apply any role change. Another role needs what PostgreSQL asks for each statement:
+Before running the first step, `apply` checks the role and membership changes against the account applying the plan. This also applies to a saved plan made by a different account. For example, if the account lacks permission to drop a role at the end of a plan, `apply` stops before building a concurrent index.
 
-- `CREATEROLE` to create, alter or drop roles. PostgreSQL limits further who may set `superuser`, `replication` and `bypassrls`.
-- To grant a membership: on PostgreSQL 16 and later, `ADMIN OPTION` on the granted role, which the creator of a role has automatically. On PostgreSQL 15, `CREATEROLE` is enough for roles that are not superusers.
+- Creating, altering or dropping a role requires `CREATEROLE`. On PostgreSQL 16 and later, altering or dropping an existing role also requires `ADMIN OPTION` on it.
+- Granting or revoking membership requires `ADMIN OPTION` on the granted role. On PostgreSQL 15, `CREATEROLE` also suffices for ordinary roles. On PostgreSQL 16 and later, a role's creator gets `ADMIN OPTION` automatically. To revoke another grantor's grant, the applying role must also have that grantor's privileges.
+- Only superusers can manage superuser roles. On PostgreSQL 16 and later, changing `CREATEDB`, `REPLICATION` or `BYPASSRLS` requires the corresponding attribute. On PostgreSQL 15, changing `REPLICATION` or `BYPASSRLS` requires a superuser.
+
+PostgreSQL still checks dependencies at execution time. For example, a role that owns objects in another database can fail to drop even when the account has permission to drop it.
 
 A common setup is a deployment role with `CREATEROLE` that declares itself a member of the roles it creates:
 
