@@ -626,13 +626,8 @@ func withLockTimeoutRetry(ctx context.Context, retry lockRetryConfig, quiet bool
 
 func canRetryGroup(group plan.ExecutionGroup) bool {
 	for _, step := range group.Steps {
-		if step.NonTransactional {
-			return false
-		}
-		// Older saved plans omit the flag. Match only the two forms emitted
-		// by the concurrent index rewrite, never identifiers or literals.
-		if strings.HasPrefix(step.SQL, "CREATE INDEX CONCURRENTLY ") ||
-			strings.HasPrefix(step.SQL, "CREATE UNIQUE INDEX CONCURRENTLY ") {
+		// A hand-added step that omits the field also disables retries.
+		if !step.CanRunInTransaction {
 			return false
 		}
 	}

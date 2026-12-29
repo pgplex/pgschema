@@ -37,10 +37,9 @@ type Directive struct {
 
 // Step represents a single execution step with SQL and optional directive
 type Step struct {
-	SQL string `json:"sql"`
-	// NonTransactional marks statements that must run outside a transaction block.
-	NonTransactional bool       `json:"non_transactional,omitempty"`
-	Directive        *Directive `json:"directive,omitempty"`
+	SQL                 string     `json:"sql"`
+	CanRunInTransaction bool       `json:"can_run_in_transaction"`
+	Directive           *Directive `json:"directive,omitempty"`
 	// Metadata for summary generation
 	Type      string `json:"type,omitempty"`      // e.g., "table", "index"
 	Operation string `json:"operation,omitempty"` // e.g., "create", "alter", "drop"
@@ -226,12 +225,12 @@ func groupDiffs(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) []E
 			// For operations with rewrites, create one step per rewrite statement
 			for _, rewriteStep := range rewriteSteps {
 				step := Step{
-					SQL:              rewriteStep.SQL,
-					NonTransactional: !rewriteStep.CanRunInTransaction,
-					Type:             d.Type.String(),
-					Operation:        d.Operation.String(),
-					Path:             d.Path,
-					Directive:        rewriteStep.Directive,
+					SQL:                 rewriteStep.SQL,
+					CanRunInTransaction: rewriteStep.CanRunInTransaction,
+					Type:                d.Type.String(),
+					Operation:           d.Operation.String(),
+					Path:                d.Path,
+					Directive:           rewriteStep.Directive,
 
 					Continuation: continuation,
 					Label:        label,
@@ -263,12 +262,12 @@ func groupDiffs(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) []E
 			// For operations without rewrites, create one step per canonical statement
 			for _, stmt := range d.Statements {
 				step := Step{
-					SQL:              stmt.SQL,
-					NonTransactional: !stmt.CanRunInTransaction,
-					Type:             d.Type.String(),
-					Operation:        d.Operation.String(),
-					Path:             d.Path,
-					Row:              diff.RowChangeOf(d),
+					SQL:                 stmt.SQL,
+					CanRunInTransaction: stmt.CanRunInTransaction,
+					Type:                d.Type.String(),
+					Operation:           d.Operation.String(),
+					Path:                d.Path,
+					Row:                 diff.RowChangeOf(d),
 
 					Continuation: continuation,
 					Label:        label,
@@ -408,7 +407,7 @@ func (p *Plan) ToSQL(format SQLFormat) string {
 		}
 
 		for stepIdx, step := range group.Steps {
-			if step.NonTransactional {
+			if !step.CanRunInTransaction {
 				sqlOutput.WriteString("-- pgschema:non_transactional=true\n")
 			}
 			if step.Directive != nil {

@@ -10,24 +10,28 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS events (\n    id bigint NOT NULL,\n    region text NOT NULL,\n    payload text\n) PARTITION BY LIST (region);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_eu PARTITION OF events FOR VALUES IN ('eu');",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_eu"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_other PARTITION OF events DEFAULT;",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_other"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_us PARTITION OF events FOR VALUES IN ('us');",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_us"

@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "REVOKE SELECT ON TABLE audit_log FROM old_role;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "drop",
           "path": "privileges.TABLE.audit_log.old_role"

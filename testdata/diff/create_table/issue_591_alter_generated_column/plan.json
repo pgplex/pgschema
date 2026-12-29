@@ -10,72 +10,84 @@
       "steps": [
         {
           "sql": "DROP VIEW IF EXISTS big_orders RESTRICT;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.big_orders"
         },
         {
           "sql": "DROP VIEW IF EXISTS order_totals RESTRICT;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.order_totals"
         },
         {
           "sql": "DROP VIEW IF EXISTS order_labels RESTRICT;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.order_labels"
         },
         {
           "sql": "DROP TRIGGER IF EXISTS orders_total_trg ON orders;",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "drop",
           "path": "public.orders.orders_total_trg"
         },
         {
           "sql": "ALTER TABLE metric_refs DROP CONSTRAINT metric_refs_tripled_fkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.metric_refs.metric_refs_tripled_fkey"
         },
         {
           "sql": "ALTER TABLE shipments DROP CONSTRAINT shipments_order_code_fkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.shipments.shipments_order_code_fkey"
         },
         {
           "sql": "ALTER TABLE metrics DROP COLUMN tripled;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.metrics.tripled"
         },
         {
           "sql": "ALTER TABLE metrics\nADD COLUMN tripled integer GENERATED ALWAYS AS ((a * 3)) STORED CONSTRAINT metrics_tripled_key UNIQUE;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.metrics.tripled"
         },
         {
           "sql": "ALTER TABLE metrics ALTER COLUMN doubled SET EXPRESSION AS ((a * 2));",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.metrics.doubled"
         },
         {
           "sql": "ALTER TABLE metrics ALTER COLUMN label DROP EXPRESSION;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.metrics.label"
         },
         {
           "sql": "ALTER TABLE metrics ALTER COLUMN label SET DEFAULT 'none';",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.metrics.label"
         },
         {
           "sql": "ALTER TABLE metrics\nADD CONSTRAINT metrics_tripled_check CHECK (tripled > 0) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.metrics.metrics_tripled_check"
@@ -86,6 +98,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE metrics VALIDATE CONSTRAINT metrics_tripled_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.metrics.metrics_tripled_check",
@@ -97,7 +110,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS metrics_tripled_idx_pgschema_new ON metrics ((tripled + 1)) WHERE (tripled > 10);",
-          "non_transactional": true,
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "alter",
           "path": "public.metrics.metrics_tripled_idx"
@@ -108,6 +121,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'metrics_tripled_idx_pgschema_new'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index metrics_tripled_idx_pgschema_new"
@@ -123,6 +137,7 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS metrics_tripled_idx;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.metrics.metrics_tripled_idx",
@@ -130,6 +145,7 @@
         },
         {
           "sql": "ALTER INDEX metrics_tripled_idx_pgschema_new RENAME TO metrics_tripled_idx;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.metrics.metrics_tripled_idx",
@@ -137,54 +153,63 @@
         },
         {
           "sql": "DROP POLICY IF EXISTS orders_big ON orders;",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "drop",
           "path": "public.orders.orders_big"
         },
         {
           "sql": "ALTER TABLE orders DROP CONSTRAINT orders_total_excl;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.orders.orders_total_excl"
         },
         {
           "sql": "ALTER TABLE orders DROP COLUMN total;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.orders.total"
         },
         {
           "sql": "ALTER TABLE orders DROP COLUMN code;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.orders.code"
         },
         {
           "sql": "ALTER TABLE orders ADD COLUMN total integer GENERATED ALWAYS AS ((qty * price)) STORED;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.orders.total"
         },
         {
           "sql": "ALTER TABLE orders ADD COLUMN code text GENERATED ALWAYS AS (('ORD-'::text || (id)::text)) STORED;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.orders.code"
         },
         {
           "sql": "ALTER TABLE orders\nADD CONSTRAINT orders_total_excl EXCLUDE USING btree ((total + 0) WITH =);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.orders.orders_total_excl"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER orders_total_trg\n    AFTER UPDATE ON orders\n    FOR EACH ROW\n    WHEN (((NEW.total > 0)))\n    EXECUTE FUNCTION orders_audit();",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.orders.orders_total_trg"
         },
         {
           "sql": "CREATE POLICY orders_big ON orders TO PUBLIC USING (total > 100);",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.orders.orders_big"
@@ -195,7 +220,7 @@
       "steps": [
         {
           "sql": "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS orders_code_key_pgschema_new ON orders (code);",
-          "non_transactional": true,
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "alter",
           "path": "public.orders.orders_code_key"
@@ -206,6 +231,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'orders_code_key_pgschema_new'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index orders_code_key_pgschema_new"
@@ -221,6 +247,7 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS orders_code_key;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.orders.orders_code_key",
@@ -228,6 +255,7 @@
         },
         {
           "sql": "ALTER INDEX orders_code_key_pgschema_new RENAME TO orders_code_key;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.orders.orders_code_key",
@@ -239,7 +267,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS orders_lookup_idx_pgschema_new ON orders (total);",
-          "non_transactional": true,
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "alter",
           "path": "public.orders.orders_lookup_idx"
@@ -250,6 +278,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'orders_lookup_idx_pgschema_new'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index orders_lookup_idx_pgschema_new"
@@ -265,6 +294,7 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS orders_lookup_idx;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.orders.orders_lookup_idx",
@@ -272,6 +302,7 @@
         },
         {
           "sql": "ALTER INDEX orders_lookup_idx_pgschema_new RENAME TO orders_lookup_idx;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.orders.orders_lookup_idx",
@@ -283,7 +314,7 @@
       "steps": [
         {
           "sql": "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS orders_total_key ON orders (total);",
-          "non_transactional": true,
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "create",
           "path": "public.orders.orders_total_key"
@@ -294,6 +325,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'orders_total_key'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index orders_total_key"
@@ -309,36 +341,42 @@
       "steps": [
         {
           "sql": "ALTER TABLE vt DROP COLUMN v2;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.vt.v2"
         },
         {
           "sql": "ALTER TABLE vt DROP COLUMN s1;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.vt.s1"
         },
         {
           "sql": "ALTER TABLE vt ADD COLUMN v2 integer;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.vt.v2"
         },
         {
           "sql": "ALTER TABLE vt ADD COLUMN s1 integer GENERATED ALWAYS AS ((a * 2)) VIRTUAL;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.vt.s1"
         },
         {
           "sql": "ALTER TABLE vt ALTER COLUMN v1 SET EXPRESSION AS ((a * 2));",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.vt.v1"
         },
         {
           "sql": "ALTER TABLE metric_refs\nADD CONSTRAINT metric_refs_tripled_fkey FOREIGN KEY (tripled) REFERENCES metrics (tripled) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.metric_refs.metric_refs_tripled_fkey"
@@ -349,6 +387,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE metric_refs VALIDATE CONSTRAINT metric_refs_tripled_fkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.metric_refs.metric_refs_tripled_fkey",
@@ -360,6 +399,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE returns\nADD CONSTRAINT returns_order_code_fkey FOREIGN KEY (order_code) REFERENCES orders (code) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.returns.returns_order_code_fkey"
@@ -370,6 +410,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE returns VALIDATE CONSTRAINT returns_order_code_fkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.returns.returns_order_code_fkey",
@@ -381,6 +422,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE returns\nADD CONSTRAINT returns_order_total_fkey FOREIGN KEY (order_total) REFERENCES orders (total) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.returns.returns_order_total_fkey"
@@ -391,6 +433,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE returns VALIDATE CONSTRAINT returns_order_total_fkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.returns.returns_order_total_fkey",
@@ -402,6 +445,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE shipments\nADD CONSTRAINT shipments_order_code_fkey FOREIGN KEY (order_code) REFERENCES orders (code) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.shipments.shipments_order_code_fkey"
@@ -412,6 +456,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE shipments VALIDATE CONSTRAINT shipments_order_code_fkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.shipments.shipments_order_code_fkey",
@@ -423,36 +468,42 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE VIEW order_labels AS\n SELECT id,\n    'x'::text AS label\n   FROM orders;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.order_labels"
         },
         {
           "sql": "CREATE OR REPLACE VIEW order_totals AS\n SELECT id,\n    total\n   FROM orders;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.order_totals"
         },
         {
           "sql": "CREATE OR REPLACE VIEW big_orders AS\n SELECT id\n   FROM order_totals\n  WHERE total > 100;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.big_orders"
         },
         {
           "sql": "GRANT SELECT ON TABLE order_totals TO app_reader;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.VIEW.order_totals.app_reader"
         },
         {
           "sql": "GRANT SELECT (id) ON TABLE big_orders TO app_reader;",
+          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "create",
           "path": "column_privileges.TABLE.big_orders.id.app_reader"
         },
         {
           "sql": "GRANT SELECT (id, total) ON TABLE orders TO app_reader;",
+          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "create",
           "path": "column_privileges.TABLE.orders.id,total.app_reader"

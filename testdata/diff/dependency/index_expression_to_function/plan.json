@@ -10,18 +10,21 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION normalize_name(\n    text\n)\nRETURNS text\nLANGUAGE plpgsql\nIMMUTABLE\nAS $_$\nBEGIN\n    RETURN lower(trim($1));\nEND;\n$_$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.normalize_name"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS users (\n    id SERIAL,\n    full_name text NOT NULL,\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.users"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_users_normalized ON users (normalize_name(full_name));",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.users.idx_users_normalized"

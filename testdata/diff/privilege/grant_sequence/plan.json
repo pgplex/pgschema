@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "GRANT SELECT, USAGE ON SEQUENCE order_id_seq TO app_role;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.SEQUENCE.order_id_seq.app_role"

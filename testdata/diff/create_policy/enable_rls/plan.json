@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE users ENABLE ROW LEVEL SECURITY;",
+          "can_run_in_transaction": true,
           "type": "table.rls",
           "operation": "create",
           "path": "public.users"
         },
         {
           "sql": "CREATE POLICY user_tenant_isolation ON users TO PUBLIC USING (tenant_id = 1);",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.users.user_tenant_isolation"

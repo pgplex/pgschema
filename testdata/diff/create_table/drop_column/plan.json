@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE users DROP COLUMN email;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.users.email"

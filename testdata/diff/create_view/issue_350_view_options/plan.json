@@ -10,24 +10,28 @@
       "steps": [
         {
           "sql": "ALTER VIEW employee_emails SET (security_invoker=true);",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "alter",
           "path": "public.employee_emails"
         },
         {
           "sql": "ALTER VIEW employee_names SET (security_invoker=true);",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "alter",
           "path": "public.employee_names"
         },
         {
           "sql": "ALTER VIEW employee_secure RESET (security_invoker);",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "alter",
           "path": "public.employee_secure"
         },
         {
           "sql": "ALTER MATERIALIZED VIEW employee_summary SET (fillfactor=80);",
+          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "alter",
           "path": "public.employee_summary"

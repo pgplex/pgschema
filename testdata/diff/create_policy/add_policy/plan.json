@@ -10,66 +10,77 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders ENABLE ROW LEVEL SECURITY;",
+          "can_run_in_transaction": true,
           "type": "table.rls",
           "operation": "create",
           "path": "public.orders"
         },
         {
           "sql": "CREATE POLICY admin_read_gate ON orders FOR SELECT TO PUBLIC USING (( SELECT is_admin() AS is_admin));",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.orders.admin_read_gate"
         },
         {
           "sql": "CREATE POLICY admin_setop_gate ON orders FOR UPDATE TO PUBLIC USING ((( SELECT is_admin() AS ok UNION SELECT false AS ok ) INTERSECT SELECT true AS ok));",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.orders.admin_setop_gate"
         },
         {
           "sql": "CREATE POLICY admin_write_gate ON orders FOR INSERT TO PUBLIC WITH CHECK (( SELECT is_admin() AS is_admin));",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.orders.admin_write_gate"
         },
         {
           "sql": "CREATE POLICY orders_user_access ON orders FOR SELECT TO PUBLIC USING (user_id IN ( SELECT users.id FROM users));",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.orders.orders_user_access"
         },
         {
           "sql": "CREATE POLICY \"UserPolicy\" ON users TO PUBLIC USING (tenant_id = (current_setting('app.current_tenant'))::integer);",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.users.UserPolicy"
         },
         {
           "sql": "CREATE POLICY admin_only ON users FOR DELETE TO PUBLIC USING (is_admin());",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.users.admin_only"
         },
         {
           "sql": "CREATE POLICY admin_restricted ON users AS RESTRICTIVE TO PUBLIC USING (is_admin());",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.users.admin_restricted"
         },
         {
           "sql": "CREATE POLICY \"my-policy\" ON users FOR INSERT TO PUBLIC WITH CHECK ((role)::text = 'user');",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.users.my-policy"
         },
         {
           "sql": "CREATE POLICY \"select\" ON users FOR SELECT TO PUBLIC USING (true);",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.users.select"
         },
         {
           "sql": "CREATE POLICY user_tenant_isolation ON users FOR UPDATE TO PUBLIC USING (tenant_id = (current_setting('app.current_tenant'))::integer);",
+          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.users.user_tenant_isolation"

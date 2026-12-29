@@ -271,18 +271,21 @@ pgschema plan \
       "steps": [
         {
           "sql": "ALTER SCHEMA public OWNER TO app_owner;",
+          "can_run_in_transaction": true,
           "type": "schema.owner",
           "operation": "alter",
           "path": "public"
         },
         {
           "sql": "ALTER TABLE documents OWNER TO app_owner;",
+          "can_run_in_transaction": true,
           "type": "table.owner",
           "operation": "alter",
           "path": "public.documents"
         },
         {
           "sql": "REVOKE app_runtime FROM old_login GRANTED BY testuser;",
+          "can_run_in_transaction": true,
           "type": "role.membership",
           "operation": "drop",
           "path": "app_runtime.old_login"
@@ -313,22 +316,22 @@ Use the [CI/CD example](#cicd-integration) to check these fields before deployme
 
 #### Non-transactional steps
 
-Steps that must run outside a transaction block include `"non_transactional": true`. Other steps omit the field, even if they have their own execution group. For example, a concurrent index build appears in `groups[].steps[]` as follows.
+Every generated step includes `can_run_in_transaction`. A concurrent index build must run outside a transaction block, so its value is `false`. Its wait step has its own group but can run in a transaction, so its value is `true`.
 
 ```json
 {
   "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);",
-  "non_transactional": true,
+  "can_run_in_transaction": false,
   "type": "table.index",
   "operation": "create",
   "path": "public.users.idx_users_email"
 }
 ```
 
-To detect plans that need separate review in CI, run this check on a freshly generated plan. Older versions omitted the field on every step, including concurrent index builds.
+This CI check flags plans with a non-transactional step or a hand-added step that omits the field. In either case, [apply](/cli/apply) skips automatic lock-timeout retries for the entire group.
 
 ```bash
-jq -e 'any(.groups[]?.steps[]?; .non_transactional == true)' plan.json
+jq -e 'any(.groups[]?.steps[]?; .can_run_in_transaction != true)' plan.json
 ```
 
 ### SQL Migration Script

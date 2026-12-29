@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE TRIGGER orders_delete_trigger\n    AFTER DELETE ON orders\n    REFERENCING OLD TABLE AS old_orders\n    FOR EACH STATEMENT\n    EXECUTE FUNCTION archive_deleted_orders();",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.orders.orders_delete_trigger"

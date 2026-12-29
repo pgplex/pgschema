@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE transactions ADD COLUMN amount numeric(15,4);",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.transactions.amount"

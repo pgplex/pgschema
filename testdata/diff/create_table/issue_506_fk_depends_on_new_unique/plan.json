@@ -10,18 +10,21 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS child (\n    id uuid,\n    parent_id uuid,\n    tenant text NOT NULL,\n    CONSTRAINT child_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.child"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS child2 (\n    id uuid,\n    parent2_id uuid,\n    tenant text NOT NULL,\n    CONSTRAINT child2_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.child2"
         },
         {
           "sql": "ALTER TABLE parent\nADD CONSTRAINT parent_id_tenant_key UNIQUE (id, tenant);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.parent.parent_id_tenant_key"
@@ -32,7 +35,7 @@
       "steps": [
         {
           "sql": "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS parent2_id_tenant_key ON parent2 (id, tenant);",
-          "non_transactional": true,
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "create",
           "path": "public.parent2.parent2_id_tenant_key"
@@ -43,6 +46,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'parent2_id_tenant_key'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index parent2_id_tenant_key"
@@ -58,12 +62,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE child\nADD CONSTRAINT child_parent_id_tenant_fkey FOREIGN KEY (parent_id, tenant) REFERENCES parent (id, tenant);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.child.child_parent_id_tenant_fkey"
         },
         {
           "sql": "ALTER TABLE child2\nADD CONSTRAINT child2_parent2_id_tenant_fkey FOREIGN KEY (parent2_id, tenant) REFERENCES parent2 (id, tenant);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.child2.child2_parent2_id_tenant_fkey"

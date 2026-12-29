@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "CREATE UNLOGGED TABLE IF NOT EXISTS events (\n    id integer,\n    payload text NOT NULL,\n    CONSTRAINT events_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events"

@@ -174,13 +174,16 @@ func TestApplyDataRetriesWholeTransaction(t *testing.T) {
 	require.NoError(t, err)
 
 	group := &config.Plan.Groups[0]
-	group.Steps = append([]plan.Step{{SQL: "CREATE TABLE app.once_only (id int); SELECT nextval('app.attempts');"}}, group.Steps...)
+	group.Steps = append([]plan.Step{{
+		SQL:                 "CREATE TABLE app.once_only (id int); SELECT nextval('app.attempts');",
+		CanRunInTransaction: true,
+	}}, group.Steps...)
 	// Force a real lock timeout after the first attempt changed the rows.
 	group.Steps = append(group.Steps, plan.Step{SQL: `DO $$ BEGIN
 		IF currval('app.attempts') = 1 THEN
 			LOCK TABLE app.blocked IN ACCESS EXCLUSIVE MODE;
 		END IF;
-	END $$;`})
+	END $$;`, CanRunInTransaction: true})
 	withLockRetryTuning(t, 2, time.Millisecond)
 	config.LockTimeout = "100ms"
 	require.NoError(t, ApplyMigration(config, nil))

@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE events ADD COLUMN created_at timestamptz;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.created_at"

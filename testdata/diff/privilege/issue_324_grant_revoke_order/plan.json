@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "REVOKE UPDATE ON TABLE sometable FROM app_user;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "drop",
           "path": "privileges.TABLE.sometable.app_user"
         },
         {
           "sql": "GRANT UPDATE (somecolumn) ON TABLE sometable TO app_user;",
+          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "create",
           "path": "column_privileges.TABLE.sometable.somecolumn.app_user"

@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders\nADD CONSTRAINT check_amount_positive CHECK (amount > 0::numeric) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.orders.check_amount_positive"
@@ -20,6 +21,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders VALIDATE CONSTRAINT check_amount_positive;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.orders.check_amount_positive",
@@ -31,6 +33,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders\nADD CONSTRAINT check_valid_status CHECK (status::text IN ('pending'::character varying, 'shipped'::character varying, 'delivered'::character varying)) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.orders.check_valid_status"
@@ -41,6 +44,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders VALIDATE CONSTRAINT check_valid_status;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.orders.check_valid_status",

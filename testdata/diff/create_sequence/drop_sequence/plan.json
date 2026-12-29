@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "DROP SEQUENCE IF EXISTS order_seq CASCADE;",
+          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "drop",
           "path": "public.order_seq"

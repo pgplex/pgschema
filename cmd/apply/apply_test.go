@@ -21,18 +21,29 @@ func TestCanRetryGroup(t *testing.T) {
 		step plan.Step
 		want bool
 	}{
-		{"marked without keyword", plan.Step{SQL: "VACUUM items;", NonTransactional: true}, false},
-		{"legacy concurrent index", plan.Step{SQL: "CREATE INDEX CONCURRENTLY idx ON items (id);"}, false},
-		{"legacy concurrent unique index", plan.Step{SQL: "CREATE UNIQUE INDEX CONCURRENTLY idx ON items (id);"}, false},
-		{"identifier", plan.Step{SQL: "ALTER TABLE items ADD COLUMN concurrently_updated boolean;"}, true},
-		{"literal", plan.Step{SQL: "COMMENT ON TABLE items IS 'CREATE INDEX CONCURRENTLY';"}, true},
+		{"non-transactional step", plan.Step{SQL: "VACUUM items;", CanRunInTransaction: false}, false},
+		{"identifier", plan.Step{SQL: "ALTER TABLE items ADD COLUMN concurrently_updated boolean;", CanRunInTransaction: true}, true},
+		{"literal", plan.Step{SQL: "COMMENT ON TABLE items IS 'CREATE INDEX CONCURRENTLY';", CanRunInTransaction: true}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			group := plan.ExecutionGroup{Steps: []plan.Step{{SQL: "SELECT 1;"}, tc.step}}
+			group := plan.ExecutionGroup{Steps: []plan.Step{{SQL: "SELECT 1;", CanRunInTransaction: true}, tc.step}}
 			if got := canRetryGroup(group); got != tc.want {
 				t.Errorf("canRetryGroup() = %t, want %t", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCanRetryGroupWithHandAddedStep(t *testing.T) {
+	p, err := plan.FromJSON([]byte(`{"groups":[{"steps":[
+		{"sql":"SELECT 1;", "can_run_in_transaction":true},
+		{"sql":"SELECT 2;"}
+	]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canRetryGroup(p.Groups[0]) {
+		t.Error("a step without can_run_in_transaction must disable retries for the whole group")
 	}
 }
 

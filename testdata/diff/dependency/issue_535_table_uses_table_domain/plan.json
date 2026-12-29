@@ -10,18 +10,21 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS base (\n\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.base"
         },
         {
           "sql": "CREATE DOMAIN d AS base;",
+          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "create",
           "path": "public.d"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS uses (\n    dcol d\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.uses"

@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE events SET LOGGED;",
+          "can_run_in_transaction": true,
           "type": "table.persistence",
           "operation": "alter",
           "path": "public.events"

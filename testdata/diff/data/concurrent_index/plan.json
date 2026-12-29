@@ -25,7 +25,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS country_name_idx ON country (name);",
-          "non_transactional": true,
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "create",
           "path": "public.country.country_name_idx"
@@ -36,6 +36,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'country_name_idx'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index country_name_idx"
@@ -51,6 +52,7 @@
       "steps": [
         {
           "sql": "INSERT INTO country (code, name) VALUES ('FR', 'France');",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.FR",
@@ -62,6 +64,7 @@
         },
         {
           "sql": "UPDATE country SET name = 'State of Israel' WHERE code = 'IL';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.IL",
@@ -80,6 +83,7 @@
         },
         {
           "sql": "DELETE FROM country WHERE code = 'XX';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.country.XX",

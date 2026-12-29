@@ -10,66 +10,77 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS events (\n    region integer NOT NULL,\n    created_at timestamptz NOT NULL\n) PARTITION BY RANGE (region, date_trunc('day'::text, (created_at AT TIME ZONE 'UTC'::text)));",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_1 PARTITION OF events FOR VALUES FROM (1, '2026-01-01 00:00:00') TO (1, '2026-01-02 00:00:00');",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_1"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS names (\n    first text NOT NULL,\n    last text NOT NULL\n) PARTITION BY RANGE (last COLLATE \"C\", first text_pattern_ops);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.names"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION bucket(\n    id integer\n)\nRETURNS integer\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT id % 10\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.bucket"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION lower(\n    text\n)\nRETURNS text\nLANGUAGE sql\nIMMUTABLE\nAS $_$ SELECT upper($1)\n$_$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.lower"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS accounts (\n    id integer NOT NULL,\n    email text NOT NULL\n) PARTITION BY HASH (lower(email));",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.accounts"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS accounts_0 PARTITION OF accounts FOR VALUES WITH (modulus 2, remainder 0);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.accounts_0"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS buckets (\n    id integer NOT NULL\n) PARTITION BY LIST (bucket(id));",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.buckets"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS a_bucket PARTITION OF buckets FOR VALUES IN (0);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.a_bucket"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS shadowed (\n    name text NOT NULL\n) PARTITION BY LIST (public.lower(name));",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.shadowed"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS shadowed_a PARTITION OF shadowed FOR VALUES IN ('A');",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.shadowed_a"

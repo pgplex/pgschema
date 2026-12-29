@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "REVOKE GRANT OPTION FOR SELECT ON TABLE employees FROM manager_role;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "alter",
           "path": "privileges.TABLE.employees.manager_role"

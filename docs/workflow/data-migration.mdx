@@ -35,6 +35,7 @@ CREATE TABLE users (
           "steps": [
             {
               "sql": "ALTER TABLE users ADD COLUMN email_domain text NOT NULL;",
+              "can_run_in_transaction": true,
               "type": "table.column",
               "operation": "create",
               "path": "public.users.email_domain"
@@ -56,6 +57,7 @@ CREATE TABLE users (
           "steps": [
             {
               "sql": "ALTER TABLE users ADD COLUMN email_domain text;",
+              "can_run_in_transaction": true,
               "type": "table.column",
               "operation": "create",
               "path": "public.users.email_domain"
@@ -73,6 +75,8 @@ CREATE TABLE users (
     ```
 
     Steps within a group execute in a single transaction, so the backfill and constraint either all succeed or roll back together.
+
+    The two hand-added steps omit `can_run_in_transaction`, which defaults to `false`. This disables automatic lock-timeout retries for the entire group. To allow retries in this example, set `"can_run_in_transaction": true` on both steps.
   </Step>
 
   <Step title="Apply Plan">

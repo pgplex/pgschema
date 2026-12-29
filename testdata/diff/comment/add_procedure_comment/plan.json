@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "COMMENT ON PROCEDURE process_order(integer) IS 'Processes a single order by ID';",
+          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.process_order"

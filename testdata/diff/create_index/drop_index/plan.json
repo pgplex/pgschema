@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS idx_products_category_price;",
+          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "drop",
           "path": "public.products.idx_products_category_price"
         },
         {
           "sql": "DROP INDEX IF EXISTS idx_product_summary_price;",
+          "can_run_in_transaction": true,
           "type": "materialized_view.index",
           "operation": "drop",
           "path": "public.product_summary.idx_product_summary_price"

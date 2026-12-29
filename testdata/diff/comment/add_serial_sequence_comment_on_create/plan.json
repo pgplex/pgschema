@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS orders (\n    order_id BIGSERIAL,\n    customer_id integer NOT NULL,\n    total numeric(10,2) NOT NULL,\n    CONSTRAINT orders_pkey PRIMARY KEY (order_id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.orders"
         },
         {
           "sql": "COMMENT ON SEQUENCE orders_order_id_seq IS 'Primary key sequence for the orders table';",
+          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "create",
           "path": "public.orders_order_id_seq"

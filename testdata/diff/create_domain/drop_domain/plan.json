@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "DROP DOMAIN IF EXISTS product_code RESTRICT;",
+          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "drop",
           "path": "public.product_code"

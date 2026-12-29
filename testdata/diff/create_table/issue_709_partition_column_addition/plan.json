@@ -10,72 +10,84 @@
       "steps": [
         {
           "sql": "ALTER TABLE events DETACH PARTITION events_2026_03;",
+          "can_run_in_transaction": true,
           "type": "table.partition",
           "operation": "detach",
           "path": "public.events_2026_03"
         },
         {
           "sql": "CREATE SEQUENCE IF NOT EXISTS events_2026_01_ingest_id_seq AS integer;",
+          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "create",
           "path": "public.events_2026_01_ingest_id_seq"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN payload text;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.payload"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN ingest_id integer;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.ingest_id"
         },
         {
           "sql": "ALTER TABLE archive ALTER COLUMN payload SET NOT NULL;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.archive.payload"
         },
         {
           "sql": "ALTER TABLE ONLY archive ALTER COLUMN payload SET DEFAULT 'archive';",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.archive.payload"
         },
         {
           "sql": "COMMENT ON COLUMN archive_early.payload IS 'Archived event payload';",
+          "can_run_in_transaction": true,
           "type": "table.column.comment",
           "operation": "create",
           "path": "public.archive_early.payload"
         },
         {
           "sql": "ALTER TABLE ONLY archive_early ALTER COLUMN payload SET DEFAULT 'archive';",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.archive_early.payload"
         },
         {
           "sql": "ALTER TABLE ONLY events_2026_01 ALTER COLUMN ingest_id SET DEFAULT nextval('events_2026_01_ingest_id_seq'::regclass);",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.events_2026_01.ingest_id"
         },
         {
           "sql": "ALTER TABLE events_2026_03 ADD COLUMN payload text;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events_2026_03.payload"
         },
         {
           "sql": "ALTER TABLE events_2026_03 ADD COLUMN ingest_id integer;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events_2026_03.ingest_id"
         },
         {
           "sql": "ALTER SEQUENCE events_2026_01_ingest_id_seq OWNED BY events_2026_01.ingest_id;",
+          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "create",
           "path": "public.events_2026_01_ingest_id_seq",
@@ -83,12 +95,14 @@
         },
         {
           "sql": "ALTER TABLE events ATTACH PARTITION events_2026_03 FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');",
+          "can_run_in_transaction": true,
           "type": "table.partition",
           "operation": "attach",
           "path": "public.events_2026_03"
         },
         {
           "sql": "CREATE OR REPLACE VIEW archived_payloads AS\n SELECT payload\n   FROM archive_early;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.archived_payloads"

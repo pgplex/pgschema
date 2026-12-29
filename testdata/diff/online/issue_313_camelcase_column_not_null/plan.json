@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE \"Planning\" ADD CONSTRAINT \"Planning_offersValidUntil_not_null\" NOT NULL \"offersValidUntil\" NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.Planning.offersValidUntil"
@@ -20,6 +21,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE \"Planning\" VALIDATE CONSTRAINT \"Planning_offersValidUntil_not_null\";",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.Planning.offersValidUntil",
