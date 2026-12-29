@@ -3,7 +3,7 @@ title: "GitOps"
 ---
 
 pgschema integrates seamlessly with GitOps workflows, providing a declarative approach to database schema management that fits naturally into your existing CI/CD pipelines.
-The typical workflow follows a review-then-apply pattern that ensures all schema changes are properly reviewed before being applied to production.
+Run the plan and deployment workflows when either `schema/**` or `pgschema.toml` changes. For example, removing a member from a [role](/cli/roles) in `pgschema.toml` can revoke access without changing any SQL files. Include any other files referenced by your schema in both workflows' path filters.
 
 <Steps>
   <Step title="Development Phase">
@@ -19,7 +19,7 @@ The typical workflow follows a review-then-apply pattern that ensures all schema
     - Reviewers can see:
       - What tables, indexes, functions will be added/modified/dropped
       - The exact SQL statements that will be executed
-      - Whether changes can run in a transaction
+      - How SQL steps are grouped for execution in `plan.json`
       - Any potentially destructive operations
   </Step>
 
@@ -35,6 +35,8 @@ The typical workflow follows a review-then-apply pattern that ensures all schema
     - The deployment includes safety checks for concurrent modifications
   </Step>
 </Steps>
+
+To require review for drops, role changes, or ownership transfers, run the [CI/CD check](/cli/plan#cicd-integration) on the generated `plan.json` before uploading it. Keep the approved artifact protected from edits through deployment.
 
 ## GitHub Actions
 
@@ -112,7 +114,8 @@ The typical workflow follows a review-then-apply pattern that ensures all schema
     on:
       pull_request:
         paths:
-          - 'schema/schema.sql'
+          - 'schema/**'
+          - 'pgschema.toml'
 
     jobs:
       plan:
@@ -199,7 +202,8 @@ The typical workflow follows a review-then-apply pattern that ensures all schema
         branches:
           - main
         paths:
-          - 'schema/schema.sql'
+          - 'schema/**'
+          - 'pgschema.toml'
 
     jobs:
       apply:
@@ -323,10 +327,12 @@ pgschema-plan:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
-        - schema/**
+        - schema/**/*
+        - pgschema.toml
     - if: '$CI_COMMIT_BRANCH == "main"'
       changes:
-        - schema/**
+        - schema/**/*
+        - pgschema.toml
 
 # Apply job - manual trigger on main branch
 pgschema-apply:
@@ -360,7 +366,8 @@ pgschema-apply:
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
       changes:
-        - schema/**
+        - schema/**/*
+        - pgschema.toml
 ```
 
 ## Azure Pipelines
@@ -375,6 +382,7 @@ trigger:
   paths:
     include:
       - schema/*
+      - pgschema.toml
 
 pr:
   branches:
@@ -383,6 +391,7 @@ pr:
   paths:
     include:
       - schema/*
+      - pgschema.toml
 
 variables:
   PGPASSWORD: $(DB_PASSWORD)
