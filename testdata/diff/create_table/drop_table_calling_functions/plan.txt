@@ -1,0 +1,36 @@
+Plan: 8 to drop.
+
+Summary by type:
+  functions: 5 to drop
+  tables: 3 to drop
+
+Functions:
+  - bucket
+  - fold
+  - fold
+  - is_code
+  - new_code
+
+Tables:
+  - a_bucket
+  - buckets
+  - codes
+
+SQL to be executed:
+--------------------------------------------------
+
+DROP FUNCTION IF EXISTS fold(codes);
+
+DROP TABLE IF EXISTS codes CASCADE;
+
+DROP TABLE IF EXISTS a_bucket CASCADE;
+
+DROP TABLE IF EXISTS buckets CASCADE;
+
+DROP FUNCTION IF EXISTS new_code();
+
+DROP FUNCTION IF EXISTS is_code(text);
+
+DROP FUNCTION IF EXISTS fold(text);
+
+DROP FUNCTION IF EXISTS bucket(integer);

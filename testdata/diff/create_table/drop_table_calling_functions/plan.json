@@ -1,0 +1,62 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "32d2f832155a3d328b2de6569756e7aa354ef7c93ff8e64401b425e2a56f4921"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP FUNCTION IF EXISTS fold(codes);",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.fold"
+        },
+        {
+          "sql": "DROP TABLE IF EXISTS codes CASCADE;",
+          "type": "table",
+          "operation": "drop",
+          "path": "public.codes"
+        },
+        {
+          "sql": "DROP TABLE IF EXISTS a_bucket CASCADE;",
+          "type": "table",
+          "operation": "drop",
+          "path": "public.a_bucket"
+        },
+        {
+          "sql": "DROP TABLE IF EXISTS buckets CASCADE;",
+          "type": "table",
+          "operation": "drop",
+          "path": "public.buckets"
+        },
+        {
+          "sql": "DROP FUNCTION IF EXISTS new_code();",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.new_code"
+        },
+        {
+          "sql": "DROP FUNCTION IF EXISTS is_code(text);",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.is_code"
+        },
+        {
+          "sql": "DROP FUNCTION IF EXISTS fold(text);",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.fold"
+        },
+        {
+          "sql": "DROP FUNCTION IF EXISTS bucket(integer);",
+          "type": "function",
+          "operation": "drop",
+          "path": "public.bucket"
+        }
+      ]
+    }
+  ]
+}

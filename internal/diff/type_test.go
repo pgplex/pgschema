@@ -151,7 +151,7 @@ func TestHoldBackFunctionsOfDroppedTypes(t *testing.T) {
 		{Schema: "public", Name: "code", Kind: ir.TypeKindDomain, Constraints: []*ir.DomainConstraint{{Definition: "CHECK (is_valid(VALUE))"}}},
 	}
 
-	now, after := holdBackFunctionsOfDroppedTypes([]*ir.Function{diffFn, other, checkFn}, types)
+	now, after := holdBackFunctionsOfDroppedObjects([]*ir.Function{diffFn, other, checkFn}, types, nil)
 	if len(now) != 1 || now[0] != other {
 		t.Fatalf("expected only the unrelated function to drop now, got %v", now)
 	}
@@ -164,19 +164,19 @@ func TestHoldBackFunctionsOfDroppedTypes(t *testing.T) {
 	tsParam := &ir.Parameter{Mode: "IN", DataType: "timestamp"}
 	tsDiff := &ir.Function{Schema: "public", Name: "ts_diff", Parameters: []*ir.Parameter{tsParam, tsParam}}
 	tsRange := &ir.Type{Schema: "public", Name: "stamp_span", Kind: ir.TypeKindRange, Subtype: "timestamp without time zone", SubtypeDiff: "ts_diff"}
-	if now, _ := holdBackFunctionsOfDroppedTypes([]*ir.Function{tsDiff}, []*ir.Type{tsRange}); len(now) != 0 {
+	if now, _ := holdBackFunctionsOfDroppedObjects([]*ir.Function{tsDiff}, []*ir.Type{tsRange}, nil); len(now) != 0 {
 		t.Fatalf("timestamp subtype must match the normalized parameter type")
 	}
 
 	// Same name, different signature: an overload taking the range is not
 	// its subtype_diff and is not held.
 	overload := &ir.Function{Schema: "public", Name: "time_diff", Parameters: []*ir.Parameter{{Mode: "IN", DataType: "timerange"}}}
-	now, _ = holdBackFunctionsOfDroppedTypes([]*ir.Function{overload}, types[:1])
+	now, _ = holdBackFunctionsOfDroppedObjects([]*ir.Function{overload}, types[:1], nil)
 	if len(now) != 1 {
 		t.Fatalf("overload taking the range must not be held as its subtype_diff")
 	}
 
-	now, after = holdBackFunctionsOfDroppedTypes([]*ir.Function{other}, nil)
+	now, after = holdBackFunctionsOfDroppedObjects([]*ir.Function{other}, nil, nil)
 	if len(now) != 1 || after != nil {
 		t.Fatalf("no dropped types must leave the functions untouched")
 	}

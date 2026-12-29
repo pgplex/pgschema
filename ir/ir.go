@@ -106,7 +106,7 @@ type Table struct {
 	Comment           string                 `json:"comment,omitempty"`
 	IsPartitioned     bool                   `json:"is_partitioned"`
 	PartitionStrategy string                 `json:"partition_strategy,omitempty"`  // RANGE, LIST, HASH
-	PartitionKey      string                 `json:"partition_key,omitempty"`       // Column(s) used for partitioning
+	PartitionKey      string                 `json:"partition_key,omitempty"`       // Columns and expressions used for partitioning, with collations and operator classes
 	PartitionOf       string                 `json:"partition_of,omitempty"`        // Parent table name (partition children)
 	PartitionOfSchema string                 `json:"partition_of_schema,omitempty"` // Parent table schema (partition children)
 	PartitionBound    string                 `json:"partition_bound,omitempty"`     // Partition bound expression (e.g. "FOR VALUES IN (1, 2)" or "DEFAULT")
