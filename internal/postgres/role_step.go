@@ -21,7 +21,7 @@ func RoleOptionKeywords(sql, operation, name string) (map[string]bool, bool) {
 }
 
 // MembershipGrantor reads the explicit GRANTED BY clause of a membership
-// revoke, even when an identifier itself contains those words.
+// grant or revoke, even when an identifier itself contains those words.
 func MembershipGrantor(sql string) (string, bool) {
 	return roleAfter(sql, "granted", "by")
 }
@@ -42,21 +42,20 @@ func roleAfter(sql, first, second string) (string, bool) {
 	return "", false
 }
 
-// MembershipAccess starts with the defaults of a plain membership grant.
-// An edited saved plan can specify the options explicitly on PostgreSQL 16+.
-func MembershipAccess(sql string, defaultInherit bool) (inherit, set bool) {
-	inherit, set = defaultInherit, true
+// MembershipAccess applies options from an edited saved grant to the
+// existing membership, or to PostgreSQL's defaults for a new membership.
+func MembershipAccess(sql string, inherit, set bool) (bool, bool) {
 	tokens := tokenize(maskNonCode(sql))
 	for i := 0; i+1 < len(tokens); i++ {
-		if tokens[i].isKeyword("set") && tokens[i+1].isKeyword("false") {
-			set = false
+		value := tokens[i+1]
+		if !value.isKeyword("true") && !value.isKeyword("false") {
+			continue
 		}
-		if tokens[i].isKeyword("inherit") {
-			if tokens[i+1].isKeyword("true") {
-				inherit = true
-			} else if tokens[i+1].isKeyword("false") {
-				inherit = false
-			}
+		switch {
+		case tokens[i].isKeyword("set"):
+			set = value.isKeyword("true")
+		case tokens[i].isKeyword("inherit"):
+			inherit = value.isKeyword("true")
 		}
 	}
 	return inherit, set

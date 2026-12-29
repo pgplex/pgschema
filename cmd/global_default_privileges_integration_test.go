@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -342,4 +343,39 @@ CREATE VIEW owner_view AS SELECT 1::bigint AS n;
 	db.apply(t, "public", p)
 	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('default_view_owner','owner_view','SELECT')::int"))
 	db.requireNoChanges(t, "public")
+}
+
+// A plain grant to a NOINHERIT member permits SET ROLE. Starting with
+// PostgreSQL 16 that is insufficient for ALTER DEFAULT PRIVILEGES.
+func TestGlobalDefaultPrivilegesPlannedMembership(t *testing.T) {
+	db := newTargetDB(t)
+	version, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	db.Exec(t, "CREATE ROLE defaults_deploy LOGIN CREATEROLE NOINHERIT PASSWORD 'pw'")
+	writeFile(t, "pgschema.toml", `[cluster.roles.defaults_owner]
+members = ["defaults_deploy"]
+[database]
+default_privileges = ["defaults_owner"]`)
+	writeFile(t, "schema.sql", "ALTER DEFAULT PRIVILEGES FOR ROLE defaults_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;")
+	// Split the saved plan at a transaction boundary. If the check ran
+	// too late, the role and grant would already be committed.
+	p := db.plan(t, "public")
+	require.Len(t, p.Groups, 1)
+	steps := p.Groups[0].Steps
+	require.Len(t, steps, 3)
+	require.Equal(t, "GRANT defaults_owner TO defaults_deploy;", steps[1].SQL)
+	p.Groups = []plan.ExecutionGroup{{Steps: steps[:2]}, {Steps: steps[2:]}}
+	saved := reload(t, p)
+	deploy := db.as("defaults_deploy", "pw")
+	if version >= 16 {
+		err := deploy.tryApply("public", saved)
+		require.ErrorContains(t, err, "defaults_deploy cannot change database default privileges for defaults_owner")
+		require.ErrorContains(t, err, "must inherit")
+		require.ErrorContains(t, err, "Nothing was applied")
+		require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'defaults_owner'"))
+		// This external login's INHERIT setting controls the new grant.
+		db.Exec(t, "ALTER ROLE defaults_deploy INHERIT")
+	}
+	deploy.apply(t, "public", saved)
+	deploy.requireNoChanges(t, "public")
 }
