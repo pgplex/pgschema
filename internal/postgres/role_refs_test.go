@@ -100,6 +100,16 @@ func TestExtractReferencedRoles(t *testing.T) {
 			want: []string{"ops;west", "reader"},
 		},
 		{
+			name: "revoke as a grantor before the schema list",
+			sql:  `ALTER DEFAULT PRIVILEGES FOR ROLE owner_role, revoke IN SCHEMA public GRANT SELECT ON TABLES TO reader;`,
+			want: []string{"owner_role", "revoke", "reader"},
+		},
+		{
+			name: "revoke as a schema before the grantor list",
+			sql:  `ALTER DEFAULT PRIVILEGES IN SCHEMA revoke, app FOR USER owner_role REVOKE SELECT ON TABLES FROM reader;`,
+			want: []string{"owner_role", "reader"},
+		},
+		{
 			name: "a renamed policy does not name a role",
 			sql:  `ALTER POLICY p ON t RENAME TO new_name;`,
 		},

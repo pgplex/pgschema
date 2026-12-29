@@ -45,9 +45,9 @@ func scanRoleReferences(sql string) roleReferences {
 	var refs roleReferences
 	seen := make(map[string]bool)
 	grantors := make(map[string]bool)
-	addList := func(tokens []sqlToken, grantor bool) {
+	addList := func(tokens []sqlToken, grantor bool) []sqlToken {
 		for len(tokens) > 0 {
-			if tokens[0].isKeyword("group") && len(tokens) > 1 {
+			if !grantor && tokens[0].isKeyword("group") && len(tokens) > 1 {
 				tokens = tokens[1:]
 			}
 			name := tokens[0].text
@@ -63,10 +63,11 @@ func scanRoleReferences(sql string) roleReferences {
 				refs.grantors = append(refs.grantors, name)
 			}
 			if len(tokens) < 2 || !tokens[1].isKeyword(",") {
-				return
+				return tokens[1:]
 			}
 			tokens = tokens[2:]
 		}
+		return tokens
 	}
 
 	code := maskNonCode(sql)
@@ -82,17 +83,24 @@ func scanRoleReferences(sql string) roleReferences {
 		}
 		if tokens[0].isKeyword("alter") && tokens[1].isKeyword("default") && tokens[2].isKeyword("privileges") {
 			tokens = tokens[3:]
+			// Consume each option's entire list before looking for the action.
+			// REVOKE is also a valid unquoted role or schema name.
 			for len(tokens) >= 2 && !tokens[0].isKeyword("grant") && !tokens[0].isKeyword("revoke") {
 				if tokens[0].isKeyword("for") && (tokens[1].isKeyword("role") || tokens[1].isKeyword("user")) {
-					addList(tokens[2:], true)
+					tokens = addList(tokens[2:], true)
+					continue
 				}
 				if tokens[0].isKeyword("in") && tokens[1].isKeyword("schema") {
-					for i := 2; i < len(tokens); i += 2 {
-						refs.defaultSchemas = append(refs.defaultSchemas, tokens[i].text)
-						if i+1 == len(tokens) || !tokens[i+1].isKeyword(",") {
+					tokens = tokens[2:]
+					for len(tokens) > 0 {
+						refs.defaultSchemas = append(refs.defaultSchemas, tokens[0].text)
+						tokens = tokens[1:]
+						if len(tokens) == 0 || !tokens[0].isKeyword(",") {
 							break
 						}
+						tokens = tokens[1:]
 					}
+					continue
 				}
 				tokens = tokens[1:]
 			}

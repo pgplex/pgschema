@@ -176,14 +176,20 @@ func TestPlan_ExternalRoleAndDefaultPrivileges(t *testing.T) {
 
 func TestPlan_ExternalDefaultPrivilegesOutsideSchema(t *testing.T) {
 	target, planDB := sharedTarget.NewDatabase(t), sharedPlanDB.NewDatabase(t)
-	planDB.Exec(t, "CREATE SCHEMA other")
-	config := externalConfig(target, planDB, writeSchemaFile(t, `
-		ALTER DEFAULT PRIVILEGES IN SCHEMA public, other GRANT SELECT ON TABLES TO PUBLIC;
-	`))
-	provider, err := CreateDesiredStateProvider(config)
-	require.NoError(t, err)
-	defer provider.Stop()
-	_, err = GeneratePlan(config, provider)
-	require.ErrorContains(t, err, "outside the managed schema")
-	require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 'other'::regnamespace"))
+	// Both roles already exist, so PostgreSQL would execute the GRANT if
+	// the scanner mistook the grantor's name for a REVOKE action.
+	target.Exec(t, "CREATE ROLE revoke; CREATE ROLE outside_reader")
+	planDB.Exec(t, "CREATE SCHEMA other; CREATE ROLE revoke; CREATE ROLE outside_reader")
+	for _, statement := range []string{
+		"ALTER DEFAULT PRIVILEGES IN SCHEMA public, other GRANT SELECT ON TABLES TO PUBLIC;",
+		"ALTER DEFAULT PRIVILEGES FOR ROLE revoke IN SCHEMA other GRANT SELECT ON TABLES TO outside_reader;",
+	} {
+		config := externalConfig(target, planDB, writeSchemaFile(t, statement))
+		provider, err := CreateDesiredStateProvider(config)
+		require.NoError(t, err)
+		_, err = GeneratePlan(config, provider)
+		require.NoError(t, provider.Stop())
+		require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 'other'::regnamespace"), statement)
+		require.ErrorContains(t, err, "outside the managed schema", statement)
+	}
 }
