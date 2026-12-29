@@ -136,10 +136,10 @@ func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*i
 		for _, row := range current.Memberships {
 			grantor := ir.RoleMembershipPair{Role: row.Role, Member: row.Grantor}
 			grants := extra[grantor]
-			if len(grants) == 0 || row.Grantor == current.BootstrapSuperuser || slices.ContainsFunc(grants, current.CreatorAdmin) {
+			if len(grants) == 0 || row.Grantor == current.BootstrapSuperuser || slices.ContainsFunc(grants, current.ProtectedAdmin) {
 				continue
 			}
-			if extra[row.Pair()] == nil {
+			if extra[row.Pair()] == nil || current.ProtectedAdmin(row) {
 				return nil, fmt.Errorf("cannot revoke %s from %s: the grant to %s depends on that administrator. Move the grant to another administrator before removing %s",
 					ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Grantor), ir.QuoteIdentifier(row.Member), ir.QuoteIdentifier(row.Grantor))
 			}
@@ -163,7 +163,7 @@ func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*i
 			Path: Path(pair.Role, pair.Member), Source: rows[0],
 		}
 		for _, row := range rows {
-			if current.CreatorAdmin(row) {
+			if current.ProtectedAdmin(row) {
 				continue
 			}
 			sql := fmt.Sprintf("REVOKE %s FROM %s", ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Member))

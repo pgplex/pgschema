@@ -34,26 +34,53 @@ func (a *roleAuthority) checkOwners(ctx context.Context, conn *sql.DB, changes [
 	var newDatabaseOwner string
 	var changesSchema bool
 	checked := make(map[string]bool)
+	// CREATE on a schema is checked as the recipient, using memberships
+	// at this point in the plan. Only the starting role differs.
+	recipient := *a
+	type destination struct{ schema, owner string }
+	checkedCreate := make(map[destination]bool)
 	for _, change := range changes {
 		owner := change.owner
+		if !checked[owner] {
+			checked[owner] = true
+			if a.roles[owner] == nil {
+				problems = append(problems, fmt.Sprintf("role %s, the new owner, does not exist", ir.QuoteIdentifier(owner)))
+			} else if !a.has(owner, setRole) {
+				grant := fmt.Sprintf("GRANT %s TO %s", ir.QuoteIdentifier(owner), ir.QuoteIdentifier(a.user))
+				if a.pg16 {
+					grant += " WITH SET TRUE"
+				}
+				problems = append(problems, fmt.Sprintf("it cannot SET ROLE to %s, the new owner; a superuser or an admin of that role can run: %s;", ir.QuoteIdentifier(owner), grant))
+			}
+		}
 		switch change.kind {
 		case "database":
 			newDatabaseOwner = owner
+			recipient.databaseOwner = owner
+			clear(checkedCreate)
 		case "schema":
 			changesSchema = true
-		}
-		if checked[owner] {
-			continue
-		}
-		checked[owner] = true
-		if a.roles[owner] == nil {
-			problems = append(problems, fmt.Sprintf("role %s, the new owner, does not exist", ir.QuoteIdentifier(owner)))
-		} else if !a.has(owner, setRole) {
-			grant := fmt.Sprintf("GRANT %s TO %s", ir.QuoteIdentifier(owner), ir.QuoteIdentifier(a.user))
-			if a.pg16 {
-				grant += " WITH SET TRUE"
+			if len(change.names) == 1 {
+				a.schemaOwners[change.names[0]] = owner
+				clear(checkedCreate)
 			}
-			problems = append(problems, fmt.Sprintf("it cannot SET ROLE to %s, the new owner; a superuser or an admin of that role can run: %s;", ir.QuoteIdentifier(owner), grant))
+		default:
+			if len(change.names) != 2 || a.roles[owner] == nil || a.roles[owner].Superuser {
+				continue
+			}
+			dest := destination{change.names[0], owner}
+			if checkedCreate[dest] {
+				continue
+			}
+			checkedCreate[dest] = true
+			recipient.user = owner
+			ok, err := recipient.canCreateOnSchema(ctx, conn, dest.schema)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				problems = append(problems, fmt.Sprintf("%s needs CREATE on schema %s to receive objects", ir.QuoteIdentifier(owner), ir.QuoteIdentifier(dest.schema)))
+			}
 		}
 	}
 	if newDatabaseOwner != "" && !a.createDB {
@@ -97,6 +124,26 @@ func (a *roleAuthority) canCreateOnDatabase(ctx context.Context, conn *sql.DB) (
 	if err != nil {
 		return false, fmt.Errorf("check CREATE on the database: %w", err)
 	}
+	return a.hasCreateGrant(rows)
+}
+
+// A schema transfer reassigns the old owner's ACL entry. It does not
+// restore CREATE if the old owner revoked that privilege from itself.
+func (a *roleAuthority) canCreateOnSchema(ctx context.Context, conn *sql.DB, schema string) (bool, error) {
+	rows, err := conn.QueryContext(ctx, `
+		SELECT CASE WHEN acl.grantee = 0 THEN ''
+		            WHEN acl.grantee = n.nspowner AND $2::text <> '' THEN $2::text
+		            ELSE pg_catalog.pg_get_userbyid(acl.grantee) END
+		FROM pg_catalog.pg_namespace n
+		CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(n.nspacl, pg_catalog.acldefault('n', n.nspowner))) acl
+		WHERE n.nspname = $1 AND acl.privilege_type = 'CREATE'`, schema, a.schemaOwners[schema])
+	if err != nil {
+		return false, fmt.Errorf("check CREATE on schema %s: %w", ir.QuoteIdentifier(schema), err)
+	}
+	return a.hasCreateGrant(rows)
+}
+
+func (a *roleAuthority) hasCreateGrant(rows *sql.Rows) (bool, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var grantee string

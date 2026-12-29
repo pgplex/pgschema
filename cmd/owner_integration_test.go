@@ -341,3 +341,35 @@ func TestSchemaOwnerApplyRefusedUpFront(t *testing.T) {
 	limited.apply(t, "app", saved)
 	limited.requireNoChanges(t, "app")
 }
+
+// The deployer can create the table, but a schema owner can revoke its own
+// CREATE. Catch the failed handoff before the enum change has to commit.
+func TestSchemaOwnerRequiresCreateBeforeEnumCommit(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `
+		CREATE ROLE dest_owner;
+		CREATE ROLE dest_deploy LOGIN CREATEROLE PASSWORD 'pw';
+		ALTER SCHEMA public OWNER TO dest_owner;
+		GRANT dest_owner TO dest_deploy;
+		REVOKE CREATE ON SCHEMA public FROM dest_owner;
+		GRANT CREATE ON SCHEMA public TO dest_deploy;
+		CREATE TYPE status AS ENUM ('draft');
+		ALTER TYPE status OWNER TO dest_owner;`)
+	writeFile(t, "pgschema.toml", `[cluster.roles.dest_reader]
+[schema]
+owner = "dest_owner"`)
+	writeFile(t, "schema.sql", `CREATE TYPE status AS ENUM ('draft','published');
+CREATE TABLE documents(id bigint PRIMARY KEY, state status DEFAULT 'published');`)
+	saved := reload(t, db.plan(t, "public"))
+	require.Greater(t, len(saved.Groups), 1)
+	deployer := db.as("dest_deploy", "pw")
+	err := deployer.tryApply("public", saved)
+	require.ErrorContains(t, err, "dest_owner needs CREATE on schema public")
+	require.ErrorContains(t, err, "Nothing was applied")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname='dest_reader'"))
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_enum WHERE enumtypid='status'::regtype AND enumlabel='published'"))
+
+	db.Exec(t, "GRANT CREATE ON SCHEMA public TO dest_owner")
+	deployer.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+}

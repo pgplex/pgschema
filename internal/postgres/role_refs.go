@@ -140,6 +140,12 @@ func granteeList(tokens []sqlToken) []sqlToken {
 	return nil
 }
 
+func roleExists(ctx context.Context, conn *sql.Conn, role string) (bool, error) {
+	var exists bool
+	err := conn.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1)", role).Scan(&exists)
+	return exists, err
+}
+
 // createRoleIfMissing creates a stub role and reports whether this call created
 // it. A successful CREATE ROLE is the only proof of ownership: duplicate_object
 // means the role pre-existed and is not ours to drop. Without CREATEROLE the
@@ -156,8 +162,7 @@ func createRoleIfMissing(ctx context.Context, conn *sql.Conn, role string) (bool
 		case "42710": // duplicate_object
 			return false, nil
 		case "42501": // insufficient_privilege
-			var exists bool
-			if qerr := conn.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1)", role).Scan(&exists); qerr == nil && exists {
+			if exists, qerr := roleExists(ctx, conn, role); qerr == nil && exists {
 				return false, nil
 			}
 			return false, fmt.Errorf("failed to create stub role %q: %w\nHint: the plan database user needs CREATEROLE to stub roles referenced by the schema; grant it, or create the role in the plan database first", role, err)

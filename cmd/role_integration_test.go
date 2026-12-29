@@ -324,10 +324,8 @@ func TestClusterRoles_ExactMembers(t *testing.T) {
 	db.requireNoChanges(t, "public")
 }
 
-// TestClusterRoles_PlanDatabaseOnTargetCluster covers apply --file with a plan
-// database on the target's own cluster. The placeholder made there for a role
-// the plan creates is visible to the target, so it has to be gone before the
-// plan is applied.
+// A missing grantee on a sibling database must not trigger even a temporary
+// CREATE ROLE or a GRANT to the plan user during apply --file.
 func TestClusterRoles_PlanDatabaseOnTargetCluster(t *testing.T) {
 	db, planDB := newTargetDB(t), newTargetDB(t)
 
@@ -344,28 +342,33 @@ login = true
 `)
 
 	target, planTarget := db.connection(), planDB.connection()
-	applyFile := func() {
+	applyFile := func() error {
 		t.Helper()
 		provider, err := planCmd.CreateDesiredStateProvider(&planCmd.PlanConfig{
 			TargetConnection: target, PlanDBConnection: planTarget, Schema: "public", File: "schema.sql",
 		})
 		require.NoError(t, err)
-		err = apply.ApplyMigration(&apply.ApplyConfig{
+		defer provider.Stop()
+		return apply.ApplyMigration(&apply.ApplyConfig{
 			TargetConnection: target, PlanDBConnection: planTarget,
 			Schema: "public", File: "schema.sql", AutoApprove: true, Quiet: true,
 		}, provider)
-		require.NoError(t, provider.Stop())
-		require.NoError(t, err)
+	}
+	err := applyFile()
+	require.ErrorContains(t, err, "missing from the external plan database")
+	require.ErrorContains(t, err, "embedded plan database")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname IN ('role_sc_owner', 'role_sc_reader')"))
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename='item'"))
 
-		// Stop must not take away a role the plan has made real since.
-		require.Equal(t, 2, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname IN ('role_sc_owner', 'role_sc_reader')"))
-		require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname IN ('role_sc_owner', 'role_sc_reader') AND rolcanlogin"))
+	// Existing roles can still be reconciled. A second run must converge.
+	db.Exec(t, "CREATE ROLE role_sc_owner; CREATE ROLE role_sc_reader")
+	for range 2 {
+		require.NoError(t, applyFile())
+		require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'role_sc_reader' AND rolcanlogin"))
 		require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('role_sc_reader', 'item', 'SELECT')::int"))
 		require.Zero(t, planDB.Count(t, `SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'pgschema\_tmp\_%'`))
 	}
-	applyFile()
-	// The second run finds the real roles and leaves them alone.
-	applyFile()
+	db.requireNoChanges(t, "public")
 }
 
 // A connection can start with SET ROLE already in effect. Both the login and
@@ -536,13 +539,27 @@ func TestClusterRoles_RevokeMultipleGrantors(t *testing.T) {
 	writeFile(t, "schema.sql", "")
 	// Keeping a dependent grant must not implicitly cascade a revoke.
 	writeFile(t, "pgschema.toml", `
+[cluster.roles."exact.admin"]
 [cluster.roles.exact_shared]
 members = ["exact.login"]
 `)
 	_, err = db.tryPlan("public")
 	require.ErrorContains(t, err, `cannot revoke exact_shared from "exact.admin": the grant to "exact.login" depends`)
 
-	writeFile(t, "pgschema.toml", "[cluster.roles.exact_shared]\nmembers = []\n")
+	writeFile(t, "pgschema.toml", `[cluster.roles."exact.admin"]
+[cluster.roles.exact_shared]
+members = []`)
+	// An external administrator is retained even when omitted. Revoking
+	// its grantor would invalidate that protected grant as well.
+	db.Exec(t, `SET ROLE "exact.admin";
+		GRANT exact_shared TO "exact.login" WITH ADMIN OPTION;
+		RESET ROLE;`)
+	_, err = db.tryPlan("public")
+	require.ErrorContains(t, err, `cannot revoke exact_shared from "exact.admin": the grant to "exact.login" depends`)
+	db.Exec(t, `SET ROLE "exact.admin";
+		REVOKE ADMIN OPTION FOR exact_shared FROM "exact.login";
+		RESET ROLE;`)
+
 	saved := reload(t, db.plan(t, "public"))
 	require.Contains(t, saved.HumanColored(false), "memberships: 3 to drop")
 	require.Contains(t, sqlOf(saved), `REVOKE exact_shared FROM "exact.login" GRANTED BY "exact.admin";`)

@@ -35,6 +35,21 @@ func TestRefuseForbiddenOwnerChange(t *testing.T) {
 		want       []string // parts of the refusal; none when the plan is allowed
 	}{
 		{name: "owns the table and is a member", setup: "GRANT O TO U; CREATE TABLE app.t (); ALTER TABLE app.t OWNER TO U", steps: []plan.Step{tableToO}},
+		{name: "destination lacks CREATE despite owning schema", setup: "GRANT O TO U; REVOKE CREATE ON SCHEMA app FROM O; CREATE TABLE app.t (); ALTER TABLE app.t OWNER TO U",
+			steps: []plan.Step{tableToO}, want: []string{"O needs CREATE on schema app"}},
+		{name: "destination inherits CREATE", setup: "GRANT O TO U; REVOKE CREATE ON SCHEMA app FROM O; GRANT CREATE ON SCHEMA app TO X; GRANT X TO O; CREATE TABLE app.t (); ALTER TABLE app.t OWNER TO U",
+			steps: []plan.Step{tableToO}},
+		{name: "destination can SET but does not inherit CREATE", minVersion: 16,
+			setup: "GRANT O TO U; REVOKE CREATE ON SCHEMA app FROM O; GRANT CREATE ON SCHEMA app TO X; GRANT X TO O WITH INHERIT FALSE; CREATE TABLE app.t (); ALTER TABLE app.t OWNER TO U",
+			steps: []plan.Step{tableToO}, want: []string{"O needs CREATE on schema app"}},
+		{name: "schema transfer provides CREATE", setup: "ALTER SCHEMA app OWNER TO U; GRANT O TO U; GRANT CREATE ON DATABASE D TO U; CREATE TABLE app.t (); ALTER TABLE app.t OWNER TO U",
+			steps: []plan.Step{alter("schema", "app", "ALTER SCHEMA app OWNER TO O;"), tableToO}},
+		{name: "schema transfer preserves missing CREATE", setup: "ALTER SCHEMA app OWNER TO U; REVOKE CREATE ON SCHEMA app FROM U; GRANT O TO U; GRANT CREATE ON DATABASE D TO U; CREATE TABLE app.t (); ALTER TABLE app.t OWNER TO U",
+			steps: []plan.Step{alter("schema", "app", "ALTER SCHEMA app OWNER TO O;"), tableToO}, want: []string{"O needs CREATE on schema app"}},
+		{name: "pg_database_owner receives a table", setup: "ALTER DATABASE D OWNER TO U; CREATE TABLE public.t (); ALTER TABLE public.t OWNER TO U",
+			steps: []plan.Step{alter("table", "public.t", "ALTER TABLE public.t OWNER TO pg_database_owner;")}},
+		{name: "new database owner inherits CREATE from pg_database_owner", setup: "GRANT O TO U; ALTER ROLE U CREATEDB; ALTER DATABASE D OWNER TO U; CREATE TABLE public.t (); ALTER TABLE public.t OWNER TO U",
+			steps: []plan.Step{alter("database", "D", "ALTER DATABASE D OWNER TO O;"), alter("table", "public.t", "ALTER TABLE public.t OWNER TO O;")}},
 		{name: "not a member of the new owner", setup: "CREATE TABLE app.t (); ALTER TABLE app.t OWNER TO U", steps: []plan.Step{tableToO},
 			want: []string{"cannot SET ROLE to O", "GRANT O TO U"}},
 		{name: "table of another role", setup: "GRANT O TO U; CREATE TABLE app.t (); ALTER TABLE app.t OWNER TO X", steps: []plan.Step{tableToO},
@@ -107,7 +122,7 @@ func TestRefuseForbiddenOwnerChange(t *testing.T) {
 			user := squeeze(fill("U"))
 			connection := &util.ConnectionConfig{Host: host, Port: port, Database: database, User: user, Password: "pw"}
 
-			refusal := checkRolePermissions(migrationPlan, connection, nil)
+			refusal := checkRolePermissions(migrationPlan, connection, "app", &util.Config{})
 
 			limited, err := util.Connect(connection)
 			require.NoError(t, err)
@@ -197,7 +212,7 @@ ALTER TABLE t OWNER TO ocl_user;`)
 	}
 	check := func(user, password string, steps ...plan.Step) error {
 		return checkRolePermissions(&plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}},
-			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password}, nil)
+			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password}, "public", &util.Config{})
 	}
 	limited := func(steps ...plan.Step) error { return check("ocl_user", "pw", steps...) }
 	change := plan.Step{Type: "table.owner", Operation: "alter", Path: "public.t", SQL: "ALTER TABLE t OWNER TO ocl_owner;"}
@@ -208,6 +223,12 @@ ALTER TABLE t OWNER TO ocl_user;`)
 	created := plan.Step{Type: "role", Operation: "create", Path: "ocl_new", SQL: "CREATE ROLE ocl_new;"}
 	toCreated := plan.Step{Type: "table.owner", Operation: "alter", Path: "public.t", SQL: "ALTER TABLE t OWNER TO ocl_new;"}
 	grantNew := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_new.ocl_user", SQL: "GRANT ocl_new TO ocl_user;"}
+	require.ErrorContains(t, limited(created, grantNew, toCreated), "ocl_new needs CREATE on schema public")
+	db.Exec(t, "GRANT CREATE ON SCHEMA public TO ocl_other")
+	giveCreate := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_other.ocl_new", SQL: "GRANT ocl_other TO ocl_new;"}
+	require.NoError(t, limited(created, grantNew, giveCreate, toCreated))
+	require.ErrorContains(t, limited(created, grantNew, toCreated, giveCreate), "ocl_new needs CREATE on schema public")
+	db.Exec(t, "GRANT CREATE ON SCHEMA public TO PUBLIC")
 	require.NoError(t, limited(grant, change))
 	if version >= 16 {
 		noSet := grant
@@ -251,5 +272,5 @@ ALTER TABLE t OWNER TO ocl_user;`)
 	require.ErrorContains(t, limited(grant, change), "does not have the privileges of ocl_other")
 
 	// A plan without ownership or role changes needs no connection.
-	require.NoError(t, checkRolePermissions(&plan.Plan{}, &util.ConnectionConfig{Host: "invalid.invalid"}, nil))
+	require.NoError(t, checkRolePermissions(&plan.Plan{}, &util.ConnectionConfig{Host: "invalid.invalid"}, "public", &util.Config{}))
 }

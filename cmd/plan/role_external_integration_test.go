@@ -1,10 +1,44 @@
 package plan
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+// Global management must not create placeholders, even on a separate
+// external cluster. An ordinary schema-only plan still stubs roles below.
+func TestExternalDatabase_GlobalRoles(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedPlanDB.NewDatabase(t)
+	target.Exec(t, "CREATE ROLE external_reader; CREATE ROLE external_owner")
+	config := externalConfig(target, planDB, writeSchemaFile(t, `
+		CREATE TABLE item (id int);
+		ALTER DEFAULT PRIVILEGES FOR ROLE external_reader IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;
+	`))
+	config.ConfigFile = filepath.Join(t.TempDir(), "pgschema.toml")
+	for _, settings := range []string{
+		"[cluster.roles.external_owner]",
+		"[schema]\nowner = \"external_owner\"",
+		"[database]\nowner = \"external_owner\"",
+		"[database]\ndefault_privileges = [\"external_owner\"]",
+	} {
+		require.NoError(t, os.WriteFile(config.ConfigFile, []byte(settings), 0600))
+		provider, err := CreateDesiredStateProvider(config)
+		require.NoError(t, err)
+		_, err = GeneratePlan(config, provider)
+		require.ErrorContains(t, err, "external_reader")
+		require.ErrorContains(t, err, "embedded plan database")
+		require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname='external_reader'"))
+		require.NoError(t, provider.Stop())
+	}
+	// A creator used only for global defaults never needs a placeholder.
+	planDB.Exec(t, "CREATE ROLE external_reader")
+	p := generateTestPlan(t, config)
+	require.True(t, p.HasAnyChanges())
+	require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname='external_owner'"))
+}
 
 // TestExternalDatabase_StubsReferencedRoles verifies that an external plan
 // database gets stub roles for the schema's grantees, and that only the roles

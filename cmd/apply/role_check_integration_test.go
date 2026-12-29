@@ -28,11 +28,14 @@ CREATE ROLE root_role SUPERUSER;
 CREATE ROLE reader;
 GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 
+	project := func(creators ...string) *util.Config {
+		return &util.Config{Database: &util.DatabaseConfig{DefaultPrivileges: creators}}
+	}
 	check := func(name, user, want string, steps ...plan.Step) {
 		t.Run(name, func(t *testing.T) {
 			target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: "pw"}
 			p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}}
-			refusal := checkRolePermissions(p, target, []string{"new_team", "staff"})
+			refusal := checkRolePermissions(p, target, "public", project("new_team", "staff"))
 
 			conn, err := util.Connect(target)
 			require.NoError(t, err)
@@ -75,8 +78,8 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 	t.Run("superuser still checks scope and creation order", func(t *testing.T) {
 		target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: db.User, Password: db.Password}
 		p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{defaults("new_team"), create}}}}
-		require.ErrorContains(t, checkRolePermissions(p, target, nil), "outside the configured")
-		require.ErrorContains(t, checkRolePermissions(p, target, []string{"new_team"}), "require role new_team")
+		require.ErrorContains(t, checkRolePermissions(p, target, "public", project()), "outside the configured")
+		require.ErrorContains(t, checkRolePermissions(p, target, "public", project("new_team")), "require role new_team")
 	})
 	const denied = "cannot change database default privileges for "
 	check("grant before defaults", "deploy", "", create, grant("new_team", "deploy"), defaults("new_team"))

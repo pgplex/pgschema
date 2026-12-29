@@ -171,7 +171,7 @@ func (cluster *ClusterConfig) Validate() error {
 func (cluster *ClusterConfig) RevokeBeforeGrant(current *Cluster) (bool, error) {
 	pairs := append(cluster.Memberships(), current.ExternalPaths...)
 	for _, row := range current.Memberships {
-		if current.CreatorAdmin(row) {
+		if current.ProtectedAdmin(row) {
 			pairs = append(pairs, row.Pair())
 		}
 	}
@@ -278,6 +278,13 @@ type RoleMembership struct {
 // from the bootstrap role to a non-superuser creator.
 func (cluster *Cluster) CreatorAdmin(row *RoleMembership) bool {
 	return row.Admin && !row.Usable() && row.Grantor == cluster.BootstrapSuperuser
+}
+
+// ProtectedAdmin preserves PostgreSQL's automatic creator grant, and ADMIN
+// grants to members outside the managed roles. The catalogs do not distinguish
+// provider administrators from other external administrators.
+func (cluster *Cluster) ProtectedAdmin(row *RoleMembership) bool {
+	return cluster.CreatorAdmin(row) || (row.Admin && cluster.Roles[row.Member] == nil)
 }
 
 // Pair identifies a membership across grantors.
