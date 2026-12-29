@@ -478,13 +478,15 @@ func refuseConnectedRoleChange(migrationPlan *plan.Plan, target *util.Connection
 		return fmt.Errorf("connect to check the applying role: %w", err)
 	}
 	defer conn.Close()
-	var currentUser string
-	if err := conn.QueryRowContext(context.Background(), "SELECT current_user").Scan(&currentUser); err != nil {
+	var currentUser, sessionUser string
+	if err := conn.QueryRowContext(context.Background(), "SELECT current_user, session_user").Scan(&currentUser, &sessionUser); err != nil {
 		return fmt.Errorf("check the applying role: %w", err)
 	}
 	for _, step := range roleChanges {
-		if diff.IsConnectedRoleChange(step.Type, step.Operation, step.Path, currentUser) {
-			return fmt.Errorf("the plan would %s role %s, which is the role applying it; apply as another role", step.Operation, ir.QuoteIdentifier(currentUser))
+		for _, role := range []string{currentUser, sessionUser} {
+			if diff.IsConnectedRoleChange(step.Type, step.Operation, step.Path, role) {
+				return fmt.Errorf("the plan would %s role %s, which is the role applying it; apply as another role", step.Operation, ir.QuoteIdentifier(role))
+			}
 		}
 	}
 	return nil

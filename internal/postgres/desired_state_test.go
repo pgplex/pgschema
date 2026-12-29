@@ -869,6 +869,16 @@ func TestReplaceSchemaInDefaultPrivileges(t *testing.T) {
 			expected: `ALTER DEFAULT PRIVILEGES IN SCHEMA "pgschema_tmp_x" GRANT SELECT ON TABLES TO r;`,
 		},
 		{
+			name:     "schema list with comments and quoted names",
+			sql:      `ALTER DEFAULT PRIVILEGES IN /*a*/ SCHEMA "Public", /*b*/ PUBLIC GRANT SELECT ON TABLES TO r;`,
+			expected: `ALTER DEFAULT PRIVILEGES IN /*a*/ SCHEMA "Public", /*b*/ "pgschema_tmp_x" GRANT SELECT ON TABLES TO r;`,
+		},
+		{
+			name:     "does not rewrite text inside an identifier",
+			sql:      `CREATE TABLE "IN SCHEMA public" (a int);`,
+			expected: `CREATE TABLE "IN SCHEMA public" (a int);`,
+		},
+		{
 			name:     "does not match partial schema names",
 			sql:      "ALTER DEFAULT PRIVILEGES IN SCHEMA public_data GRANT SELECT ON TABLES TO r;",
 			expected: "ALTER DEFAULT PRIVILEGES IN SCHEMA public_data GRANT SELECT ON TABLES TO r;",

@@ -13,7 +13,6 @@ import (
 
 // pseudoRoles are grantee keywords that never name a real role.
 var pseudoRoles = map[string]bool{
-	"public":       true,
 	"current_user": true,
 	"current_role": true,
 	"session_user": true,
@@ -27,100 +26,110 @@ var pseudoRoles = map[string]bool{
 // dollar-quoted bodies are skipped, so a role created inside a DO block is
 // invisible here — only its later use is (issue #450).
 func ExtractReferencedRoles(sql string) []string {
+	return scanRoleReferences(sql).roles
+}
+
+// ExtractDefaultPrivilegeRoles returns just the roles whose default privileges
+// the SQL changes. FOR ROLE (or FOR USER) can come before or after IN SCHEMA.
+func ExtractDefaultPrivilegeRoles(sql string) []string {
+	return scanRoleReferences(sql).grantors
+}
+
+type roleReferences struct {
+	roles          []string
+	grantors       []string
+	defaultSchemas []string
+}
+
+func scanRoleReferences(sql string) roleReferences {
+	var refs roleReferences
 	seen := make(map[string]bool)
-	var out []string
-	add := func(role string) {
-		if role == "" || pseudoRoles[role] || strings.HasPrefix(role, "pg_") || seen[role] {
-			return
-		}
-		seen[role] = true
-		out = append(out, role)
-	}
-
-	for _, role := range ExtractDefaultPrivilegeRoles(sql) {
-		add(role)
-	}
-
-	// Each clause pairs a statement keyword with the keyword that introduces
-	// its role list. Searching within a single statement (split on ';') keeps
-	// one GRANT's TO from being matched to the next statement's, and lets
-	// REVOKE GRANT OPTION FOR ... FROM find no TO after its GRANT and fall
-	// through to the REVOKE rule.
-	clauses := []struct{ stmt, list string }{
-		{"grant", "to"},
-		{"revoke", "from"},
-		{"policy", "to"},
-	}
-	for stmt := range strings.SplitSeq(codeOnly(sql), ";") {
-		for _, c := range clauses {
-			at := indexKeywordOutsideQuotes(stmt, 0, c.stmt)
-			if at < 0 {
-				continue
+	grantors := make(map[string]bool)
+	addList := func(tokens []sqlToken, grantor bool) {
+		for len(tokens) > 0 {
+			if tokens[0].isKeyword("group") && len(tokens) > 1 {
+				tokens = tokens[1:]
 			}
-			at = indexKeywordOutsideQuotes(stmt, at+len(c.stmt), c.list)
-			if at < 0 {
-				continue
+			name := tokens[0].text
+			// "current_user" is a real role. PostgreSQL treats "public"
+			// as PUBLIC even when quoted.
+			pseudo := name == "public" || (!tokens[0].quoted && pseudoRoles[name])
+			if !pseudo && !seen[name] && !strings.HasPrefix(name, "pg_") {
+				seen[name] = true
+				refs.roles = append(refs.roles, name)
 			}
-			for _, role := range parseRoleList(stmt, at+len(c.list)) {
-				add(role)
+			if grantor && !pseudo && !grantors[name] {
+				grantors[name] = true
+				refs.grantors = append(refs.grantors, name)
 			}
+			if len(tokens) < 2 || !tokens[1].isKeyword(",") {
+				return
+			}
+			tokens = tokens[2:]
 		}
 	}
-	return out
+
+	code := maskNonCode(sql)
+	for _, stmt := range splitStatementSpans(code) {
+		start := skipSpace(code, stmt.start)
+		if !hasKeywordAt(code, start, "grant") && !hasKeywordAt(code, start, "revoke") &&
+			!hasKeywordAt(code, start, "alter") && !hasKeywordAt(code, start, "create") {
+			continue
+		}
+		tokens := tokenize(code[stmt.start:stmt.end])
+		if len(tokens) < 3 {
+			continue
+		}
+		if tokens[0].isKeyword("alter") && tokens[1].isKeyword("default") && tokens[2].isKeyword("privileges") {
+			tokens = tokens[3:]
+			for len(tokens) >= 2 && !tokens[0].isKeyword("grant") && !tokens[0].isKeyword("revoke") {
+				if tokens[0].isKeyword("for") && (tokens[1].isKeyword("role") || tokens[1].isKeyword("user")) {
+					addList(tokens[2:], true)
+				}
+				if tokens[0].isKeyword("in") && tokens[1].isKeyword("schema") {
+					for i := 2; i < len(tokens); i += 2 {
+						refs.defaultSchemas = append(refs.defaultSchemas, tokens[i].text)
+						if i+1 == len(tokens) || !tokens[i+1].isKeyword(",") {
+							break
+						}
+					}
+				}
+				tokens = tokens[1:]
+			}
+		}
+		addList(granteeList(tokens), false)
+	}
+	return refs
 }
 
-// indexKeywordOutsideQuotes is indexKeyword that skips double-quoted
-// identifiers, so an object named "to" or "from" cannot be mistaken for the
-// keyword that introduces a role list.
-func indexKeywordOutsideQuotes(s string, start int, keyword string) int {
-	for i := start; i < len(s); i++ {
-		if s[i] == '"' {
-			if _, next, ok := parseQuotedIdent(s, i); ok {
-				i = next - 1
-				continue
-			}
-			return -1 // unterminated quote: nothing reliable follows
+// granteeList finds TO or FROM at statement level, outside any function
+// signature, column list or policy expression.
+func granteeList(tokens []sqlToken) []sqlToken {
+	if len(tokens) < 2 {
+		return nil
+	}
+	keyword := "to"
+	switch {
+	case tokens[0].isKeyword("grant"):
+	case tokens[0].isKeyword("revoke"):
+		keyword = "from"
+	case (tokens[0].isKeyword("create") || tokens[0].isKeyword("alter")) && tokens[1].isKeyword("policy"):
+		// ALTER POLICY ... ON [schema.]table RENAME TO names another
+		// policy. RENAME alone could also be the table name.
+		n := len(tokens)
+		if n >= 8 && tokens[n-3].isKeyword("rename") && tokens[n-2].isKeyword("to") &&
+			!tokens[n-4].isKeyword(".") && !tokens[n-4].isKeyword("on") {
+			return nil
 		}
-		if hasKeywordAt(s, i, keyword) {
-			return i
+	default:
+		return nil
+	}
+	for i, token := range tokens {
+		if token.depth == 0 && token.isKeyword(keyword) {
+			return tokens[i+1:]
 		}
 	}
-	return -1
-}
-
-// codeOnly returns sql with string literals, comments, and dollar-quoted
-// bodies replaced by a space, so a statement stays contiguous even when a
-// comment sits between its keywords (GRANT ... TO /* why */ app_user).
-func codeOnly(sql string) string {
-	var b strings.Builder
-	walkSQLCode(sql, func(code string) {
-		b.WriteString(code)
-		b.WriteByte(' ')
-	})
-	return b.String()
-}
-
-// parseRoleList parses a comma-separated list of role specifications starting
-// at i, e.g. `app_user, "Reader", GROUP admins WITH GRANT OPTION` yields the
-// three names. It stops at the first token that does not continue the list.
-func parseRoleList(s string, i int) []string {
-	var roles []string
-	for {
-		i = skipSpace(s, i)
-		if hasKeywordAt(s, i, "group") {
-			i = skipSpace(s, i+len("group"))
-		}
-		role, next, ok := parseIdent(s, i)
-		if !ok {
-			return roles
-		}
-		roles = append(roles, role)
-		i = skipSpace(s, next)
-		if i >= len(s) || s[i] != ',' {
-			return roles
-		}
-		i++
-	}
+	return nil
 }
 
 // createRoleIfMissing creates a stub role and reports whether this call created

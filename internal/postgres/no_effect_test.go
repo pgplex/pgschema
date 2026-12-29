@@ -58,6 +58,27 @@ GRANT "on" TO app_login;`,
 			gone: []string{"app_owner", "app_login", "app_legacy"},
 		},
 		{
+			name: "role metadata and operations on everything a role owns",
+			sql: `DROP OWNED BY legacy CASCADE;
+REASSIGN OWNED BY legacy, old TO app;
+COMMENT ON ROLE legacy IS 'secret';
+SECURITY LABEL ON ROLE legacy IS NULL;
+SECURITY LABEL FOR 'my provider' ON ROLE legacy IS 'label';
+SECURITY LABEL FOR "my provider" ON ROLE legacy IS 'label';
+COMMENT ON TABLE app IS 'on role';
+SECURITY LABEL FOR x ON TABLE app IS NULL;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectRole, SQL: "DROP OWNED BY legacy CASCADE"},
+				{Kind: NoEffectRole, SQL: "REASSIGN OWNED BY legacy, old TO app"},
+				{Kind: NoEffectRole, SQL: "COMMENT ON ROLE legacy IS"},
+				{Kind: NoEffectRole, SQL: "SECURITY LABEL ON ROLE legacy IS NULL"},
+				{Kind: NoEffectRole, SQL: "SECURITY LABEL FOR ON ROLE legacy IS"},
+				{Kind: NoEffectRole, SQL: `SECURITY LABEL FOR "my provider" ON ROLE legacy IS`},
+			},
+			gone: []string{"legacy", "secret"},
+			kept: []string{"COMMENT ON TABLE", "SECURITY LABEL FOR x ON TABLE"},
+		},
+		{
 			name: "a role named mapping is not a user mapping",
 			sql: `CREATE USER mapping;
 ALTER USER mapping NOLOGIN;

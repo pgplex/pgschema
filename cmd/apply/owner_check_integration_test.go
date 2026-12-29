@@ -184,7 +184,7 @@ func everyKindSteps() []plan.Step {
 // must let through because it cannot tell how they end.
 func TestRefuseForbiddenOwnerChange_LeavesToPostgreSQL(t *testing.T) {
 	db := sharedTarget.NewDatabase(t)
-	db.Exec(t, "CREATE ROLE ocl_user LOGIN PASSWORD 'pw'; CREATE ROLE ocl_owner; CREATE TABLE t ()")
+	db.Exec(t, "CREATE ROLE ocl_user LOGIN PASSWORD 'pw'; CREATE ROLE ocl_owner; CREATE TABLE t (); ALTER TABLE t OWNER TO ocl_user")
 	check := func(user, password string, steps ...plan.Step) error {
 		return refuseForbiddenOwnerChange(&plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}},
 			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password})
@@ -200,6 +200,15 @@ func TestRefuseForbiddenOwnerChange_LeavesToPostgreSQL(t *testing.T) {
 	toCreated := plan.Step{Type: "table.owner", Operation: "alter", Path: "public.t", SQL: "ALTER TABLE t OWNER TO ocl_new;"}
 	require.NoError(t, check("ocl_user", "pw", created, toCreated))
 	require.ErrorContains(t, check("ocl_user", "pw", toCreated), "role ocl_new, the new owner, does not exist")
+
+	// Unrelated role steps cannot make it possible to SET ROLE to ocl_owner.
+	alter := plan.Step{Type: "role", Operation: "alter", Path: "ocl_other", SQL: "ALTER ROLE ocl_other LOGIN;"}
+	otherGrant := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_owner.ocl_other", SQL: "GRANT ocl_owner TO ocl_other;"}
+	for _, unrelated := range []plan.Step{created, alter, otherGrant} {
+		require.ErrorContains(t, check("ocl_user", "pw", unrelated, change), "cannot SET ROLE to ocl_owner")
+	}
+	db.Exec(t, "CREATE ROLE ocl_other; GRANT ocl_other TO ocl_user")
+	require.NoError(t, check("ocl_user", "pw", otherGrant, change), "an indirect grant can help")
 
 	// Dropping a role gives nothing.
 	dropped := plan.Step{Type: "role", Operation: "drop", Path: "ocl_old", SQL: "DROP ROLE ocl_old;"}

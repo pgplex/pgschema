@@ -273,3 +273,128 @@ login = true
 	// The second run finds the real roles and leaves them alone.
 	applyFile()
 }
+
+// A connection can start with SET ROLE already in effect. Both the login and
+// its effective role are protected, including when applying another user's plan.
+func TestClusterRoles_SessionUser(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `
+		CREATE ROLE role_session_login LOGIN PASSWORD 'pw';
+		CREATE ROLE role_session_admin SUPERUSER;
+		GRANT role_session_admin TO role_session_login;
+		ALTER ROLE role_session_login SET role TO role_session_admin;
+	`)
+	login := db.as("role_session_login", "pw")
+	writeFile(t, "schema.sql", "")
+	for _, role := range []string{"role_session_login", "role_session_admin"} {
+		for _, setting := range []string{"createdb = true", `state = "absent"`} {
+			writeFile(t, "pgschema.toml", "[cluster.roles."+role+"]\n"+setting+"\n")
+			_, err := login.tryPlan("public")
+			require.ErrorContains(t, err, role+", which is the role running it")
+			saved := reload(t, db.plan(t, "public"))
+			require.ErrorContains(t, login.tryApply("public", saved), role+", which is the role applying it")
+		}
+	}
+}
+
+// A missing grant has no pg_auth_members row to fingerprint. The external
+// role still has to exist when a saved plan grants the membership.
+func TestClusterRoles_ExternalMemberDisappears(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE role_external_login LOGIN")
+	writeFile(t, "schema.sql", "")
+	writeFile(t, "pgschema.toml", `
+[cluster.roles.role_external_team]
+members = ["role_external_login"]
+`)
+	saved := reload(t, db.plan(t, "public"))
+	db.Exec(t, "DROP ROLE role_external_login")
+	require.ErrorContains(t, db.tryApply("public", saved), "schema fingerprint mismatch")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'role_external_team'"))
+}
+
+// Exercise the supported parts of #627 together, including an external login
+// and an unrelated provider membership. Planning twice must see the same drift.
+func TestClusterRoles_OwnershipDrift(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `
+		CREATE ROLE drift_provider LOGIN;
+		CREATE ROLE drift_login LOGIN;
+		GRANT drift_provider TO drift_login WITH ADMIN OPTION;
+		CREATE ROLE drift_owner;
+		CREATE ROLE drift_reader LOGIN;
+		CREATE TABLE documents(id integer PRIMARY KEY);
+		ALTER TABLE documents OWNER TO drift_provider;
+		ALTER SCHEMA public OWNER TO drift_provider;
+	`)
+	writeFile(t, "pgschema.toml", `
+[cluster.roles.drift_reader]
+login = false
+members = ["drift_login"]
+[database]
+owner = "drift_owner"
+[schema]
+owner = "drift_owner"
+`)
+	writeFile(t, "schema.sql", `
+CREATE TABLE documents(id integer PRIMARY KEY);
+ALTER DEFAULT PRIVILEGES IN SCHEMA public FOR ROLE drift_owner GRANT SELECT ON TABLES TO drift_reader;
+`)
+	saved := reload(t, db.plan(t, "public"))
+	var statements []string
+	for _, group := range saved.Groups {
+		for _, step := range group.Steps {
+			statements = append(statements, step.SQL)
+		}
+	}
+	require.ElementsMatch(t, []string{
+		"ALTER ROLE drift_reader WITH NOLOGIN;",
+		"GRANT drift_reader TO drift_login;",
+		"ALTER DATABASE " + db.Name + " OWNER TO drift_owner;",
+		"ALTER SCHEMA public OWNER TO drift_owner;",
+		"ALTER TABLE documents OWNER TO drift_owner;",
+		"ALTER DEFAULT PRIVILEGES FOR ROLE drift_owner IN SCHEMA public GRANT SELECT ON TABLES TO drift_reader;",
+	}, statements)
+	require.Equal(t, sqlOf(saved), sqlOf(db.plan(t, "public")))
+	db.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+	require.Equal(t, 1, db.Count(t, `
+		SELECT count(*) FROM pg_auth_members am
+		JOIN pg_roles r ON r.oid = am.roleid JOIN pg_roles m ON m.oid = am.member
+		WHERE r.rolname = 'drift_provider' AND m.rolname = 'drift_login'
+			AND r.rolcanlogin AND m.rolcanlogin AND am.admin_option`))
+}
+
+// PostgreSQL distinguishes the quoted role from the PUBLIC pseudo-role.
+// The privilege IR represents the latter as "PUBLIC" and cannot tell them
+// apart. An ambiguous grant must never turn into a grant to everyone.
+func TestClusterRoles_QuotedPublicGrantee(t *testing.T) {
+	db := newTargetDB(t)
+	writeFile(t, "pgschema.toml", `[cluster.roles."PUBLIC"]`)
+	for _, grant := range []string{
+		`GRANT SELECT ON t TO "PUBLIC";`,
+		`GRANT SELECT (id) ON t TO "PUBLIC";`,
+		`CREATE POLICY p ON t TO "PUBLIC" USING (true);`,
+		`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO "PUBLIC";`,
+	} {
+		writeFile(t, "schema.sql", "CREATE TABLE t(id int); "+grant)
+		_, err := db.tryPlan("public")
+		require.ErrorContains(t, err, "PUBLIC pseudo-role", grant)
+	}
+	// Mixed-case roles in policies are unambiguous and keep their spelling.
+	writeFile(t, "pgschema.toml", `[cluster.roles."Public"]
+[cluster.roles."PUBLIC"]
+[schema]
+owner = "PUBLIC"
+`)
+	writeFile(t, "schema.sql", `CREATE TABLE t(id int);
+		GRANT SELECT ON t TO PUBLIC;
+		CREATE POLICY p ON t TO "Public" USING (true);
+		CREATE POLICY everyone ON t TO PUBLIC USING (true);`)
+	p := db.plan(t, "public")
+	require.Contains(t, sqlOf(p), `TO "Public" USING`)
+	require.Contains(t, sqlOf(p), `TO PUBLIC USING`)
+	require.Contains(t, sqlOf(p), "GRANT SELECT ON TABLE t TO PUBLIC;")
+	db.apply(t, "public", p)
+	db.requireNoChanges(t, "public")
+}

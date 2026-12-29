@@ -34,7 +34,7 @@ type ownerChange struct {
 // membership the plan itself creates is left to PostgreSQL, as are the
 // privileges the steps between two ownership changes need.
 func refuseForbiddenOwnerChange(migrationPlan *plan.Plan, target *util.ConnectionConfig) error {
-	changes, changesRoles := ownerChanges(migrationPlan)
+	changes, roles := ownerChanges(migrationPlan)
 	if len(changes) == 0 {
 		return nil
 	}
@@ -43,20 +43,34 @@ func refuseForbiddenOwnerChange(migrationPlan *plan.Plan, target *util.Connectio
 		return fmt.Errorf("connect to check the ownership changes: %w", err)
 	}
 	defer conn.Close()
-	return checkOwnerChanges(context.Background(), conn, changes, changesRoles)
+	return checkOwnerChanges(context.Background(), conn, changes, roles)
 }
 
-// ownerChanges returns the ownership steps of a plan, and whether the plan also
-// creates or alters roles or grants memberships.
-func ownerChanges(migrationPlan *plan.Plan) (changes []ownerChange, changesRoles bool) {
+// Role steps can change which owners the applying role can reach. Creating
+// an unrelated role, for example, cannot give it access to an existing one.
+type plannedRoles struct {
+	created map[string]bool
+	altered bool
+	members []string // recipients of planned grants
+}
+
+func ownerChanges(migrationPlan *plan.Plan) (changes []ownerChange, roles plannedRoles) {
+	roles.created = make(map[string]bool)
 	for _, group := range migrationPlan.Groups {
 		for _, step := range group.Steps {
 			switch step.Type {
 			case diff.DiffTypeRole.String():
-				changesRoles = changesRoles || step.Operation != diff.DiffOperationDrop.String()
+				switch step.Operation {
+				case diff.DiffOperationCreate.String():
+					roles.created[diff.SplitPath(step.Path)[0]] = true
+				case diff.DiffOperationAlter.String():
+					roles.altered = true
+				}
 				continue
 			case diff.DiffTypeRoleMembership.String():
-				changesRoles = true
+				if names := diff.SplitPath(step.Path); len(names) == 2 {
+					roles.members = append(roles.members, names[1])
+				}
 				continue
 			}
 			kind, ok := strings.CutSuffix(step.Type, ".owner")
@@ -76,7 +90,7 @@ func ownerChanges(migrationPlan *plan.Plan) (changes []ownerChange, changesRoles
 			})
 		}
 	}
-	return changes, changesRoles
+	return changes, roles
 }
 
 // applyingRole answers what the role applying the plan may do, and remembers
@@ -104,7 +118,7 @@ func (r *applyingRole) hasPrivilegesOf(ctx context.Context, owner string) (bool,
 	return has, nil
 }
 
-func checkOwnerChanges(ctx context.Context, conn *sql.DB, changes []ownerChange, changesRoles bool) error {
+func checkOwnerChanges(ctx context.Context, conn *sql.DB, changes []ownerChange, roles plannedRoles) error {
 	role := &applyingRole{conn: conn, inheritsFrom: make(map[string]bool)}
 	var superuser, createDB, createOnDatabase bool
 	var databaseOwner string
@@ -123,6 +137,23 @@ func checkOwnerChanges(ctx context.Context, conn *sql.DB, changes []ownerChange,
 		return nil
 	}
 
+	// For a chain of grants to help, at least one must go to the applying
+	// role, a role it already belongs to, or one it creates (PostgreSQL 16+
+	// can grant membership to the creator automatically).
+	var gainsMembership bool
+	if len(roles.members) > 0 {
+		err := conn.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT FROM pg_catalog.pg_roles
+				WHERE rolname = ANY($1::text[]) AND pg_catalog.pg_has_role(oid, 'MEMBER'))`,
+			roles.members).Scan(&gainsMembership)
+		if err != nil {
+			return fmt.Errorf("check recipients of planned role grants: %w", err)
+		}
+		for _, member := range roles.members {
+			gainsMembership = gainsMembership || roles.created[member]
+		}
+	}
+
 	var problems []string
 
 	// The new owners: the role has to be able to SET ROLE to each of them.
@@ -136,8 +167,11 @@ func checkOwnerChanges(ctx context.Context, conn *sql.DB, changes []ownerChange,
 			newDatabaseOwner = change.owner
 		}
 	}
-	if !changesRoles {
+	if !gainsMembership {
 		for _, owner := range newOwners {
+			if roles.created[owner] {
+				continue
+			}
 			var canSetRole bool
 			err := conn.QueryRowContext(ctx, "SELECT pg_catalog.pg_has_role(oid, $2) FROM pg_catalog.pg_roles WHERE rolname = $1", owner, role.setRole).Scan(&canSetRole)
 			switch {
@@ -161,7 +195,14 @@ func checkOwnerChanges(ctx context.Context, conn *sql.DB, changes []ownerChange,
 
 	// The current owners: the role has to own what changes hands, or hold the
 	// privileges of the role that does.
-	if !changesRoles {
+	// Before PostgreSQL 16, ALTER ROLE ... INHERIT on an intermediate
+	// role can make privileges available without a new membership.
+	mayInherit := gainsMembership || (roles.altered && role.setRole == "MEMBER")
+	if !mayInherit {
+		if roles.created[newDatabaseOwner] {
+			// The implicit owner of public will be a role not yet created.
+			role.inheritsFrom[newDatabaseOwner] = true
+		}
 		foreign, err := role.foreignOwners(ctx, changes, databaseOwner, newDatabaseOwner)
 		if err != nil {
 			return err

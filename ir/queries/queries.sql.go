@@ -377,6 +377,7 @@ SELECT
     -- Grantee resolved here rather than with one pg_roles lookup per row
     -- (issue #644). Empty when the grantee role no longer exists.
     COALESCE(CASE WHEN e.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END, '')::text AS grantee_name,
+    (e.grantee = 0)::boolean AS is_public,
     e.privilege_type,
     e.is_grantable
 FROM exploded e
@@ -388,6 +389,7 @@ type GetColumnPrivilegesForSchemaRow struct {
 	TableName     string         `db:"table_name" json:"table_name"`
 	ColumnName    string         `db:"column_name" json:"column_name"`
 	GranteeName   sql.NullString `db:"grantee_name" json:"grantee_name"`
+	IsPublic      sql.NullBool   `db:"is_public" json:"is_public"`
 	PrivilegeType sql.NullString `db:"privilege_type" json:"privilege_type"`
 	IsGrantable   sql.NullBool   `db:"is_grantable" json:"is_grantable"`
 }
@@ -407,6 +409,7 @@ func (q *Queries) GetColumnPrivilegesForSchema(ctx context.Context, dollar_1 sql
 			&i.TableName,
 			&i.ColumnName,
 			&i.GranteeName,
+			&i.IsPublic,
 			&i.PrivilegeType,
 			&i.IsGrantable,
 		); err != nil {
@@ -1547,6 +1550,7 @@ SELECT
         WHEN 'n' THEN 'SCHEMAS'
     END AS object_type,
     COALESCE(r.rolname, 'PUBLIC') AS grantee,
+    (a.grantee_oid = 0)::boolean AS is_public,
     a.privilege_type,
     a.is_grantable
 FROM acl_expanded a
@@ -1558,6 +1562,7 @@ type GetDefaultPrivilegesForSchemaRow struct {
 	OwnerRole     sql.NullString `db:"owner_role" json:"owner_role"`
 	ObjectType    sql.NullString `db:"object_type" json:"object_type"`
 	Grantee       sql.NullString `db:"grantee" json:"grantee"`
+	IsPublic      sql.NullBool   `db:"is_public" json:"is_public"`
 	PrivilegeType sql.NullString `db:"privilege_type" json:"privilege_type"`
 	IsGrantable   sql.NullBool   `db:"is_grantable" json:"is_grantable"`
 }
@@ -1576,6 +1581,7 @@ func (q *Queries) GetDefaultPrivilegesForSchema(ctx context.Context, dollar_1 sq
 			&i.OwnerRole,
 			&i.ObjectType,
 			&i.Grantee,
+			&i.IsPublic,
 			&i.PrivilegeType,
 			&i.IsGrantable,
 		); err != nil {
@@ -3541,6 +3547,7 @@ SELECT
     -- Grantee resolved here rather than with one pg_roles lookup per row
     -- (issue #644). Empty when the grantee role no longer exists.
     COALESCE(CASE WHEN e.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END, '')::text AS grantee_name,
+    (e.grantee = 0)::boolean AS is_public,
     e.privilege_type,
     e.is_grantable,
     e.owner
@@ -3554,6 +3561,7 @@ type GetPrivilegesForSchemaRow struct {
 	ObjectName    sql.NullString `db:"object_name" json:"object_name"`
 	ObjectType    sql.NullString `db:"object_type" json:"object_type"`
 	GranteeName   sql.NullString `db:"grantee_name" json:"grantee_name"`
+	IsPublic      sql.NullBool   `db:"is_public" json:"is_public"`
 	PrivilegeType sql.NullString `db:"privilege_type" json:"privilege_type"`
 	IsGrantable   sql.NullBool   `db:"is_grantable" json:"is_grantable"`
 	Owner         sql.NullString `db:"owner" json:"owner"`
@@ -3574,6 +3582,7 @@ func (q *Queries) GetPrivilegesForSchema(ctx context.Context, dollar_1 sql.NullS
 			&i.ObjectName,
 			&i.ObjectType,
 			&i.GranteeName,
+			&i.IsPublic,
 			&i.PrivilegeType,
 			&i.IsGrantable,
 			&i.Owner,

@@ -2495,6 +2495,7 @@ SELECT
         WHEN 'n' THEN 'SCHEMAS'
     END AS object_type,
     COALESCE(r.rolname, 'PUBLIC') AS grantee,
+    (a.grantee_oid = 0)::boolean AS is_public,
     a.privilege_type,
     a.is_grantable
 FROM acl_expanded a
@@ -2670,6 +2671,7 @@ SELECT
     -- Grantee resolved here rather than with one pg_roles lookup per row
     -- (issue #644). Empty when the grantee role no longer exists.
     COALESCE(CASE WHEN e.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END, '')::text AS grantee_name,
+    (e.grantee = 0)::boolean AS is_public,
     e.privilege_type,
     e.is_grantable,
     e.owner
@@ -2830,6 +2832,7 @@ SELECT
     -- Grantee resolved here rather than with one pg_roles lookup per row
     -- (issue #644). Empty when the grantee role no longer exists.
     COALESCE(CASE WHEN e.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END, '')::text AS grantee_name,
+    (e.grantee = 0)::boolean AS is_public,
     e.privilege_type,
     e.is_grantable
 FROM exploded e

@@ -2640,6 +2640,11 @@ func (i *Inspector) buildRLSPolicies(ctx context.Context, schema *IR, targetSche
 		schemaName := policyRow.Schemaname
 		tableName := policyRow.Tablename
 		policyName := policyRow.Policyname
+		// The policy query returns lowercase public for OID 0. Check
+		// before normalization converts that spelling to PUBLIC.
+		if slices.Contains(policyRow.Roles, "PUBLIC") {
+			return fmt.Errorf(`policy %s names the role "PUBLIC", which cannot be distinguished from the PUBLIC pseudo-role`, QuoteIdentifier(policyName))
+		}
 
 		var pCommand PolicyCommand
 		if policyRow.Cmd.Valid {
@@ -2901,6 +2906,15 @@ func (i *Inspector) validateSchema(ctx context.Context, schemaName string, quote
 	return nil
 }
 
+// Privilege IR uses "PUBLIC" for the pseudo-role. Never turn a grant to
+// a real role with that spelling into a grant to every user.
+func checkGrantee(name string, isPublic bool) error {
+	if name == "PUBLIC" && !isPublic {
+		return fmt.Errorf(`cannot represent a grant to the role "PUBLIC" without confusing it with the PUBLIC pseudo-role`)
+	}
+	return nil
+}
+
 // buildPrivileges retrieves explicit privilege grants for objects in the schema
 func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchema string) error {
 	rows, err := i.queries.GetPrivilegesForSchema(ctx, sql.NullString{String: targetSchema, Valid: true})
@@ -2946,7 +2960,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 		}
 
 		// Skip owner grants (owners implicitly have all privileges)
-		if grantee == owner {
+		if !row.IsPublic.Bool && grantee == owner {
 			continue
 		}
 
@@ -2960,6 +2974,9 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 			continue
 		}
 
+		if err := checkGrantee(grantee, row.IsPublic.Bool); err != nil {
+			return err
+		}
 		// Check for default PUBLIC grants that should be excluded
 		if grantee == "PUBLIC" {
 			if (objectType == "FUNCTION" || objectType == "PROCEDURE" || objectType == "AGGREGATE") && privilegeType == "EXECUTE" {
@@ -3120,6 +3137,9 @@ func (i *Inspector) buildDefaultPrivileges(ctx context.Context, schema *IR, targ
 			continue
 		}
 
+		if err := checkGrantee(p.Grantee.String, p.IsPublic.Bool); err != nil {
+			return err
+		}
 		key := privKey{
 			OwnerRole:       p.OwnerRole.String,
 			ObjectType:      p.ObjectType.String,
@@ -3325,6 +3345,9 @@ func (i *Inspector) buildColumnPrivileges(ctx context.Context, schema *IR, targe
 			continue
 		}
 
+		if err := checkGrantee(grantee, row.IsPublic.Bool); err != nil {
+			return err
+		}
 		key := colPrivKey{
 			TableName:       tableName,
 			Grantee:         grantee,

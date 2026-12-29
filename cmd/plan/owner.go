@@ -46,7 +46,9 @@ func validateOwner(ctx context.Context, cfg *util.ConnectionConfig, table, owner
 func applyManagedOwner(current, desired *ir.IR, schemaName, owner string) {
 	for _, state := range []*ir.IR{current, desired} {
 		schema, ok := state.GetSchema(schemaName)
-		if !ok {
+		// PUBLIC is the pseudo-role in the privilege IR, even when the
+		// configured owner is a role with that exact uppercase spelling.
+		if !ok || owner == "PUBLIC" {
 			continue
 		}
 		kept := schema.Privileges[:0:0]
