@@ -130,6 +130,56 @@ func TestDataForeignKeyActions(t *testing.T) {
 	require.NoError(t, check())
 }
 
+// A foreign key is the same one in both states by its name and its table, and
+// every key is looked at: harmless ones before it do not hide it.
+func TestDataForeignKeyActions_SameKey(t *testing.T) {
+	key := func(schema, table, name, rule string) *ir.IncomingForeignKey {
+		return &ir.IncomingForeignKey{Schema: schema, Table: table, Name: name, ReferencedTable: "ref_item", ReferencedColumns: []string{"id"}, DeleteRule: rule, UpdateRule: "NO ACTION"}
+	}
+	const (
+		inBoth     = `foreign key "fk" of table "rate" references the table with ON DELETE CASCADE. PostgreSQL would then`
+		inDatabase = "in the database "
+		keyFirst   = "Make the foreign key change in a plan of its own first"
+	)
+	for name, tc := range map[string]struct {
+		current []*ir.IncomingForeignKey
+		// desired is the key of the schema files with the action.
+		table, name string
+		want        []string
+	}{
+		"same key":                   {[]*ir.IncomingForeignKey{key("public", "rate", "fk", "CASCADE")}, "rate", "fk", []string{", and " + inBoth}},
+		"harmless key before it":     {[]*ir.IncomingForeignKey{key("public", "audit", "fk", "NO ACTION"), key("public", "rate", "fk", "CASCADE")}, "rate", "fk", []string{inBoth}},
+		"only harmless keys":         {[]*ir.IncomingForeignKey{key("public", "audit", "fk", "NO ACTION")}, "rate", "fk", []string{"in the schema files foreign key", "add the foreign key or the action in the next plan"}},
+		"another name":               {[]*ir.IncomingForeignKey{key("public", "rate", "old_fk", "CASCADE")}, "rate", "fk", []string{inDatabase + `foreign key "old_fk"`, keyFirst}},
+		"another table":              {[]*ir.IncomingForeignKey{key("public", "audit", "fk", "CASCADE")}, "rate", "fk", []string{inDatabase + `foreign key "fk" of table "audit"`, keyFirst}},
+		"same table in other schema": {[]*ir.IncomingForeignKey{key("app", "rate", "fk", "CASCADE")}, "rate", "fk", []string{inDatabase + `foreign key "fk" of table "app"."rate"`, "NO ACTION or RESTRICT"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			current, item := dataState()
+			desired, _ := dataState()
+			item.IncomingForeignKeys = tc.current
+			for _, table := range []string{"audit", "rate"} {
+				current.Schemas["public"].SetTable(table, &ir.Table{Name: table, Schema: "public"})
+			}
+			constraint := func(name, rule string) *ir.Constraint {
+				return &ir.Constraint{
+					Type: ir.ConstraintTypeForeignKey, Name: name, ReferencedSchema: "public", ReferencedTable: "ref_item",
+					ReferencedColumns: []*ir.ConstraintColumn{{Name: "id"}}, DeleteRule: rule, UpdateRule: "NO ACTION",
+				}
+			}
+			desired.Schemas["public"].SetTable(tc.table, &ir.Table{Name: tc.table, Schema: "public", Constraints: map[string]*ir.Constraint{
+				"a_harmless": constraint("a_harmless", "NO ACTION"), tc.name: constraint(tc.name, "CASCADE"),
+			}})
+			// A table whose row change sets nothing off comes first.
+			changes := []diff.DataChange{{Table: "color", UpdatedColumns: []string{"name"}}, {Table: "ref_item", Deletes: true}}
+			err := rejectForeignKeyActions(changes, current, desired, "public")
+			for _, want := range tc.want {
+				require.ErrorContains(t, err, want)
+			}
+		})
+	}
+}
+
 func TestDataPlanDatabase(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")

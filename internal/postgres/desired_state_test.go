@@ -1490,6 +1490,16 @@ func TestQualifyInsertTargets(t *testing.T) {
 			`CREATE FUNCTION log() RETURNS void LANGUAGE sql AS $$ INSERT INTO audit VALUES (1) $$;`,
 			`CREATE FUNCTION log() RETURNS void LANGUAGE sql AS $$ INSERT INTO audit VALUES (1) $$;`,
 		},
+		// Nothing is written there while loading, and audit may be a table of
+		// another schema.
+		"BEGIN ATOMIC body": {
+			`CREATE FUNCTION log() RETURNS void LANGUAGE sql BEGIN ATOMIC INSERT INTO audit VALUES (1); INSERT INTO public /* x */ . b VALUES (CASE WHEN true THEN 1 END); END; INSERT INTO a VALUES (1);`,
+			`CREATE FUNCTION log() RETURNS void LANGUAGE sql BEGIN ATOMIC INSERT INTO audit VALUES (1); INSERT INTO "pgschema_tmp_1" /* x */ . b VALUES (CASE WHEN true THEN 1 END); END; INSERT INTO "pgschema_tmp_1".a VALUES (1);`,
+		},
+		"rule": {
+			`CREATE RULE r AS ON INSERT TO a DO ALSO INSERT INTO audit VALUES (1); INSERT INTO a VALUES (1);`,
+			`CREATE RULE r AS ON INSERT TO a DO ALSO INSERT INTO audit VALUES (1); INSERT INTO "pgschema_tmp_1".a VALUES (1);`,
+		},
 		"quoted identifier containing keywords": {
 			`SELECT "INSERT INTO name", "x""INSERT INTO hi" FROM x;`,
 			`SELECT "INSERT INTO name", "x""INSERT INTO hi" FROM x;`,

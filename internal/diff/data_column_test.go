@@ -122,6 +122,26 @@ func TestDataColumnWidenAndNarrow(t *testing.T) {
 	require.Contains(t, steps[1].Statements[0].SQL, "TYPE numeric(6,1)")
 }
 
+// The row that is too long and the one that is NULL are both gone before the
+// column gets its new type and NOT NULL.
+func TestDataColumnNarrowAndRequire(t *testing.T) {
+	current := dataTestTable("item", textColumns("id", "name"), []string{"id"},
+		[]string{"1", "\x00"}, []string{"2", "too long"})
+	desired := dataTestTable("item", textColumns("id", "name"), []string{"id"}, []string{"1", "Anvil"})
+	length := 5
+	desired.Columns[1].DataType = "varchar"
+	desired.Columns[1].MaxLength = &length
+	desired.Columns[1].IsNullable = false
+
+	diffs, err := GenerateMigrationForTarget(dataTestIR(current), dataTestIR(desired), "public", 19)
+	require.NoError(t, err)
+	require.Len(t, diffs, 4)
+	require.Equal(t, "UPDATE item SET name = 'Anvil' WHERE id = '1';", diffs[0].Statements[0].SQL)
+	require.Equal(t, "DELETE FROM item WHERE id = '2';", diffs[1].Statements[0].SQL)
+	require.Contains(t, diffs[2].Statements[0].SQL, "ALTER COLUMN name TYPE varchar(5)")
+	require.Equal(t, "ALTER TABLE item ALTER COLUMN name SET NOT NULL;", diffs[3].Statements[0].SQL)
+}
+
 func TestDataColumnNumericBackfill(t *testing.T) {
 	// With a fixed precision, increasing scale takes digits away from the
 	// integer part. Neither endpoint can hold both values without loss.

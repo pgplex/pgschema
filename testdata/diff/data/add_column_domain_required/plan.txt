@@ -1,0 +1,29 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+  rows: 2 to modify
+
+Tables:
+  ~ country
+    + state (column)
+    ~ state (column)
+    ~ AU (row)
+        state: 'old'
+    ~ NZ (row)
+        state: 'new'
+
+SQL to be executed:
+--------------------------------------------------
+
+-- Transaction Group #1
+ALTER TABLE country ADD COLUMN state status;
+
+UPDATE country SET state = 'old' WHERE code = 'AU';
+
+UPDATE country SET state = 'new' WHERE code = 'NZ';
+
+ALTER TABLE country ADD CONSTRAINT country_state_not_null NOT NULL state NOT VALID;
+
+-- Transaction Group #2
+ALTER TABLE country VALIDATE CONSTRAINT country_state_not_null;
