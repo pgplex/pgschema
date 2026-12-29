@@ -129,3 +129,81 @@ CREATE INDEX search_by_label ON documents (label);`)
 		})
 	}
 }
+
+// An unrelated grant cannot confer SET on the intended owner. Without the
+// check, ADD VALUE commits the new role and enum label before the transfer fails.
+func TestOwnershipBeforeEnumCommit(t *testing.T) {
+	db := newTargetDB(t)
+	version, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	if version < 16 {
+		t.Skip("requires separate INHERIT and SET options")
+	}
+	db.Exec(t, `
+CREATE ROLE app_owner;
+CREATE ROLE limited_deploy LOGIN CREATEROLE PASSWORD 'pw';
+ALTER SCHEMA public OWNER TO app_owner;
+GRANT app_owner TO limited_deploy WITH INHERIT TRUE, SET FALSE;
+CREATE TYPE status AS ENUM ('draft');
+ALTER TYPE status OWNER TO app_owner;`)
+	writeFile(t, "pgschema.toml", `[cluster.roles.unrelated]
+members = ["limited_deploy"]
+[schema]
+owner = "app_owner"`)
+	writeFile(t, "schema.sql", `CREATE TYPE status AS ENUM ('draft','published');
+CREATE TABLE documents(id bigint PRIMARY KEY, state status DEFAULT 'published');`)
+
+	saved := reload(t, db.plan(t, "public"))
+	require.Greater(t, len(saved.Groups), 1)
+	require.Contains(t, sqlOf(saved), "ALTER TABLE documents OWNER TO app_owner;")
+	limited := db.as("limited_deploy", "pw")
+	err = limited.tryApply("public", saved)
+	require.ErrorContains(t, err, "cannot SET ROLE to app_owner")
+	require.ErrorContains(t, err, "Nothing was applied")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'unrelated'"))
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_enum WHERE enumtypid = 'status'::regtype AND enumlabel = 'published'"))
+
+	db.Exec(t, "GRANT app_owner TO limited_deploy WITH SET TRUE")
+	limited.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+}
+
+// Dependencies can appear outside the target after planning, without
+// invalidating the target fingerprint. Check again even for a superuser.
+func TestDropRoleBeforeConcurrentIndex(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `CREATE ROLE "retire.me"; CREATE TABLE documents(id bigint PRIMARY KEY, label text);`)
+	db.Exec(t, `CREATE DATABASE "Other.DB"`)
+	other := db.named("Other.DB").Connect(t)
+	writeFile(t, "pgschema.toml", `[cluster.roles."retire.me"]
+state = "absent"`)
+	writeFile(t, "schema.sql", `CREATE TABLE documents(id bigint PRIMARY KEY, label text);
+CREATE INDEX search_by_label ON documents (label);`)
+	saved := reload(t, db.plan(t, "public"))
+	require.Greater(t, len(saved.Groups), 1)
+	require.Contains(t, sqlOf(saved), "CREATE INDEX CONCURRENTLY")
+	require.Contains(t, sqlOf(saved), `DROP ROLE "retire.me";`)
+
+	execOther := func(sql string) {
+		t.Helper()
+		_, err := other.Exec(sql)
+		require.NoError(t, err)
+	}
+	check := func() {
+		t.Helper()
+		err := db.tryApply("public", saved)
+		require.ErrorContains(t, err, `cannot drop role "retire.me"`)
+		require.ErrorContains(t, err, `database "Other.DB"`)
+		require.ErrorContains(t, err, "Nothing was applied")
+		require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='search_by_label'"))
+	}
+	execOther(`CREATE TABLE other_data(id int); ALTER TABLE other_data OWNER TO "retire.me"`)
+	check()
+	execOther(`DROP TABLE other_data; GRANT CONNECT ON DATABASE "Other.DB" TO "retire.me"`)
+	check()
+	execOther(`REVOKE CONNECT ON DATABASE "Other.DB" FROM "retire.me"; ALTER DATABASE "Other.DB" OWNER TO "retire.me"`)
+	check()
+	execOther(`ALTER DATABASE "Other.DB" OWNER TO ` + db.User)
+	db.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+}

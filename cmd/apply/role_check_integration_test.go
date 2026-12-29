@@ -32,7 +32,7 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 		t.Run(name, func(t *testing.T) {
 			target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: "pw"}
 			p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}}
-			refusal := refuseForbiddenRoleChange(p, target)
+			refusal := checkRolesAndOwners(p, target)
 
 			conn, err := util.Connect(target)
 			require.NoError(t, err)

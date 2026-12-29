@@ -94,7 +94,7 @@ Error: role deployer may not make the ownership changes in this plan:
 Nothing was applied. Grant the role what it lacks, or apply as a role that has it
 ```
 
-The check covers ownership changes only, and `plan` does not make it, because a plan can be applied by another role. When the plan itself creates or alters roles or grants memberships, the parts that can depend on those are left to PostgreSQL.
+The check runs during `apply` because a different account may have created the plan. It follows direct and indirect memberships, including grants and revokes earlier in the plan. For example, granting `app_owner` to `deployer` before a transfer can give it the required `SET ROLE` access. Granting an unrelated role or granting `app_owner` after the transfer cannot. On PostgreSQL 16 and later, inheriting a role's privileges and being allowed to `SET ROLE` to it are separate permissions.
 
 A common setup is a login role for deployments that is a member of a non-login owner role:
 

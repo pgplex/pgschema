@@ -285,20 +285,6 @@ func TestOwnerOfShadowedNamesKeepsSchema(t *testing.T) {
 	}
 }
 
-func TestNewOwner(t *testing.T) {
-	for _, role := range []string{"app_owner", "App Owner", `odd "quoted" name`, `"`, `a OWNER TO b`, `a" OWNER TO "b`, "user"} {
-		sql := "ALTER TABLE \"x OWNER TO y\" OWNER TO " + ir.QuoteIdentifier(role) + ";"
-		if got, ok := NewOwner(sql); !ok || got != role {
-			t.Errorf("NewOwner(%s) = %q, %v, want %q", sql, got, ok, role)
-		}
-	}
-	for _, sql := range []string{"", ";", `"`, "DROP TABLE x;", `ALTER TABLE "x";`} {
-		if got, ok := NewOwner(sql); ok {
-			t.Errorf("NewOwner(%s) = %q, want none", sql, got)
-		}
-	}
-}
-
 // The path of the schema's step is written like every other path, so a schema
 // name with a dot in it is read back as one name.
 func TestSchemaOwnerStepPath(t *testing.T) {

@@ -29,3 +29,32 @@ func TestMembershipGrantor(t *testing.T) {
 		require.False(t, ok, sql)
 	}
 }
+
+func TestNewOwner(t *testing.T) {
+	owner, ok := NewOwner(`alter table "something" owner /* target */ to App_Owner;`)
+	require.True(t, ok)
+	require.Equal(t, "app_owner", owner)
+	for _, role := range []string{"app_owner", "App Owner", `odd "quoted" name`, `"`, `a OWNER TO b`, `a" OWNER TO "b`, "user"} {
+		sql := "ALTER TABLE \"x OWNER TO y\" OWNER TO " + ir.QuoteIdentifier(role) + ";"
+		if got, ok := NewOwner(sql); !ok || got != role {
+			t.Errorf("NewOwner(%s) = %q, %v, want %q", sql, got, ok, role)
+		}
+	}
+	for _, sql := range []string{"", ";", `"`, "DROP TABLE x;", `ALTER TABLE "x";`} {
+		if got, ok := NewOwner(sql); ok {
+			t.Errorf("NewOwner(%s) = %q, want none", sql, got)
+		}
+	}
+}
+
+func TestMembershipAccess(t *testing.T) {
+	inherit, set := MembershipAccess(`GRANT "SET FALSE" TO reader; -- INHERIT TRUE`, false)
+	require.False(t, inherit)
+	require.True(t, set)
+	inherit, set = MembershipAccess("grant team to reader with inherit true, set false;", false)
+	require.True(t, inherit)
+	require.False(t, set)
+	inherit, set = MembershipAccess("GRANT team TO reader WITH INHERIT FALSE;", true)
+	require.False(t, inherit)
+	require.True(t, set)
+}

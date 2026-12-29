@@ -15,8 +15,12 @@ import (
 func checkGlobalDefaults(p *plan.Plan, target *util.ConnectionConfig, config *util.Config) error {
 	var names, granted, recipients []string
 	creators := make(map[string]bool)
+	var created []string
 	for _, group := range p.Groups {
 		for _, step := range group.Steps {
+			if step.Type == diff.DiffTypeRole.String() && step.Operation == diff.DiffOperationCreate.String() {
+				created = append(created, diff.SplitPath(step.Path)[0])
+			}
 			if step.Type == diff.DiffTypeRoleMembership.String() && step.Operation == diff.DiffOperationCreate.String() {
 				if path := diff.SplitPath(step.Path); len(path) == 2 {
 					granted = append(granted, path[0])
@@ -49,11 +53,6 @@ func checkGlobalDefaults(p *plan.Plan, target *util.ConnectionConfig, config *ut
 	// the creator's privileges without a SET ROLE.
 	// Follow only planned grants reachable from this login. An unrelated
 	// membership change cannot give it access to the creator.
-	_, roles := ownerChanges(p)
-	created := make([]string, 0, len(roles.created))
-	for name := range roles.created {
-		created = append(created, name)
-	}
 	rows, err := conn.Query(`
 		WITH RECURSIVE
 		me AS (SELECT rolname::text, rolsuper,
@@ -89,7 +88,7 @@ func checkGlobalDefaults(p *plan.Plan, target *util.ConnectionConfig, config *ut
 		if err := rows.Scan(&name, &exists, &has); err != nil {
 			return err
 		}
-		if !exists && !roles.created[name] {
+		if !exists && !slices.Contains(created, name) {
 			return fmt.Errorf("database default privileges require role %s, which no longer exists. Generate a new plan", ir.QuoteIdentifier(name))
 		}
 		if creators[name] && !has {
