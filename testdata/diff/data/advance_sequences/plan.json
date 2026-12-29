@@ -1,0 +1,132 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "73d1ab0b12daa5a815f3c8c11d70ea85d2b3f4f470356f6d6f8df29eb1f03c9b"
+  },
+  "data_guards": [
+    {
+      "table": "color",
+      "columns": [
+        "id",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "a6ab9619ed2c2efc274e5171b77cc3c5528f7b9b38f341c3c20f7aeb1cde81dd"
+    },
+    {
+      "table": "ticket",
+      "columns": [
+        "code"
+      ],
+      "key_count": 1,
+      "digest": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+    },
+    {
+      "table": "untouched",
+      "columns": [
+        "id",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "ada0893a0b733fa5499892d6c203431c038be1e31734f4e3d15ff6e828bdafa9",
+      "updated_columns": [
+        "name"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE SEQUENCE IF NOT EXISTS ticket_numbers START WITH 100;",
+          "type": "sequence",
+          "operation": "create",
+          "path": "public.ticket_numbers"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS ticket (\n    code text,\n    number bigint DEFAULT nextval('ticket_numbers'::regclass) NOT NULL,\n    CONSTRAINT ticket_pkey PRIMARY KEY (code)\n);",
+          "type": "table",
+          "operation": "create",
+          "path": "public.ticket"
+        },
+        {
+          "sql": "INSERT INTO color (id, name) VALUES (4, 'yellow');",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.color.4",
+          "row": {
+            "schema": "public",
+            "table": "color",
+            "key": "4"
+          }
+        },
+        {
+          "sql": "SELECT setval('color_id_seq', greatest(n, 9), n <= 9) FROM (SELECT coalesce(pg_sequence_last_value('color_id_seq'), nextval('color_id_seq')) AS n WHERE coalesce(pg_sequence_last_value('color_id_seq') < 9, true)) AS s;",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.color.4",
+          "continuation": true,
+          "row": {
+            "schema": "public",
+            "table": "color",
+            "key": "4"
+          }
+        },
+        {
+          "sql": "INSERT INTO ticket (code, number) VALUES ('a', 100);",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.ticket.a",
+          "row": {
+            "schema": "public",
+            "table": "ticket",
+            "key": "a"
+          }
+        },
+        {
+          "sql": "INSERT INTO ticket (code, number) VALUES ('b', 120);",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.ticket.b",
+          "row": {
+            "schema": "public",
+            "table": "ticket",
+            "key": "b"
+          }
+        },
+        {
+          "sql": "SELECT setval('ticket_numbers', greatest(n, 120), n <= 120) FROM (SELECT coalesce(pg_sequence_last_value('ticket_numbers'), nextval('ticket_numbers')) AS n WHERE coalesce(pg_sequence_last_value('ticket_numbers') < 120, true)) AS s;",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.ticket.b",
+          "continuation": true,
+          "row": {
+            "schema": "public",
+            "table": "ticket",
+            "key": "b"
+          }
+        },
+        {
+          "sql": "UPDATE untouched SET name = 'after' WHERE id = 1;",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.untouched.1",
+          "row": {
+            "schema": "public",
+            "table": "untouched",
+            "key": "1",
+            "changes": [
+              {
+                "column": "name",
+                "old": "'before'",
+                "new": "'after'"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

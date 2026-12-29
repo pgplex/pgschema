@@ -147,6 +147,9 @@ func markSerialColumns(schema *Schema) {
 // sequence name, optionally schema-qualified and/or double-quoted.
 var nextvalRegexp = regexp.MustCompile(`^nextval\('(?:"(?:[^"]|"")*"\.|[^.'"]+\.)?("(?:[^"]|"")*"|[^'".]+)'::regclass\)$`)
 
+// nextvalSchemaRegexp captures the schema of the sequence a default names.
+var nextvalSchemaRegexp = regexp.MustCompile(`nextval\('("(?:[^"]|"")*"|[^.'"]+)\.`)
+
 // nextvalSequenceName returns the sequence referenced by a nextval() default,
 // or "" if the default is not a plain nextval() call.
 func nextvalSequenceName(defaultValue string) string {
@@ -233,6 +236,14 @@ func normalizeColumn(column *Column, tableSchema string, shadowed map[string]boo
 
 	if column.DefaultValue == nil {
 		return
+	}
+
+	if m := nextvalSchemaRegexp.FindStringSubmatch(*column.DefaultValue); m != nil && tableSchema != "" {
+		sequenceSchema := strings.ReplaceAll(m[1], "''", "'")
+		if strings.HasPrefix(sequenceSchema, `"`) {
+			sequenceSchema = strings.ReplaceAll(sequenceSchema[1:len(sequenceSchema)-1], `""`, `"`)
+		}
+		column.DefaultFromOtherSchema = sequenceSchema != tableSchema
 	}
 
 	normalized := normalizeDefaultValue(*column.DefaultValue, tableSchema, shadowed, nil)

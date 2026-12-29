@@ -190,7 +190,7 @@ func TestRowChangeOf_ColumnsInAnotherOrder(t *testing.T) {
 
 	diffs, err := diffTableData(map[string]*ir.Table{"public.country": current}, map[string]*ir.Table{"public.country": desired}, dataTypes{}, "public")
 	require.NoError(t, err)
-	steps, err := generateDataSQL(diffs, "public", false)
+	steps, err := generateDataSQL(diffs, ir.NewIR(), "public", false)
 	require.NoError(t, err)
 	require.Len(t, steps, 1)
 	require.Equal(t, "UPDATE country SET rank = '20', name = 'Aotearoa' WHERE code = 'NZ';", steps[0].Statements[0].SQL)

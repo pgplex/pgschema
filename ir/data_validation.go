@@ -182,15 +182,32 @@ func validateDataKeyColumn(dbSchema *Schema, table *Table, column *Column, cfg *
 // prints nextval('seq')::integer as (nextval('seq'::regclass))::integer.
 // Keep the stricter serial shorthand check in nextvalSequenceName unchanged.
 func dataSequenceDefault(value, keyType string) bool {
+	return nextvalSequenceName(withoutCastTo(value, keyType)) != ""
+}
+
+// withoutCastTo returns a default without a cast to the type of its column.
+func withoutCastTo(value, dataType string) string {
 	// The inspector normalizes type names (e.g. character varying to
 	// varchar), while the cast still has the spelling from pg_get_expr.
-	if i := strings.LastIndex(value, "::"); i >= 0 && NormalizeTypeName(value[i+2:]) == keyType {
+	if i := strings.LastIndex(value, "::"); i >= 0 && NormalizeTypeName(value[i+2:]) == dataType {
 		value = value[:i]
 		if strings.HasPrefix(value, "(") && strings.HasSuffix(value, ")") {
 			value = value[1 : len(value)-1]
 		}
 	}
-	return nextvalSequenceName(value) != ""
+	return value
+}
+
+// DefaultSequence returns the sequence of the schema that the default of the
+// column draws from, or nil. A sequence of another schema, or one that
+// [ignore] leaves out, is not in the IR. An identity column has no default.
+func (s *Schema) DefaultSequence(column *Column) *Sequence {
+	if column.DefaultValue == nil || column.DefaultFromOtherSchema {
+		return nil
+	}
+	// The name is in a string literal, which doubles a quote in it.
+	name := nextvalSequenceName(withoutCastTo(*column.DefaultValue, column.DataType))
+	return s.Sequences[strings.ReplaceAll(name, "''", "'")]
 }
 
 // CanOmitDataColumn reports whether an INSERT can omit this column or an

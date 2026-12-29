@@ -232,6 +232,10 @@ type Column struct {
 	// merely references a shared or custom-named sequence keeps its explicit
 	// DEFAULT (issue #573). Derived during normalization, not serialized.
 	IsSerial bool `json:"-"`
+	// DefaultFromOtherSchema is true when the default draws from a sequence of
+	// another schema than the table's. Normalization drops the schema from the
+	// default, so the text alone does not say. Not serialized.
+	DefaultFromOtherSchema bool `json:"-"`
 }
 
 // Identity represents PostgreSQL identity column configuration
