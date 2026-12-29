@@ -228,8 +228,6 @@ Tables:
 Indexes:
   + idx_users_email
 
-Transaction: true
-
 SQL to be executed:
 --------------------------------------------------
 
@@ -350,10 +348,7 @@ pgschema automatically determines whether changes can run in a transaction:
 - **Non-transactional mode**: Some operations (like `CREATE INDEX CONCURRENTLY`) run outside transactions
 - **Isolated steps**: Online rewrites split certain steps into their own transactions - for example, `VALIDATE CONSTRAINT` always commits separately from the preceding `ADD ... NOT VALID` so the validation scan doesn't run under the lock taken by `ADD`
 
-```
-Transaction: true    # Changes will run in a transaction
-Transaction: false   # Some changes cannot run in a transaction
-```
+Inspect `groups` in the [JSON plan](/cli/plan#json-output-for-automation) to see which steps run together. If a later group fails, earlier groups may already have committed.
 
 ### No-op Detection
 

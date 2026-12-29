@@ -211,66 +211,49 @@ You can exclude specific database objects from migration planning using the `[ig
 
 ### Default Human-Readable Output
 
+The next three examples show the same plan on PostgreSQL 18. It transfers ownership of the `public` schema and the `documents` table, revokes a membership granted by `testuser`, and drops the `legacy_reader` role. See [Roles](/cli/roles) and [Ownership](/cli/owner) for the configuration.
+
 ```bash
 pgschema plan --host localhost --db myapp --user postgres --file schema.sql
 ```
 
-```
-Plan: 2 to add, 1 to modify, 1 to drop.
+```text
+Plan: 2 to modify, 2 to drop.
 
 Summary by type:
-  tables: 2 to add, 1 to modify, 1 to drop
-  indexes: 1 to add
-  functions: 1 to add
+  roles: 1 to drop
+  memberships: 1 to drop
+  schemas: 1 to modify
+  tables: 1 to modify
+
+Roles:
+  - legacy_reader
+
+Memberships:
+  - old_login in app_runtime
+
+Schemas:
+  ~ public
 
 Tables:
-  + users
-  + posts
-  ~ products
-    + discount_rate (column)
-    - old_price (column)
-  - legacy_data
-
-Indexes:
-  + idx_users_email
-
-Functions:
-  + update_timestamp()
-
-Transaction: true
+  ~ documents
+    ~ documents (owner)
 
 SQL to be executed:
 --------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS users (
-    id SERIAL PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    email VARCHAR(255) UNIQUE
-);
+ALTER SCHEMA public OWNER TO app_owner;
 
-CREATE TABLE IF NOT EXISTS posts (
-    id SERIAL PRIMARY KEY,
-    title TEXT NOT NULL,
-    user_id INTEGER REFERENCES users(id)
-);
+ALTER TABLE documents OWNER TO app_owner;
 
-CREATE INDEX idx_users_email ON users(email);
+REVOKE app_runtime FROM old_login GRANTED BY testuser;
 
-CREATE FUNCTION update_timestamp() RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at = NOW();
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-ALTER TABLE products ADD COLUMN discount_rate numeric(5,2);
-
-ALTER TABLE products DROP COLUMN old_price;
-
-DROP TABLE legacy_data;
+DROP ROLE legacy_reader;
 ```
 
 ### JSON Output for Automation
+
+Save the plan with `--output-json plan.json`. Use `--output-json stdout` to pipe the same JSON to another command.
 
 ```bash
 pgschema plan \
@@ -278,63 +261,66 @@ pgschema plan \
   --db myapp \
   --user postgres \
   --file schema.sql \
-  --output-json stdout
+  --output-json plan.json
 ```
 
 ```json
 {
   "version": "1.0.0",
-  "pgschema_version": "1.0.0", 
-  "created_at": "2025-01-15T10:30:00Z",
+  "pgschema_version": "2.1.0",
+  "created_at": "2026-12-29T03:55:53-08:00",
   "source_fingerprint": {
-    "hash": "abc123def456..."
+    "hash": "51b133a366212a6761d9842f9427ca59f847b3eedc6c080045d534f34b4fae59"
   },
-  "diffs": [
+  "groups": [
     {
-      "sql": "CREATE TABLE IF NOT EXISTS users (\n    id SERIAL PRIMARY KEY,\n    name VARCHAR(255) NOT NULL,\n    email VARCHAR(255) UNIQUE\n);",
-      "type": "table",
-      "operation": "create",
-      "path": "public.users",
-      "source": {
-        "schema": "public",
-        "name": "users",
-        "type": "BASE_TABLE",
-        "columns": [
-          {
-            "name": "id",
-            "position": 1,
-            "data_type": "integer",
-            "is_nullable": false,
-            "default_value": "nextval('users_id_seq'::regclass)"
-          },
-          {
-            "name": "name",
-            "position": 2,
-            "data_type": "character varying",
-            "is_nullable": false,
-            "character_maximum_length": 255
-          }
-        ],
-        "constraints": {
-          "users_pkey": {
-            "schema": "public",
-            "table": "users",
-            "name": "users_pkey",
-            "type": "PRIMARY_KEY",
-            "columns": [
-              {
-                "name": "id",
-                "position": 1
-              }
-            ]
-          }
+      "steps": [
+        {
+          "sql": "ALTER SCHEMA public OWNER TO app_owner;",
+          "type": "schema.owner",
+          "operation": "alter",
+          "path": "public"
+        },
+        {
+          "sql": "ALTER TABLE documents OWNER TO app_owner;",
+          "type": "table.owner",
+          "operation": "alter",
+          "path": "public.documents"
+        },
+        {
+          "sql": "REVOKE app_runtime FROM old_login GRANTED BY testuser;",
+          "type": "role.membership",
+          "operation": "drop",
+          "path": "app_runtime.old_login"
+        },
+        {
+          "sql": "DROP ROLE legacy_reader;",
+          "type": "role",
+          "operation": "drop",
+          "path": "legacy_reader"
         }
-      },
-      "can_run_in_transaction": true
+      ]
     }
   ]
 }
 ```
+
+`apply` processes `groups` in order and runs each group's `steps` in order. A plan with no changes has `"groups": null`. A single change can span multiple steps or groups. For example, a concurrent index build has a separate wait step.
+
+To list the operations and affected objects in every group, run the following command. It prints no rows for an empty plan.
+
+```bash
+jq -r '.groups[]?.steps[] | [.type, .operation, .path] | @tsv' plan.json
+```
+
+| Step type | Operation | Path | Effect |
+| --- | --- | --- | --- |
+| `schema.owner` | `alter` | `public` | Transfer schema ownership |
+| `table.owner` | `alter` | `public.documents` | Transfer table ownership |
+| `role.membership` | `drop` | `app_runtime.old_login` | Revoke `app_runtime` from `old_login` |
+| `role` | `drop` | `legacy_reader` | Drop the role |
+
+Use the [CI/CD example](#cicd-integration) to check these fields before deployment. Keep the complete JSON file for [`pgschema apply --plan plan.json`](/cli/apply#plan-mode-execute-pre-generated-plan).
 
 ### SQL Migration Script
 
@@ -348,32 +334,13 @@ pgschema plan \
 ```
 
 ```sql
-CREATE TABLE IF NOT EXISTS users (
-    id SERIAL PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    email VARCHAR(255) UNIQUE
-);
+ALTER SCHEMA public OWNER TO app_owner;
 
-CREATE TABLE IF NOT EXISTS posts (
-    id SERIAL PRIMARY KEY,
-    title TEXT NOT NULL,
-    user_id INTEGER REFERENCES users(id)
-);
+ALTER TABLE documents OWNER TO app_owner;
 
-CREATE INDEX idx_users_email ON users(email);
+REVOKE app_runtime FROM old_login GRANTED BY testuser;
 
-CREATE FUNCTION update_timestamp() RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at = NOW();
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-ALTER TABLE products ADD COLUMN discount_rate numeric(5,2);
-
-ALTER TABLE products DROP COLUMN old_price;
-
-DROP TABLE legacy_data;
+DROP ROLE legacy_reader;
 ```
 
 ### Plan for Specific Schema
@@ -391,42 +358,61 @@ pgschema plan \
 
 ### Pre-deployment Validation
 
+Generate the SQL for review and save the corresponding plan in the same command. After approval, apply that file with the deployment account.
+
 ```bash
-# Check what changes will be applied before deployment
 pgschema plan \
   --host prod-db \
   --db myapp \
   --user readonly \
-  --file new_schema.sql
+  --file new_schema.sql \
+  --output-human stdout \
+  --output-json plan.json
 
-# If plan looks good, proceed with apply
+# After review
 pgschema apply \
   --host prod-db \
   --db myapp \
   --user deployer \
-  --file new_schema.sql
+  --plan plan.json
 ```
 
 ### CI/CD Integration
 
+This GitHub Actions step fails the job for any `drop` operation, role attribute change, or ownership assignment. In particular, revoking a membership or a global default privilege counts as a `drop`. Transferring ownership of an existing table is an `alter`. The check reads every group, including steps after a concurrent index build.
+
+Run this step after checkout with `pgschema` and `jq` installed. Set the four repository secrets to the connection details of the database to compare against.
+
 ```yaml
-# GitHub Actions example
-- name: Validate Schema Changes
+- name: Check the migration plan
+  shell: bash
+  env:
+    PGHOST: ${{ secrets.DB_HOST }}
+    PGDATABASE: ${{ secrets.DB_NAME }}
+    PGUSER: ${{ secrets.DB_USER }}
+    PGPASSWORD: ${{ secrets.DB_PASSWORD }}
   run: |
-    pgschema plan \
-      --host ${{ secrets.DB_HOST }} \
-      --db ${{ secrets.DB_NAME }} \
-      --user ${{ secrets.DB_USER }} \
-      --file schema/proposed.sql \
-      --output-json plan.json \
-      --no-color
-    
-    # Check if there are destructive changes
-    if jq -e '.summary.to_destroy > 0' plan.json; then
-      echo "Warning: Destructive changes detected!"
-      exit 1
-    fi
+    pgschema plan --file schema/schema.sql --output-json plan.json
+
+    jq -e '
+      if has("groups") and .groups == null then []
+      elif (.groups | type) == "array" then .groups
+      else error("Expected a pgschema plan with groups")
+      end
+      | [.[].steps[]
+         | select(.operation == "drop"
+                  or (.type == "role" and .operation == "alter")
+                  or (.type | endswith(".owner")))
+         | {type, operation, path}]
+      | if length == 0 then true
+        else error("Blocked plan steps: \(.)")
+        end
+    ' plan.json
 ```
+
+An empty plan passes. A missing `groups` field or a matching step makes `jq` exit with a nonzero status. For the [example plan](#json-output-for-automation), the error lists all four steps. If reviewers should be able to approve these changes, use the [GitOps approval workflow](/workflow/gitops) instead of this blocking step.
+
+This policy checks metadata generated by `pgschema`. Review the SQL as well, especially if you [edit a plan](/workflow/data-migration). The source fingerprint checks for database drift and does not authenticate the plan file.
 
 ### Change Tracking
 
