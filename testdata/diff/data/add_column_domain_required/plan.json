@@ -1,0 +1,85 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "a9aa39fe55fcdc6b40c23516392b3848cb31c145b565e28336ec8887dfeb8d3d"
+  },
+  "data_guards": [
+    {
+      "table": "country",
+      "columns": [
+        "code",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "70f588d968c418ca826b2c8ee0a9a1ac1f1ddee8446bf491257d04c3facfc856",
+      "updated_columns": [
+        "state"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE country ADD COLUMN state status;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.country.state"
+        },
+        {
+          "sql": "UPDATE country SET state = 'old' WHERE code = 'AU';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.AU",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "AU",
+            "changes": [
+              {
+                "column": "state",
+                "new": "'old'"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "UPDATE country SET state = 'new' WHERE code = 'NZ';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.NZ",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "NZ",
+            "changes": [
+              {
+                "column": "state",
+                "new": "'new'"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "ALTER TABLE country ADD CONSTRAINT country_state_not_null NOT NULL state NOT VALID;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.country.state"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE country VALIDATE CONSTRAINT country_state_not_null;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.country.state",
+          "continuation": true
+        }
+      ]
+    }
+  ]
+}

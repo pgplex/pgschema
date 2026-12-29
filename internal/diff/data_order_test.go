@@ -201,6 +201,27 @@ func TestDataOrder_GeneratedUniqueColumn(t *testing.T) {
 	require.Equal(t, []string{"delete item 1", "update item 2", "insert item 3"}, got)
 }
 
+// What an expression index holds is not known here, and the columns it is over
+// say nothing about it: only the unique keys next to it order the rows.
+func TestDataOrder_UniqueExpressionIndex(t *testing.T) {
+	item := func(id string) *ir.Table {
+		table := dataTestTable("item", textColumns("id", "code"), []string{"id"}, []string{id, "A"})
+		table.Indexes["expression"] = &ir.Index{
+			Type: ir.IndexTypeUnique, IsExpression: true, Columns: []*ir.IndexColumn{{Name: "code"}},
+		}
+		return table
+	}
+	got, err := orderedChanges(t, []*ir.Table{item("1")}, []*ir.Table{item("2")})
+	require.NoError(t, err)
+	require.Equal(t, []string{"insert item 2", "delete item 1"}, got)
+
+	desired := item("2")
+	desired.Indexes["plain"] = &ir.Index{Type: ir.IndexTypeUnique, Columns: []*ir.IndexColumn{{Name: "code"}}}
+	got, err = orderedChanges(t, []*ir.Table{item("1")}, []*ir.Table{desired})
+	require.NoError(t, err)
+	require.Equal(t, []string{"delete item 1", "insert item 2"}, got)
+}
+
 func TestDataOrder_PartialIndexSwap(t *testing.T) {
 	item := func(where, first, second string) *ir.Table {
 		cols := textColumns("id", "code", "active")

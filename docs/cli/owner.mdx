@@ -44,7 +44,7 @@ When the owner differs, the plan contains one statement, after any [role changes
 ALTER DATABASE app OWNER TO app_owner;
 ```
 
-Only the owner is managed. `pgschema` does not create, drop or rename databases, or change their settings.
+Set `[database] default_privileges` separately to manage [database-wide defaults](/syntax/alter_default_privileges#database-wide-defaults) for selected creator roles. `pgschema` does not create, drop or rename databases, or change their settings.
 
 If you run `pgschema` for several schemas in one database, put `[database]` in the config of one of those runs only. Two configs that name different owners would undo each other.
 
@@ -73,14 +73,14 @@ The first plan after you add the setting lists every object whose owner differs.
 
 ## Requirements
 
-Each owner must exist on the target database, or be declared under [`[cluster]`](/cli/roles) so the same plan creates it. `plan` fails otherwise. A role declared `absent` cannot be an owner.
+Each owner must exist on the target database, or be declared under [`[cluster]`](/cli/roles) so the same plan creates it. `plan` fails otherwise.
 
 A superuser can apply any ownership change. For any other role, PostgreSQL requires that the role running `apply`:
 
 - owns the object being changed, which is the case for everything it created
 - is able to `SET ROLE` to the new owner, usually by being a member of it
 
-The new owner needs the `CREATE` privilege on the schema to receive objects, which it has once it owns the schema. To change the owner of the schema itself, the role running `apply` needs the `CREATE` privilege on the database.
+The new owner needs `CREATE` on the schema to receive objects. A schema owner can revoke its own `CREATE` privilege. Transferring the schema preserves that restriction, so `apply` checks the effective grants before running the first step. To change the owner of the schema itself, the role running `apply` needs the `CREATE` privilege on the database.
 
 To change the owner of the database, the role running `apply` must also have `CREATEDB`. If the same plan goes on to change a `public` schema that [follows the database](#the-public-schema), that role must inherit the privileges of the new database owner, because it no longer owns the database itself. A plain `GRANT` does that, unless the role is `NOINHERIT`.
 
@@ -94,7 +94,7 @@ Error: role deployer may not make the ownership changes in this plan:
 Nothing was applied. Grant the role what it lacks, or apply as a role that has it
 ```
 
-The check covers ownership changes only, and `plan` does not make it, because a plan can be applied by another role. When the plan itself creates or alters roles or grants memberships, the parts that can depend on those are left to PostgreSQL.
+The check runs during `apply` because a different account may have created the plan. It follows direct and indirect memberships, including grants and revokes earlier in the plan. For example, granting `app_owner` to `deployer` before a transfer can give it the required `SET ROLE` access. Granting an unrelated role or granting `app_owner` after the transfer cannot. On PostgreSQL 16 and later, inheriting a role's privileges and being allowed to `SET ROLE` to it are separate permissions.
 
 A common setup is a login role for deployments that is a member of a non-login owner role:
 

@@ -136,15 +136,15 @@ PGAPPNAME=pgschema
 
 ### Key Architecture Patterns
 
-**Schema Representation**: Uses an Intermediate Representation (IR) to normalize schema objects from database introspection. Both desired state (from user SQL files) and current state (from target database) are extracted by inspecting PostgreSQL databases.
+**Schema Representation**: Uses an Intermediate Representation (IR) to normalize schema objects from database introspection. For schema objects, inspection of the plan and target databases supplies the desired and current state respectively.
 
-**Embedded Postgres for Desired State**: The `plan` command spins up a temporary embedded PostgreSQL instance (by default) or connects to an external database (if `--plan-host` is provided), applies the user's SQL files to it, then inspects that database to get the desired state IR. This ensures both desired and current states come from the same source (database inspection), eliminating parser/inspector format differences. External database support is useful for environments where embedded postgres has limitations (e.g., ARM architectures, containerized environments).
+**Embedded Postgres for Desired State**: The `plan` command spins up a temporary embedded PostgreSQL instance (by default) or connects to an external database (if `--plan-host` is provided), applies the schema-scoped SQL to it, then inspects that database to get the desired state IR. This ensures both desired and current states come from the same source (database inspection), eliminating parser/inspector format differences. External database support is useful for environments where embedded postgres has limitations (e.g., ARM architectures, containerized environments).
 
 **Migration Planning**: The `diff` package compares IR representations to generate a sequence of migration steps with proper dependency ordering (topological sort).
 
 **Database Integration**: Uses `pgx/v5` for database connections and `embedded-postgres` (v1.34.0) for both the plan command (temporary instances) and integration testing (no Docker required).
 
-**Inspector-Only Approach**: Both desired state (from user SQL files) and current state (from target database) are obtained through database inspection. The plan command spins up an embedded PostgreSQL instance, applies user SQL files, then inspects it to get the desired state IR. This eliminates the need for SQL parsing and ensures consistency.
+**Inspection boundary**: Use PostgreSQL inspection for schema objects. A temporary schema cannot isolate cluster roles, database ownership or database-wide default privileges. Compare these with the target catalogs directly. Executing their declarations on a shared planning host could change privileges outside the temporary schema (#627).
 
 **External Database for Plan Generation**: As an alternative to embedded postgres, users can provide an external PostgreSQL database using `--plan-host` flags or `PGSCHEMA_PLAN_*` environment variables. The external database approach:
 
@@ -163,7 +163,7 @@ PGAPPNAME=pgschema
 4. Add test cases in `testdata/diff/create_[object_type]/` (see **Run Tests** skill)
 5. Validate with live database (see **Validate with Database** skill)
 
-Note: Parser logic is no longer needed - both desired and current states come from database inspection.
+Use inspection for new schema-level objects. Keep the separate handling of database-wide defaults limited to statements that cannot safely run in the temporary schema.
 
 ### Debugging Schema Extraction
 
@@ -229,8 +229,9 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - Loaded by `util.LoadConfig(path)` in dump, plan, and apply; optional in the current directory, but a file named with `--config` must exist
 - `[ignore]` holds one key per object type (`tables = ["temp_*"]`) and decodes straight into `ir.IgnoreConfig`
 - `[schema] owner` names the role that owns the schema and every object in it; unset means ownership is not managed
-- `[database] owner` names the role that owns the database the run targets; unset means it is not managed. `[database.default_privileges]` is deliberately not supported
-- `[cluster.roles.<name>]` declares a role pgschema manages (attributes, `members`, `member_of`, `state = "absent"`); without the table roles are not managed
+- `[database] owner` names the role that owns the database the run targets; unset means it is not managed
+- `[database] default_privileges` lists the creators whose database-wide defaults are managed through explicit `ALTER DEFAULT PRIVILEGES FOR ROLE` statements without `IN SCHEMA`. Omitted SQL restores built-in defaults. Removing a creator stops management.
+- `[cluster.roles.<name>]` declares a role pgschema manages (attributes and `members`). Removing the section stops management and leaves the role in place.
 - `[data] tables` lists the tables whose rows are part of the schema. `plan` compares them (`cmd/plan/data.go`, `internal/plan/data.go`) and `apply` checks the rows and incoming foreign keys under lock in the transaction that changes them (`cmd/apply/data_guard.go`). `dump` writes the rows as `INSERT` statements after the schema objects (`internal/dump/data.go`), in `data/` with `--multi-file`
 - Unknown tables/keys are rejected; add a new config block as a field on `util.Config`
 
@@ -247,11 +248,20 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `internal/diff/database.go` (`GenerateDatabaseMigration`) emits `ALTER DATABASE ... OWNER TO` after the role steps and before the schema's
 - A `public` schema owned by `pg_database_owner` follows the database, so `cmd/plan/plan.go` sets `Schema.DatabaseOwner` to the configured owner before the schema diff compares it
 
+**Database-wide defaults (`[database] default_privileges`)**:
+
+- `splitPlanStatements` removes global statements before loading either plan provider. `ParseGlobalDefault` accepts the bounded SQL form with an explicit creator. `GlobalDefaults.Desired` evaluates it from PostgreSQL's built-in ACLs. The target inspector reads `pg_default_acl` with namespace zero. Preserve unselected object owners’ and the deployment role’s defaults for object ACL comparison only. Dump and database-level changes stay scoped to the selected creators. `TestGlobalDefaultsMatchPostgres` compares the interpretation against native execution in a test database.
+- Object-level grants still come from inspection. `MarkDefaultExceptions` lets PostgreSQL resolve individual objects and overloads that would otherwise show no ACL change under the plan database's built-in defaults. `Collect` converts the temporary marker ACLs into exceptions before the diff.
+
 **Roles (`[cluster]`)**:
 
-- The config is the desired state (`ir.ClusterConfig` in `ir/cluster.go`); nothing about roles runs on the plan database. `Config.InspectTarget` reads the managed roles and the declared memberships into `IR.Cluster`, which joins the fingerprint only when the table is present
-- `internal/diff/role.go` (`GenerateClusterMigration`) compares the two: `CREATE ROLE`, `ALTER ROLE` and membership `GRANT` go before the schema's steps, `DROP ROLE` after them (`cmd/plan/plan.go`). Only written keys are compared, memberships are never revoked, and a role with no section is never touched
-- Plan and apply both refuse a plan that alters or drops the role running it
+- `ir.ClusterConfig` in `ir/cluster.go` declares the desired roles. `Config.InspectTarget` reads the managed roles and all their direct memberships into `IR.Cluster`, which joins the fingerprint only when `[cluster]` is present. With global management enabled, an external plan database must already have the roles needed to load the schema SQL. Only embedded planning can create placeholders in this mode.
+- `GenerateClusterMigration` in `internal/diff/role.go` schedules `CREATE ROLE`, `ALTER ROLE` and membership increases before schema changes. Defer option reductions until after dependent revokes. Omitted attributes take PostgreSQL defaults. Omitting `members` means an empty list. Omit the role section to leave the role unmanaged.
+- `members` accepts names and inline tables with `role` and optional `admin`, `inherit`, `set` booleans. Only explicit options reconcile. PostgreSQL 15 supports only `admin`. On 16+, compare each option across direct grants and target existing rows with `GRANTED BY`. Plan option changes as `role.membership` alters and revoke dependent grants before removing ADMIN.
+- Unlisted members lose direct grants including `ADMIN OPTION`, even if they have no role section. Preserve PostgreSQL 16+ automatic ADMIN-only creator grants from the bootstrap superuser. A name alone accepts any existing direct membership, even if both INHERIT and SET are disabled.
+- Check that saved role and membership steps still match the managed role sections and member lists before executing the first group. A never-created role leaves no catalog row in the fingerprint.
+- Plan and apply both refuse to alter the role running them. Before the first group, `cmd/apply/role_check.go` checks authority in plan order. Check SET access to each new owner, inherited privileges of each current owner and the recipient's schema `CREATE` privilege for object transfers. For database-wide defaults, check creator membership on PostgreSQL 15 and inheritance on 16+.
+- Never plan `DROP ROLE`. Before the first group, reject legacy saved `role` steps with operation `drop`. Membership revokes still use `role.membership` with operation `drop`.
 - Role statements in schema files are stripped with a warning by `internal/postgres/no_effect.go` (`NoEffectRole`), like `OWNER TO`
 
 **pgschema Directives**:
@@ -291,7 +301,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `privilege.go`, `column_privilege.go`, `default_privilege.go` - Permission management (GRANT/REVOKE, column-level privileges)
 - `owner.go` - Ownership steps for `[schema] owner` (`ALTER ... OWNER TO`)
 - `database.go` - The database owner step for `[database] owner` (`ALTER DATABASE ... OWNER TO`)
-- `role.go` - Role and membership steps for `[cluster]` (`CREATE`/`ALTER`/`DROP ROLE`, `GRANT role TO member`)
+- `role.go` - Role and membership steps for `[cluster]` (`CREATE`/`ALTER ROLE`, `GRANT role TO member`, `REVOKE role FROM member`)
 - `collector.go` - SQL collection with context
 - `topological.go` - Dependency sorting for migration ordering
 

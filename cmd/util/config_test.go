@@ -529,15 +529,11 @@ func TestLoadConfig_Cluster(t *testing.T) {
 members = ["deploy_bot"]
 
 [cluster.roles.app_runtime]
-members = ["app_login"]
+members = ["app_reporting", "app_login"]
 
 [cluster.roles.app_reporting]
 login = true
 connection_limit = 5
-member_of = ["pg_read_all_data", "app_runtime"]
-
-[cluster.roles.app_legacy]
-state = "absent"
 
 [cluster.roles."Mixed.Case"]
 inherit = false
@@ -549,15 +545,12 @@ owner = "app_owner"
 		t.Fatalf("LoadConfig() error = %v", err)
 	}
 	cluster := config.Cluster
-	if got := strings.Join(cluster.RoleNames(), ","); got != "Mixed.Case,app_legacy,app_owner,app_reporting,app_runtime" {
+	if got := strings.Join(cluster.RoleNames(), ","); got != "Mixed.Case,app_owner,app_reporting,app_runtime" {
 		t.Errorf("RoleNames() = %s", got)
 	}
 	// An empty key list is still a section: the role exists.
-	if !cluster.Creates("app_owner") || cluster.Creates("deploy_bot") || cluster.Creates("app_legacy") {
-		t.Errorf("Creates() is true for exactly the roles declared present")
-	}
-	if !cluster.Retires("app_legacy") || cluster.Retires("app_owner") {
-		t.Errorf("Retires() is true for exactly the roles declared absent")
+	if !cluster.Creates("app_owner") || cluster.Creates("deploy_bot") {
+		t.Errorf("Creates() is true for exactly the roles with a section")
 	}
 	reporting := cluster.Roles["app_reporting"]
 	if reporting.Login == nil || !*reporting.Login || reporting.ConnectionLimit == nil || *reporting.ConnectionLimit != 5 {
@@ -573,7 +566,7 @@ owner = "app_owner"
 	for _, pair := range cluster.Memberships() {
 		pairs = append(pairs, pair.Member+"->"+pair.Role)
 	}
-	want := "deploy_bot->app_owner,app_login->app_runtime,app_reporting->app_runtime,app_reporting->pg_read_all_data"
+	want := "deploy_bot->app_owner,app_login->app_runtime,app_reporting->app_runtime"
 	if got := strings.Join(pairs, ","); got != want {
 		t.Errorf("Memberships() = %s, want %s", got, want)
 	}
@@ -588,14 +581,12 @@ owner = "app_owner"
 	}
 }
 
-// A membership declared from both sides is one membership.
+// Duplicate names declare a single membership.
 func TestLoadConfig_ClusterMembershipDeclaredTwice(t *testing.T) {
 	config, err := LoadConfig(writeConfig(t, `
 [cluster.roles.team]
 members = ["bob", "bob"]
 
-[cluster.roles.bob]
-member_of = ["team"]
 `))
 	if err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
@@ -605,28 +596,85 @@ member_of = ["team"]
 	}
 }
 
+func TestLoadConfig_ClusterMembershipOptions(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, `
+[cluster.roles."App.Team"]
+members = [
+  "reader",
+  { role = "Mixed.Login", admin = false, inherit = true, set = false },
+  { role = "writer", set = false },
+  { role = "reader" },
+  { role = "Mixed.Login", set = false, inherit = true, admin = false },
+  { role = "admin", admin = true, inherit = false, set = false },
+]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair := func(member string) ir.RoleMembershipPair {
+		return ir.RoleMembershipPair{Role: "App.Team", Member: member}
+	}
+	pairs := []ir.RoleMembershipPair{pair("Mixed.Login"), pair("admin"), pair("reader"), pair("writer")}
+	if got := config.Cluster.Memberships(); !reflect.DeepEqual(got, pairs) {
+		t.Errorf("Memberships() = %+v, want %+v", got, pairs)
+	}
+	yes, no := true, false
+	options := map[ir.RoleMembershipPair]ir.MembershipConfig{
+		pair("Mixed.Login"): {Role: "Mixed.Login", Admin: &no, Inherit: &yes, Set: &no},
+		pair("admin"):       {Role: "admin", Admin: &yes, Inherit: &no, Set: &no},
+		pair("writer"):      {Role: "writer", Set: &no},
+	}
+	if got := config.Cluster.MembershipOptions(); !reflect.DeepEqual(got, options) {
+		t.Errorf("MembershipOptions() = %+v, want %+v", got, options)
+	}
+}
+
+func TestLoadConfig_ClusterInvalidMembershipOptions(t *testing.T) {
+	for _, tt := range []struct{ members, want string }{
+		{`[1]`, "role name or a table"},
+		{`[{ admin = true }]`, "string role"},
+		{`[{ role = false }]`, "string role"},
+		{`[{ role = " " }]`, "empty role name"},
+		{`[{ role = "bob", set = "false" }]`, "must be a boolean"},
+		{`[{ role = "bob", adimn = true }]`, `unknown key "adimn"`},
+		{`[{ role = "app", inherit = false }]`, "names the role itself"},
+		{`[{ role = "pg_database_owner", admin = true }]`, "membership is implicit"},
+		{`["bob", { role = "bob", admin = false }]`, "conflicting membership options"},
+		{`[{ role = "bob", inherit = true }, { role = "bob", inherit = false }]`, "conflicting membership options"},
+		{`[{ role = "bob", admin = false }, { role = "bob", set = false }]`, "conflicting membership options"},
+	} {
+		t.Run(tt.members, func(t *testing.T) {
+			_, err := LoadConfig(writeConfig(t, "[cluster.roles.app]\nmembers = "+tt.members))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("LoadConfig() error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadConfig_ClusterInvalid(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
 		want    string
 	}{
-		{name: "unknown state", content: "[cluster.roles.app]\nstate = \"gone\"\n", want: `state is "gone"`},
-		{name: "absent with an attribute", content: "[cluster.roles.app]\nstate = \"absent\"\nlogin = false\n", want: "cannot have other keys"},
-		{name: "absent with members", content: "[cluster.roles.app]\nstate = \"absent\"\nmembers = []\n", want: "cannot have other keys"},
+		{name: "removed present state", content: "[cluster.roles.app]\nstate = 'present'\n", want: "remove the state key"},
+		{name: "removed absent state", content: "[cluster.roles.app]\nstate = 'absent'\n", want: "remove the entire role section"},
 		{name: "reserved name", content: "[cluster.roles.pg_monitor]\n", want: `"pg_"`},
-		{name: "reserved name declared absent", content: "[cluster.roles.pg_monitor]\nstate = \"absent\"\n", want: `"pg_"`},
-		{name: "member being retired", content: "[cluster.roles.app]\nmembers = [\"old\"]\n[cluster.roles.old]\nstate = \"absent\"\n", want: "cluster.roles.old declares absent"},
-		{name: "member of a role being retired", content: "[cluster.roles.app]\nmember_of = [\"old\"]\n[cluster.roles.old]\nstate = \"absent\"\n", want: "cluster.roles.old declares absent"},
-		{name: "database owner being retired", content: "[database]\nowner = \"old\"\n[cluster.roles.old]\nstate = \"absent\"\n", want: "database.owner names old"},
-		{name: "owner being retired", content: "[schema]\nowner = \"old\"\n[cluster.roles.old]\nstate = \"absent\"\n", want: "schema.owner names old"},
+		{name: "public grantee", content: "[cluster.roles.public]\n", want: "reserved by PostgreSQL"},
+		{name: "reserved none", content: "[cluster.roles.none]\n", want: "reserved by PostgreSQL"},
+		{name: "implicit membership", content: "[cluster.roles.app]\nmembers = [\"pg_database_owner\"]\n", want: "membership is implicit"},
+		{name: "indirect membership cycle", content: "[cluster.roles.a]\nmembers = [\"b\"]\n[cluster.roles.b]\nmembers = [\"c\"]\n[cluster.roles.c]\nmembers = [\"a\"]\n", want: "membership cycle"},
+		{name: "connection limit overflow", content: "[cluster.roles.app]\nconnection_limit = 2147483648\n", want: "connection_limit is 2147483648"},
+		{name: "removed member_of", content: "[cluster.roles.app]\nmember_of = [\"old\"]\n", want: "use members on the granted role"},
 		{name: "member of itself", content: "[cluster.roles.app]\nmembers = [\"app\"]\n", want: "names the role itself"},
-		{name: "empty member", content: "[cluster.roles.app]\nmember_of = [\"\"]\n", want: "empty role name"},
+		{name: "empty member", content: "[cluster.roles.app]\nmembers = [\"\"]\n", want: "empty role name"},
 		{name: "connection limit below -1", content: "[cluster.roles.app]\nconnection_limit = -2\n", want: "connection_limit is -2"},
 		{name: "password", content: "[cluster.roles.app]\npassword = \"secret\"\n", want: "cluster.roles.app.password"},
 		{name: "misspelt key", content: "[cluster.roles.app]\nlogn = true\n", want: "cluster.roles.app.logn"},
 		{name: "attribute of the wrong type", content: "[cluster.roles.app]\nlogin = \"yes\"\n", want: "login"},
 		{name: "role outside roles", content: "[cluster.app]\nlogin = true\n", want: "cluster.app"},
+		{name: "blank creator", content: "[database]\ndefault_privileges = [' ']", want: "creator role name"},
 		{name: "database default privileges", content: "[database.default_privileges]\n", want: "database.default_privileges"},
 	}
 	for _, tt := range tests {
@@ -659,5 +707,16 @@ func TestLoadConfig_DatabaseOwner(t *testing.T) {
 				t.Errorf("owners = %q, %q, want %q, %q", config.DatabaseOwner(), config.SchemaOwner(), tt.database, tt.schema)
 			}
 		})
+	}
+}
+
+func TestLoadConfig_DatabaseDefaultPrivileges(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, `[database]
+default_privileges = ["reporting", "app_owner", "reporting"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.DatabaseOwner() != "" || !reflect.DeepEqual(config.DefaultPrivilegeCreators(), []string{"app_owner", "reporting"}) {
+		t.Fatalf("unexpected database configuration: %+v", config.Database)
 	}
 }

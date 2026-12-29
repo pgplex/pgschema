@@ -37,7 +37,7 @@ cat plan.txt
 
 ### Step 3: Apply the Changes
 
-Once the plan is approved, apply the changes:
+Once the plan is approved, apply it from the same project directory with the same `pgschema.toml` used for planning. This lets `apply` check the same set of managed objects for drift.
 
 ```bash
 # Apply with interactive confirmation
@@ -48,35 +48,18 @@ pgschema apply --host localhost --db myapp --user postgres --plan plan.json
 ## Detect Concurrent Changes with Fingerprinting
 
 <Note>
-Fingerprinting ensures that the exact changes you reviewed in the plan are the changes that get applied, maintaining the integrity of the Plan-Review-Apply workflow.
+The fingerprint checks the database state used to generate the plan. The SQL in `plan.json` can still be [edited](/workflow/data-migration). Protect the reviewed file from further changes before applying it.
 </Note>
-
-pgschema uses a **fingerprinting mechanism** to ensure consistency between the plan and apply phases. When you run `pgschema plan`, it captures a snapshot (fingerprint) of the current database schema state.
-Later, when you run `pgschema apply`, it verifies that the database hasn't changed since the plan was generated. This prevents scenarios where:
-
-- Someone else modified the database between your plan and apply
-- The database drifted from the expected state
-- Multiple developers are making concurrent schema changes
-
 
 ### How Fingerprinting Works
 
-1. **During Plan**: pgschema calculates a fingerprint of the current database schema
-1. **Plan Storage**: The fingerprint is embedded in the plan
+`pgschema plan` records the source fingerprint alongside the [execution groups](/cli/plan#json-output-for-automation). The following command prints the saved hash.
 
-    ```json
-    {
-      ...
-      "source_fingerprint": {
-        "hash": "965b1131737c955e24c7f827c55bd78e4cb49a75adfd04229e0ba297376f5085"
-      },
-      ...
-    }
-    ```
+```bash
+jq -r '.source_fingerprint.hash' plan.json
+```
 
-1. **During Apply**: pgschema recalculates the database fingerprint and compares it with the stored one
-1. **Safety Check**: If fingerprints don't match, apply is aborted with an error
-
+Before executing the first group, `pgschema apply` recalculates the fingerprint. If the values differ, it stops so you can review a fresh plan.
 
 ### Fingerprint Validation Example
 
@@ -109,4 +92,4 @@ pgschema apply --host prod.db.com --db myapp --user postgres --plan new-plan.jso
 
 ## Online DDL
 
-`pgschema` automatically generates migration plans that use online DDL strategies to minimize downtime. When possible, operations like index creation, constraint addition, and schema modifications are executed using PostgreSQL's concurrent and non-blocking features. For detailed information about online DDL patterns and strategies, see the [Online DDL documentation](online-ddl.mdx).
+`pgschema` automatically generates migration plans that use online DDL strategies to minimize downtime. When possible, operations like index creation, constraint addition, and schema modifications are executed using PostgreSQL's concurrent and non-blocking features. For detailed information about online DDL patterns and strategies, see the [Online DDL documentation](/workflow/online-ddl).

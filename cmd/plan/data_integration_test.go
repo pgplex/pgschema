@@ -98,6 +98,7 @@ const (
 // cases of one check are in the tests of its function.
 func TestPlan_RejectsUnsafeDataPlans(t *testing.T) {
 	const visit = `CREATE TABLE visit (id integer PRIMARY KEY, code text REFERENCES country (code) ON DELETE CASCADE);`
+	const changed = `the value of column "name" in the row with primary key (AU) was changed while loading`
 	for name, tc := range map[string]struct{ target, desired, want string }{
 		"no primary key": {
 			desired: `CREATE TABLE country (code text);`,
@@ -115,7 +116,44 @@ func TestPlan_RejectsUnsafeDataPlans(t *testing.T) {
 		},
 		"temporary schema in a value": {
 			desired: countryTable + `INSERT INTO country VALUES ('AU', current_schema());`,
-			want:    `the value of column "name" in the row with primary key (AU) was changed while loading`,
+			want:    changed,
+		},
+		// A dollar-quoted string is rewritten for the plan database as a
+		// function body is, where it names the schema like these do.
+		"dollar-quoted value names the schema": {
+			desired: countryTable + `INSERT INTO country VALUES ('AU', $$Lists the tables in schema public.$$);`,
+			want:    changed,
+		},
+		"dollar-quoted value sets search_path": {
+			desired: countryTable + `INSERT INTO country VALUES ('AU', $body$SET SEARCH_PATH TO PUBLIC;$body$);`,
+			want:    changed,
+		},
+		"trigger writes the temporary schema": {
+			desired: countryTable + `
+CREATE FUNCTION stamp_schema() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.name := TG_TABLE_SCHEMA; RETURN NEW; END $$;
+CREATE TRIGGER stamp BEFORE INSERT ON country FOR EACH ROW EXECUTE FUNCTION stamp_schema();
+INSERT INTO country VALUES ('AU', 'Australia');`,
+			want: changed,
+		},
+		"key taken from a sequence": {
+			desired: `CREATE TABLE country (code serial PRIMARY KEY, name text); INSERT INTO country (name) VALUES ('Australia');`,
+			want:    `took its primary key from a sequence`,
+		},
+		"composite attributes in another order": {
+			target:  `CREATE TYPE c AS (a integer, b integer); CREATE TABLE country (code text PRIMARY KEY, v c); INSERT INTO country VALUES ('AU', '(1,2)');`,
+			desired: `CREATE TYPE c AS (b integer, a integer); CREATE TABLE country (code text PRIMARY KEY, v c); INSERT INTO country VALUES ('AU', '(1,2)');`,
+			want:    `whose attributes are (b, a) in the schema files and (a, b) in the database once this plan has run`,
+		},
+		// PostgreSQL numbers the rows the table has, and no UPDATE can then
+		// give them the numbers of the schema files.
+		"new always-identity column": {
+			target:  countryTable + countryRows,
+			desired: `CREATE TABLE country (code text PRIMARY KEY, name text, position integer GENERATED ALWAYS AS IDENTITY); INSERT INTO country (code, name) VALUES ('AU', 'Australia'), ('NZ', 'New Zealand');`,
+			want:    `column "position" is GENERATED ALWAYS AS IDENTITY, which an UPDATE cannot set`,
+		},
+		"column holds rows of a view": {
+			desired: `CREATE TABLE ref (target integer); CREATE VIEW ref_view AS SELECT target FROM ref; CREATE TABLE country (code text PRIMARY KEY, value ref_view[]);`,
+			want:    `which holds a row of`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -123,6 +161,16 @@ func TestPlan_RejectsUnsafeDataPlans(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
+}
+
+// The rules for a listed table are not applied to the target database: a table
+// that breaks one there is repaired by the plan, which must therefore be made.
+func TestPlan_RepairsDataTableOfTarget(t *testing.T) {
+	migration, err := planWithDataConfig(t,
+		`CREATE TABLE country (code uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text);`,
+		`CREATE TABLE country (code uuid PRIMARY KEY, name text);`, countryListed)
+	require.NoError(t, err)
+	require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "ALTER TABLE country ALTER COLUMN code DROP DEFAULT;")
 }
 
 // The rows of a table the plan creates are inserted under a guard as well.
@@ -191,6 +239,45 @@ func loadDataRows(t *testing.T, config *PlanConfig, provider postgres.DesiredSta
 		}
 	}
 	return result
+}
+
+// Ordinary and escape strings reach the plan database as they are written,
+// schema names included. So does a qualified name in a dollar-quoted string:
+// those are rewritten in function bodies only, which follow AS.
+func TestLoadDesiredState_KeepsRowText(t *testing.T) {
+	const noteRows = `
+CREATE TABLE note (id integer PRIMARY KEY, body text);
+INSERT INTO public.note VALUES
+    (1, 'see public.country'),
+    (2, E'it\'s in schema public, see public.country'),
+    (3, 'SET search_path = public, pg_temp'),
+    (4, 'costs $$ in schema public $$'),
+    (5, $$see public.country$$),
+    (6, $note$SELECT * FROM "public"."country"$note$);
+`
+	want := [][]any{
+		{"1", "see public.country"},
+		{"2", "it's in schema public, see public.country"},
+		{"3", "SET search_path = public, pg_temp"},
+		{"4", "costs $$ in schema public $$"},
+		{"5", "see public.country"},
+		{"6", `SELECT * FROM "public"."country"`},
+	}
+	for name, external := range map[string]bool{"external plan database": true, "embedded plan database": false} {
+		t.Run(name, func(t *testing.T) {
+			config := dataPlanConfig(t, "public", ``, ``, ``)
+			if external {
+				usePlanDatabase(t, config)
+			}
+			provider, err := CreateDesiredStateProvider(config)
+			require.NoError(t, err)
+			defer provider.Stop()
+
+			// country is a table of the schema files: the external plan database
+			// rewrites the qualified names of those only.
+			require.Equal(t, want, loadDataRows(t, config, provider, countryTable+noteRows, "note"))
+		})
+	}
 }
 
 // The session that loads the schema files pins the settings that decide how
@@ -284,6 +371,85 @@ END $$;`
 	})
 }
 
+// A literal the pins do not cover is read by the settings of the database it
+// is loaded into, in a statement that creates a table as in one that inserts
+// a row. Listing a table under [data] therefore changes nothing about the
+// plan of another: the defaults and the constraint below mean in the plan
+// database what they mean in the target, which is configured the same way.
+func TestPlan_DataTableLeavesLiteralsOfOtherStatementsAlone(t *testing.T) {
+	const configure = `
+DO $$ BEGIN
+    EXECUTE format('ALTER DATABASE %I SET TimeZone = %L', current_database(), 'America/New_York');
+    EXECUTE format('ALTER DATABASE %I SET DateStyle = %L', current_database(), 'ISO, DMY');
+END $$;
+SET TimeZone = 'America/New_York';
+SET DateStyle = 'ISO, DMY';
+`
+	const event = `
+CREATE TABLE event (id integer PRIMARY KEY, at timestamptz DEFAULT '2024-01-01 00:00:00',
+    day date DEFAULT '01/02/2024',
+    CONSTRAINT recent CHECK (at > '2020-06-01 00:00:00'::timestamptz));
+`
+	for name, projectConfig := range map[string]string{
+		"no [data] table":   ``,
+		"country is listed": countryListed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := dataPlanConfig(t, "public", configure+countryTable+countryRows+event, countryTable+countryRows+event, projectConfig)
+			planDB := usePlanDatabase(t, config)
+			_, err := planDB.Exec(configure)
+			require.NoError(t, err)
+
+			migration, err := generateDataPlan(t, config)
+			require.NoError(t, err)
+			require.Empty(t, migration.ToSQL(plan.SQLFormatRaw))
+			require.False(t, migration.HasAnyChanges())
+		})
+	}
+}
+
+// Row-level security is left as the plan database has it while the schema
+// files are loaded. Turned off, as it is where rows are read, it would make
+// every statement fail that touches a table whose policies apply to the plan
+// user, and such a table need not be listed under [data].
+func TestPlan_DataTableLeavesRowSecurityAloneWhileLoading(t *testing.T) {
+	const secret = `
+CREATE TABLE secret (id integer PRIMARY KEY, body text);
+ALTER TABLE secret ENABLE ROW LEVEL SECURITY;
+ALTER TABLE secret FORCE ROW LEVEL SECURITY;
+CREATE POLICY everything ON secret USING (true) WITH CHECK (true);
+INSERT INTO secret VALUES (1, 'x');
+CREATE MATERIALIZED VIEW secret_copy AS SELECT id, body FROM secret;
+`
+	for name, projectConfig := range map[string]string{
+		"no [data] table":   ``,
+		"country is listed": countryListed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			captureWarnings(t)
+			config := dataPlanConfig(t, "public", ``, countryTable+countryRows+secret, projectConfig)
+			planDB := usePlanDatabase(t, config)
+			// The policies of a table apply to its owner under FORCE, unless
+			// the owner is a superuser or has BYPASSRLS.
+			const planner, plannerPassword = "pgschema_test_plain_planner", "plain_planner_password"
+			_, err := planDB.Exec(fmt.Sprintf(`
+DO $$ BEGIN
+    CREATE ROLE %[1]s LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '%[2]s';
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+GRANT ALL ON DATABASE %[3]s TO %[1]s;`, planner, plannerPassword, ir.QuoteIdentifier(config.PlanDBDatabase)))
+			if err != nil {
+				t.Skipf("Skipping: cannot create a plan user that is subject to row-level security: %v", err)
+			}
+			config.PlanDBUser, config.PlanDBPassword = planner, plannerPassword
+
+			migration, err := generateDataPlan(t, config)
+			require.NoError(t, err)
+			require.Contains(t, migration.ToSQL(plan.SQLFormatRaw), "CREATE TABLE IF NOT EXISTS secret")
+		})
+	}
+}
+
 // Rows the schema files insert into a table that is not listed are not part
 // of the plan. Plan says so instead of dropping them silently.
 func TestPlan_WarnsAboutRowsOfUnlistedTable(t *testing.T) {
@@ -312,19 +478,89 @@ INSERT INTO derived VALUES (1);
 	require.Contains(t, out, "[data] tables")
 }
 
+// The warning holds for a table that a "!" entry excludes, which is not to be
+// added to the list but to be let into it, for a table that got its rows from
+// another statement than INSERT, and for one that no statement of the schema
+// files names: a trigger wrote its rows while the files were loaded.
+// A listed table with no rows in the schema files is most often one whose data
+// file was not included. A table that would be emptied is an error instead.
+func TestPlan_WarnsAboutListedTableWithoutRows(t *testing.T) {
+	const (
+		listed  = "[data]\ntables = ['country', 'ref_*', '!ref_b']\n"
+		desired = countryTable + `CREATE TABLE ref_a (id integer PRIMARY KEY); CREATE TABLE ref_b (id integer PRIMARY KEY); CREATE TABLE users (id integer PRIMARY KEY);`
+		warning = `Warning: table %q is listed under [data], but the schema files have no rows for it`
+	)
+	for name, tc := range map[string]struct {
+		target, desired string
+		want            []string
+		wantErr         string
+	}{
+		"new tables":            {``, desired, []string{"country", "ref_a"}, ""},
+		"empty in the database": {desired, desired, []string{"country", "ref_a"}, ""},
+		"one has rows":          {``, desired + countryRows, []string{"ref_a"}, ""},
+		"rows in the database":  {desired + countryRows, desired, nil, "does not empty a table"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			warnings := captureWarnings(t)
+			_, err := planWithDataConfig(t, tc.target, tc.desired, listed)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			for _, table := range tc.want {
+				require.Contains(t, warnings.String(), fmt.Sprintf(warning, table))
+			}
+			require.Equal(t, len(tc.want), strings.Count(warnings.String(), "Warning: "), warnings.String())
+		})
+	}
+}
+
+func TestPlan_RowWarningIsTrueOfExcludedAndCopiedTables(t *testing.T) {
+	warnings := captureWarnings(t)
+	_, err := planWithDataConfig(t, ``, `
+CREATE TABLE ref_a (id integer PRIMARY KEY);
+INSERT INTO ref_a VALUES (1);
+CREATE TABLE audit (id integer);
+CREATE TABLE ref_b (id integer PRIMARY KEY);
+CREATE FUNCTION log_ref_b() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO audit VALUES (NEW.id);
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER ref_b_audit AFTER INSERT ON ref_b FOR EACH ROW EXECUTE FUNCTION log_ref_b();
+INSERT INTO ref_b VALUES (1);
+CREATE TABLE copy AS SELECT id FROM ref_b;
+`, "[data]\ntables = ['ref_*', '!ref_a']\n")
+	require.NoError(t, err)
+
+	out := warnings.String()
+	const notManaged = `are not managed: loading the schema files leaves rows in the table, and they are not part of the plan`
+	require.Contains(t, out, `Warning: rows for table "ref_a" `+notManaged)
+	require.Contains(t, out, `Warning: rows for table "copy" `+notManaged)
+	require.Contains(t, out, `Warning: rows for table "audit" `+notManaged)
+	require.Equal(t, 3, strings.Count(out, "Warning: "), out)
+	require.NotContains(t, out, "add ")
+	require.NotContains(t, out, "insert")
+	require.NotContains(t, out, "INSERT")
+}
+
 // An INSERT in the schema files writes to the temporary schema of the plan
 // database or fails. The search path of the load ends in public, and a table
 // of that name there (a plan database that holds a copy of the real schema)
 // must not take the row: it would outlive the plan, and the desired state
 // would be read without it.
 func TestPlan_InsertStaysInTemporarySchema(t *testing.T) {
-	for name, desiredSQL := range map[string]string{
-		"table is not created":          `CREATE TABLE city (id integer PRIMARY KEY); INSERT INTO public.country VALUES ('AU', 'Australia');`,
-		"table is created after":        `INSERT INTO country VALUES ('AU', 'Australia'); ` + countryTable,
-		"comment between the key words": `INSERT /* rows */ INTO "country" VALUES ('AU', 'Australia'); ` + countryTable,
+	const early = `INSERT INTO country VALUES ('AU', 'Australia'); ` + countryTable
+	for name, tc := range map[string]struct{ desired, projectConfig string }{
+		"table is not created":            {`CREATE TABLE city (id integer PRIMARY KEY); INSERT INTO public.country VALUES ('AU', 'Australia');`, countryListed},
+		"table is created after":          {early, countryListed},
+		"table is created after, no data": {early, ``},
+		"comment between the key words":   {`INSERT /* rows */ INTO "country" VALUES ('AU', 'Australia'); ` + countryTable, countryListed},
 	} {
 		t.Run(name, func(t *testing.T) {
-			config := dataPlanConfig(t, "public", countryTable, desiredSQL, countryListed)
+			config := dataPlanConfig(t, "public", countryTable, tc.desired, tc.projectConfig)
 			planDB := usePlanDatabase(t, config)
 			_, err := planDB.Exec(countryTable)
 			require.NoError(t, err)

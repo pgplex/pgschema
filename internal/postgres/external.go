@@ -135,6 +135,16 @@ func (ed *ExternalDatabase) GetSchemaName() string {
 // ApplySchema creates a temporary schema and applies SQL to it.
 // The temporary schema name includes a timestamp to avoid conflicts.
 func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql string, dataSettings string) error {
+	return ed.applySchema(ctx, schema, sql, dataSettings, true)
+}
+
+// ApplySchemaWithExistingRoles validates schema SQL without creating roles or
+// granting memberships, even when the plan cluster is separate from the target.
+func (ed *ExternalDatabase) ApplySchemaWithExistingRoles(ctx context.Context, schema, sql, dataSettings string) error {
+	return ed.applySchema(ctx, schema, sql, dataSettings, false)
+}
+
+func (ed *ExternalDatabase) applySchema(ctx context.Context, schema, sql, dataSettings string, allowRoleStubs bool) error {
 	// Note: We use the temporary schema name (ed.tempSchema) instead of the user-provided schema name
 	// This ensures we don't interfere with existing schemas in the external database
 
@@ -264,20 +274,36 @@ func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql 
 	// this SQL are rewritten: the plan database's own target schema may hold extensions.
 	schemaAgnosticSQL = qualifyFunctionBodiesWithTempSchema(schemaAgnosticSQL, schema, ed.tempSchema, extractCreatedObjectNames(schemaAgnosticSQL))
 
-	// Stub every role the desired state references so GRANT/POLICY/DEFAULT
-	// PRIVILEGES statements apply in the plan database (issue #450). A
-	// successful CREATE ROLE is the sole proof that a role is ours to drop on
-	// Stop; a pre-existing role is never touched. ALTER DEFAULT PRIVILEGES FOR
-	// ROLE additionally requires the plan user to be a member of the grantor
-	// (issue #553), which we can only arrange for roles we created.
+	refs := scanRoleReferences(schemaAgnosticSQL)
+	// An IN SCHEMA list can include real schemas of the plan database.
+	// Dropping the temporary schema would leave those ACLs behind.
+	for _, name := range refs.defaultSchemas {
+		if name != ed.tempSchema {
+			return fmt.Errorf("ALTER DEFAULT PRIVILEGES names schema %q outside the managed schema %q", name, schema)
+		}
+	}
+	// Schema-only projects can stub missing roles (#450) and grant the
+	// plan user membership in a new default privilege grantor (#553).
+	// Global plans must never issue either statement, even temporarily.
 	adpGrantors := make(map[string]bool)
-	for _, role := range ExtractDefaultPrivilegeRoles(schemaAgnosticSQL) {
+	for _, role := range refs.grantors {
 		adpGrantors[role] = true
 	}
-	for _, role := range ExtractReferencedRoles(schemaAgnosticSQL) {
-		created, err := createRoleIfMissing(ctx, conn, role)
-		if err != nil {
-			return err
+	for _, role := range refs.roles {
+		var created bool
+		if allowRoleStubs {
+			created, err = createRoleIfMissing(ctx, conn, role)
+			if err != nil {
+				return err
+			}
+		} else {
+			exists, err := roleExists(ctx, conn, role)
+			if err != nil {
+				return fmt.Errorf("check role %q on external plan database: %w", role, err)
+			}
+			if !exists {
+				return fmt.Errorf("role %q is missing from the external plan database; use the embedded plan database or provision the role on a separate plan cluster", role)
+			}
 		}
 		if created {
 			ed.stubRoles = append(ed.stubRoles, role)
@@ -322,10 +348,8 @@ func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql 
 // DropDesiredState removes what ApplySchema created: the temporary schema and
 // the stub roles. It is best effort, and Stop repeats it for whatever is left.
 //
-// Call it as soon as the desired state has been inspected. Roles belong to the
-// cluster, so when the plan database shares the target's, a stub is visible to
-// the target too: left until Stop, it would stand in for a role the plan
-// itself creates, fail the plan at apply, and be dropped only afterwards.
+// Call it as soon as the desired state has been inspected to minimize
+// the lifetime of any schema-only placeholders on a shared cluster.
 func (ed *ExternalDatabase) DropDesiredState(ctx context.Context) {
 	if ed.db == nil || ed.tempSchema == "" {
 		return

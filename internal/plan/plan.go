@@ -135,6 +135,7 @@ const (
 	TypePolicy                  Type = "policies"
 	TypeColumn                  Type = "columns"
 	TypeRLS                     Type = "rls"
+	TypeGlobalDefaultPrivilege  Type = "global default privileges"
 	TypeDefaultPrivilege        Type = "default privileges"
 	TypePrivilege               Type = "privileges"
 	TypeColumnPrivilege         Type = "column privileges"
@@ -158,6 +159,7 @@ func getObjectOrder() []Type {
 		TypeMembership,
 		TypeDatabase,
 		TypeSchema,
+		TypeGlobalDefaultPrivilege,
 		TypeDefaultPrivilege,
 		TypeType,
 		TypeFunction,
@@ -1411,13 +1413,22 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 	}
 }
 
-// writeNonTableChanges handles non-table objects with the original logic
-func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c *color.Color) {
-	// Collect changes for this object type
-	var changes []struct {
-		operation string
-		path      string
+type nonTableChange struct {
+	operation string
+	path      string
+	flags     []string
+}
+
+func (p *Plan) nonTableChanges(objType string) []nonTableChange {
+	// Role listings need the actual statements, including continuations.
+	switch Type(objType) {
+	case TypeRole:
+		return p.roleChanges("role")
+	case TypeMembership:
+		return p.roleChanges(membershipStepType)
 	}
+
+	var changes []nonTableChange
 
 	for _, step := range p.changes() {
 		// Normalize object type
@@ -1431,27 +1442,27 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 		// An ownership change is listed as a change of its object
 		if parent, ok := ownerStepParent(step.Type); ok {
 			if parent == objType {
-				changes = append(changes, struct {
-					operation string
-					path      string
-				}{operation: "alter", path: step.Path})
+				changes = append(changes, nonTableChange{operation: "alter", path: step.Path})
 			}
 			continue
 		}
 
 		if stepObjTypeStr == objType {
-			changes = append(changes, struct {
-				operation string
-				path      string
-			}{
-				operation: step.Operation,
-				path:      step.Path,
-			})
+			changes = append(changes, nonTableChange{operation: step.Operation, path: step.Path})
 		}
 	}
 
-	// Sort changes by path for consistent output
-	sort.Slice(changes, func(i, j int) bool {
+	return changes
+}
+
+func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c *color.Color) {
+	changes := p.nonTableChanges(objType)
+	sortChanges := sort.Slice
+	if objType == string(TypeRole) || objType == string(TypeMembership) {
+		// Keep separate changes to one role in execution order.
+		sortChanges = sort.SliceStable
+	}
+	sortChanges(changes, func(i, j int) bool {
 		return pathSortKey(changes[i].path) < pathSortKey(changes[j].path)
 	})
 
@@ -1472,6 +1483,14 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 		name := nonTableDisplayName(change.path)
 		if objType == string(TypeMembership) {
 			name = membershipDisplayName(change.path)
+		}
+		if objType == string(TypeGlobalDefaultPrivilege) {
+			if parts := diff.SplitPath(change.path); len(parts) == 4 {
+				name = fmt.Sprintf("%s on %s for %s by %s", parts[3], parts[1], parts[2], parts[0])
+			}
+		}
+		if len(change.flags) > 0 {
+			name += " (" + strings.Join(change.flags, ", ") + ")"
 		}
 		fmt.Fprintf(summary, "  %s %s\n", symbol, name)
 	}

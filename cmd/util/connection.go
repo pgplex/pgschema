@@ -174,8 +174,8 @@ func GetIRFromConnection(config *ConnectionConfig, schemaName string, ignoreConf
 }
 
 // InspectDatabase builds the schema IR using the project's inspection settings.
-// Owners are not read: use InspectTarget for the state ownership is compared
-// with.
+// A dump may need individual object owners to interpret ACLs, but does
+// not declare ownership. Use InspectTarget for ownership comparisons.
 func (project Config) InspectDatabase(config *ConnectionConfig, schemaName, managedSchema string) (*ir.IR, error) {
 	return project.inspect(config, schemaName, managedSchema, false)
 }
@@ -189,8 +189,8 @@ func (project Config) InspectTarget(config *ConnectionConfig, schemaName string)
 	return project.inspect(config, schemaName, "", true)
 }
 
-// target is set for the database a run changes: only there are owners and
-// roles read, and only for the sections the config has.
+// target is set for the database a run changes. Only there are roles and
+// ownership compared, and only for the sections the config has.
 func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchema string, target bool) (*ir.IR, error) {
 	conn, err := Connect(config)
 	if err != nil {
@@ -208,10 +208,22 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 	// Build IR using the IR system with ignore config
 	inspector := ir.NewInspector(conn, project.Ignore)
 	inspector.DataConfig = project.Data
+	// Both dump and target inspection read global defaults. The temporary
+	// plan schema has a nonempty managedSchema and must never supply them.
+	dumpDefaults := !target && managedSchema == "" && len(project.DefaultPrivilegeCreators()) > 0
+	if target || dumpDefaults {
+		inspector.SetDefaultPrivilegeCreators(project.DefaultPrivilegeCreators())
+	}
+	if dumpDefaults {
+		// Inspection omits grants to an object's own owner. Dump needs the
+		// owner to distinguish that omission from an explicit exception.
+		inspector.SetInspectOwners(true)
+	}
 	if managedSchema != "" {
 		inspector.SetManagedSchema(managedSchema)
 	}
 	if target {
+		inspector.ObserveObjectDefaults = true
 		inspector.SetInspectOwners(project.SchemaOwner() != "")
 		inspector.SetInspectDatabaseOwner(project.DatabaseOwner() != "")
 		inspector.SetManagedCluster(project.Cluster)
@@ -228,5 +240,12 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 		return nil, fmt.Errorf("failed to build IR: %w", err)
 	}
 
+	if dumpDefaults {
+		// A nonempty schema owner requests ownership DDL. Keep only the
+		// individual owners for ACL comparisons in this dump.
+		if schema, ok := schemaIR.GetSchema(targetSchema); ok {
+			schema.Owner, schema.DatabaseOwner = "", ""
+		}
+	}
 	return schemaIR, nil
 }

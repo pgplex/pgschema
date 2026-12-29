@@ -13,8 +13,7 @@ type IR struct {
 	// Cluster is the roles and memberships [cluster] manages, read from a
 	// target only when the section is present.
 	Cluster *Cluster `json:"cluster,omitempty"`
-	// Database is the target database itself, read only when its owner is
-	// managed ([database] owner).
+	// Database holds the selected database-level state.
 	Database *Database    `json:"database,omitempty"`
 	mu       sync.RWMutex // Protects concurrent access to Schemas
 }
@@ -23,8 +22,9 @@ type IR struct {
 // ALTER DATABASE names its database and works from a session in any other, so
 // a saved plan applied to a second database would change the first.
 type Database struct {
-	Name  string `json:"name"`
-	Owner string `json:"owner"`
+	Name              string          `json:"name"`
+	Owner             string          `json:"owner"`
+	DefaultPrivileges *GlobalDefaults `json:"default_privileges,omitempty"`
 }
 
 // GetObjectName returns the database's name.
@@ -740,6 +740,8 @@ const (
 
 // Privilege represents an explicit privilege grant on a schema object
 type Privilege struct {
+	// Owner scopes inherited grants when comparing database-wide defaults.
+	Owner           string              `json:"owner,omitempty"`
 	ObjectType      PrivilegeObjectType `json:"object_type"`
 	ObjectName      string              `json:"object_name"`       // table name or function signature
 	Grantee         string              `json:"grantee"`           // role name or "PUBLIC"
@@ -773,6 +775,7 @@ func (p *Privilege) GetObjectName() string {
 // RevokedDefaultPrivilege represents an explicit revoke of a default PUBLIC privilege
 // This is used to track when default PUBLIC grants (e.g., EXECUTE on functions) are revoked
 type RevokedDefaultPrivilege struct {
+	Owner      string              `json:"owner,omitempty"`
 	ObjectType PrivilegeObjectType `json:"object_type"`
 	ObjectName string              `json:"object_name"` // function signature or type name
 	Privileges []string            `json:"privileges"`  // [EXECUTE] or [USAGE]

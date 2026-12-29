@@ -869,6 +869,16 @@ func TestReplaceSchemaInDefaultPrivileges(t *testing.T) {
 			expected: `ALTER DEFAULT PRIVILEGES IN SCHEMA "pgschema_tmp_x" GRANT SELECT ON TABLES TO r;`,
 		},
 		{
+			name:     "schema list with comments and quoted names",
+			sql:      `ALTER DEFAULT PRIVILEGES IN /*a*/ SCHEMA "Public", /*b*/ PUBLIC GRANT SELECT ON TABLES TO r;`,
+			expected: `ALTER DEFAULT PRIVILEGES IN /*a*/ SCHEMA "Public", /*b*/ "pgschema_tmp_x" GRANT SELECT ON TABLES TO r;`,
+		},
+		{
+			name:     "does not rewrite text inside an identifier",
+			sql:      `CREATE TABLE "IN SCHEMA public" (a int);`,
+			expected: `CREATE TABLE "IN SCHEMA public" (a int);`,
+		},
+		{
 			name:     "does not match partial schema names",
 			sql:      "ALTER DEFAULT PRIVILEGES IN SCHEMA public_data GRANT SELECT ON TABLES TO r;",
 			expected: "ALTER DEFAULT PRIVILEGES IN SCHEMA public_data GRANT SELECT ON TABLES TO r;",
@@ -1489,6 +1499,16 @@ func TestQualifyInsertTargets(t *testing.T) {
 		"function body is left alone": {
 			`CREATE FUNCTION log() RETURNS void LANGUAGE sql AS $$ INSERT INTO audit VALUES (1) $$;`,
 			`CREATE FUNCTION log() RETURNS void LANGUAGE sql AS $$ INSERT INTO audit VALUES (1) $$;`,
+		},
+		// Nothing is written there while loading, and audit may be a table of
+		// another schema.
+		"BEGIN ATOMIC body": {
+			`CREATE FUNCTION log() RETURNS void LANGUAGE sql BEGIN ATOMIC INSERT INTO audit VALUES (1); INSERT INTO public /* x */ . b VALUES (CASE WHEN true THEN 1 END); END; INSERT INTO a VALUES (1);`,
+			`CREATE FUNCTION log() RETURNS void LANGUAGE sql BEGIN ATOMIC INSERT INTO audit VALUES (1); INSERT INTO "pgschema_tmp_1" /* x */ . b VALUES (CASE WHEN true THEN 1 END); END; INSERT INTO "pgschema_tmp_1".a VALUES (1);`,
+		},
+		"rule": {
+			`CREATE RULE r AS ON INSERT TO a DO ALSO INSERT INTO audit VALUES (1); INSERT INTO a VALUES (1);`,
+			`CREATE RULE r AS ON INSERT TO a DO ALSO INSERT INTO audit VALUES (1); INSERT INTO "pgschema_tmp_1".a VALUES (1);`,
 		},
 		"quoted identifier containing keywords": {
 			`SELECT "INSERT INTO name", "x""INSERT INTO hi" FROM x;`,

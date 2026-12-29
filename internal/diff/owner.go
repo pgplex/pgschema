@@ -12,35 +12,6 @@ import (
 // Its only member is the database owner, so a schema it owns follows that role.
 const DatabaseOwnerRole = "pg_database_owner"
 
-// NewOwner returns the role an ownership step gives its object to. sql is the
-// step's statement as the diff writes it: ALTER ... OWNER TO role;
-func NewOwner(sql string) (string, bool) {
-	const clause = " OWNER TO "
-	statement := strings.TrimSuffix(strings.TrimSpace(sql), ";")
-	if !strings.HasSuffix(statement, `"`) {
-		at := strings.LastIndex(statement, clause)
-		if at < 0 {
-			return "", false
-		}
-		return statement[at+len(clause):], true
-	}
-	// A quoted name can hold the clause itself, so find where it opens
-	start := len(statement) - 2
-	for start >= 0 {
-		if statement[start] != '"' {
-			start--
-		} else if start > 0 && statement[start-1] == '"' {
-			start -= 2
-		} else {
-			break
-		}
-	}
-	if start < 0 || !strings.HasSuffix(statement[:start], clause) {
-		return "", false
-	}
-	return strings.ReplaceAll(statement[start+1:len(statement)-1], `""`, `"`), true
-}
-
 // ownedObject is an object with an owner of its own, and how to change it.
 // Indexes, triggers, policies and attached sequences follow their table.
 type ownedObject struct {

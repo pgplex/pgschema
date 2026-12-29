@@ -389,8 +389,9 @@ func normalizePolicyRoles(roles []string) []string {
 	// Normalize role names with special handling for PUBLIC
 	normalized := make([]string, len(roles))
 	for i, role := range roles {
-		// Role names come from the catalog and are case-sensitive, so keep them as they are
-		if strings.ToUpper(role) == "PUBLIC" {
+		// The query returns lowercase public for OID 0. Mixed-case names
+		// such as "Public" identify real roles.
+		if role == "public" {
 			normalized[i] = "PUBLIC"
 		} else {
 			normalized[i] = role

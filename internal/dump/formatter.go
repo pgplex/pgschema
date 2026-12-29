@@ -387,7 +387,7 @@ func (f *DumpFormatter) getObjectDirectory(objectType string) string {
 	case "comment":
 		// Comments handled separately in FormatMultiFile
 		return "tables" // fallback, will be overridden
-	case "default_privilege":
+	case "default_privilege", "global_default_privilege":
 		return "default_privileges"
 	case "privilege", "revoked_default_privilege", "column_privilege":
 		return "privileges"
@@ -474,6 +474,8 @@ func (f *DumpFormatter) getGroupingName(step diff.Diff) string {
 		if parts := pathParts(step.Path); len(parts) >= 2 {
 			return parts[1] // Return parent object name (table/view)
 		}
+	case diff.DiffTypeGlobalDefaultPrivilege:
+		return "global"
 	case diff.DiffTypeDefaultPrivilege:
 		// For default privileges, group by object type
 		if step.Source != nil {

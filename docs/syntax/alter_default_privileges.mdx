@@ -7,28 +7,30 @@ title: "ALTER DEFAULT PRIVILEGES"
 ```sql
 alter_default_privileges ::= ALTER DEFAULT PRIVILEGES
                              [ FOR ROLE role_name ]
-                             IN SCHEMA schema_name
+                             [ IN SCHEMA schema_name ]
                              grant_or_revoke_clause
 
 grant_or_revoke_clause ::= GRANT privilege_list ON object_type TO grantee [ WITH GRANT OPTION ]
                          | REVOKE [ GRANT OPTION FOR ] privilege_list ON object_type FROM grantee
 
-privilege_list ::= privilege [, ...]
+privilege_list ::= ALL [ PRIVILEGES ] | privilege [, ...]
 
 privilege ::= SELECT | INSERT | UPDATE | DELETE | TRUNCATE | REFERENCES | TRIGGER   -- for TABLES
             | USAGE | SELECT | UPDATE                                                 -- for SEQUENCES
             | EXECUTE                                                                 -- for FUNCTIONS/ROUTINES
             | USAGE                                                                   -- for TYPES
+            | CREATE | USAGE                                                          -- for SCHEMAS
+            | SELECT | UPDATE                                                         -- for LARGE OBJECTS
 
-object_type ::= TABLES | SEQUENCES | FUNCTIONS | ROUTINES | TYPES
+object_type ::= TABLES | SEQUENCES | FUNCTIONS | ROUTINES | TYPES | SCHEMAS | LARGE OBJECTS
 
 grantee ::= role_name | PUBLIC
 ```
 
 pgschema understands the following `ALTER DEFAULT PRIVILEGES` features:
 
-- **Object types**: TABLES, SEQUENCES, FUNCTIONS, ROUTINES, TYPES
-- **Table privileges**: SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+- **Object types**: TABLES, SEQUENCES, FUNCTIONS, ROUTINES, TYPES, plus SCHEMAS and LARGE OBJECTS for database-wide defaults
+- **Table privileges**: SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER and MAINTAIN (PostgreSQL 17+)
 - **Sequence privileges**: USAGE, SELECT, UPDATE
 - **Function/Routine privileges**: EXECUTE
 - **Type privileges**: USAGE
@@ -36,9 +38,55 @@ pgschema understands the following `ALTER DEFAULT PRIVILEGES` features:
 - **WITH GRANT OPTION**: Allow grantee to grant the same privileges to others
 - **PUBLIC**: Special grantee representing all roles
 
+## Database-wide defaults
+
+To manage defaults across every schema in a database, list the roles that **create** objects in `pgschema.toml`.
+
+```toml pgschema.toml
+[database]
+default_privileges = ["app_owner"]
+```
+
+Write the defaults in your schema file with an explicit `FOR ROLE` or `FOR USER`. Omit `IN SCHEMA`.
+
+```sql schema.sql
+ALTER DEFAULT PRIVILEGES FOR ROLE app_owner
+  GRANT SELECT ON TABLES TO app_reader;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE app_owner
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+```
+
+When `app_owner` creates a table in any schema, `app_reader` gets `SELECT`. New functions created by `app_owner` no longer grant `EXECUTE` to everyone. [PostgreSQL uses the current role at creation time](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html). If `deployer` creates a function and then transfers it to `app_owner`, the function keeps the privileges it received from `deployer`'s defaults.
+
+Each listed role must exist or be created in the same plan under [`[cluster.roles]`](/cli/roles). Listing a creator does not manage its attributes or memberships. The [database owner](/cli/owner#the-database-owner) is configured independently.
+
 <Warning>
-`IN SCHEMA` is required. `ALTER DEFAULT PRIVILEGES` without `IN SCHEMA` sets a database-wide default for the role, which is outside the schema `pgschema` manages. `plan` prints a warning for such a statement and skips it, so apply it outside of `pgschema`. See [Unsupported](/syntax/unsupported#global-default-privileges).
+  For each listed creator, pgschema manages **all** database-wide defaults. When adopting an existing database, set the list, run `pgschema dump`, and copy the defaults you want to keep into your schema file before applying. Use one project per creator in a database.
 </Warning>
+
+| Change | Result |
+| --- | --- |
+| Remove a SQL rule and keep the creator listed | Restore PostgreSQL's built-in default for that privilege. Removing the revoke above restores `PUBLIC EXECUTE` on future functions. |
+| Remove the creator from the list | Leave its database-wide defaults and matching object privileges in place. A remaining database-wide SQL rule for that creator produces a warning. |
+| Omit the list or set it to `[]` | Leave all database-wide defaults unmanaged. |
+| Use `IN SCHEMA` | Manage the schema-specific rule independently of the list. |
+
+### Existing object privileges
+
+Even after you remove a creator from the list, pgschema reads the database-wide defaults of object owners and the deployment role. It preserves matching grants and restrictions on existing objects. PostgreSQL does not record whether a grant came from a default or a manual `GRANT`.
+
+After an ownership transfer, PostgreSQL records only the new owner. For objects owned by the configured `[schema] owner`, pgschema also preserves restrictions on `PUBLIC` when another creator's default could explain them. To override a matching permission, write an explicit object-level `GRANT` or `REVOKE` in the schema file.
+
+### Applying changes
+
+Before the first step, `apply` checks whether the applying account can change each creator's defaults, including any grants or revokes earlier in the plan. On PostgreSQL 15, membership in the creator role is sufficient. On PostgreSQL 16 and later, a member must inherit the creator's privileges. For example, a plain grant to a `NOINHERIT` account can allow `SET ROLE` while still leaving the account unable to change the creator's defaults.
+
+`plan` compares the selected defaults with the target catalogs. `apply` updates them before creating schema objects. The saved plan fingerprint includes both managed defaults and defaults used to compare object privileges. If the deployment role has custom defaults, use the same role for planning and applying. To exclude a grantee, see [ignore rules](/cli/ignore).
+
+To make an exception for one object, declare it explicitly in the schema file. For example, to keep one table private, add `REVOKE SELECT ON TABLE private_notes FROM app_reader;` after its definition. Use the embedded plan database for these exceptions. The [external plan database](/cli/plan-db#roles) refuses exceptions that require temporary roles.
+
+Database-wide rules support `SCHEMAS` and, on PostgreSQL 18 and later, `LARGE OBJECTS`. Use explicit role names. Dynamic names such as `CURRENT_USER` and cascading revokes are unsupported.
 
 ## Examples
 
@@ -116,7 +164,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM readonly_
 
 ## Canonical Format
 
-When generating migration SQL, pgschema produces default privileges in the following canonical format:
+For schema-specific defaults, pgschema produces the following migration SQL.
 
 ```sql
 -- For granting

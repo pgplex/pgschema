@@ -377,6 +377,7 @@ SELECT
     -- Grantee resolved here rather than with one pg_roles lookup per row
     -- (issue #644). Empty when the grantee role no longer exists.
     COALESCE(CASE WHEN e.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END, '')::text AS grantee_name,
+    (e.grantee = 0)::boolean AS is_public,
     e.privilege_type,
     e.is_grantable
 FROM exploded e
@@ -388,6 +389,7 @@ type GetColumnPrivilegesForSchemaRow struct {
 	TableName     string         `db:"table_name" json:"table_name"`
 	ColumnName    string         `db:"column_name" json:"column_name"`
 	GranteeName   sql.NullString `db:"grantee_name" json:"grantee_name"`
+	IsPublic      sql.NullBool   `db:"is_public" json:"is_public"`
 	PrivilegeType sql.NullString `db:"privilege_type" json:"privilege_type"`
 	IsGrantable   sql.NullBool   `db:"is_grantable" json:"is_grantable"`
 }
@@ -407,6 +409,7 @@ func (q *Queries) GetColumnPrivilegesForSchema(ctx context.Context, dollar_1 sql
 			&i.TableName,
 			&i.ColumnName,
 			&i.GranteeName,
+			&i.IsPublic,
 			&i.PrivilegeType,
 			&i.IsGrantable,
 		); err != nil {
@@ -1547,6 +1550,7 @@ SELECT
         WHEN 'n' THEN 'SCHEMAS'
     END AS object_type,
     COALESCE(r.rolname, 'PUBLIC') AS grantee,
+    (a.grantee_oid = 0)::boolean AS is_public,
     a.privilege_type,
     a.is_grantable
 FROM acl_expanded a
@@ -1558,6 +1562,7 @@ type GetDefaultPrivilegesForSchemaRow struct {
 	OwnerRole     sql.NullString `db:"owner_role" json:"owner_role"`
 	ObjectType    sql.NullString `db:"object_type" json:"object_type"`
 	Grantee       sql.NullString `db:"grantee" json:"grantee"`
+	IsPublic      sql.NullBool   `db:"is_public" json:"is_public"`
 	PrivilegeType sql.NullString `db:"privilege_type" json:"privilege_type"`
 	IsGrantable   sql.NullBool   `db:"is_grantable" json:"is_grantable"`
 }
@@ -1576,6 +1581,7 @@ func (q *Queries) GetDefaultPrivilegesForSchema(ctx context.Context, dollar_1 sq
 			&i.OwnerRole,
 			&i.ObjectType,
 			&i.Grantee,
+			&i.IsPublic,
 			&i.PrivilegeType,
 			&i.IsGrantable,
 		); err != nil {
@@ -3541,6 +3547,7 @@ SELECT
     -- Grantee resolved here rather than with one pg_roles lookup per row
     -- (issue #644). Empty when the grantee role no longer exists.
     COALESCE(CASE WHEN e.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END, '')::text AS grantee_name,
+    (e.grantee = 0)::boolean AS is_public,
     e.privilege_type,
     e.is_grantable,
     e.owner
@@ -3554,6 +3561,7 @@ type GetPrivilegesForSchemaRow struct {
 	ObjectName    sql.NullString `db:"object_name" json:"object_name"`
 	ObjectType    sql.NullString `db:"object_type" json:"object_type"`
 	GranteeName   sql.NullString `db:"grantee_name" json:"grantee_name"`
+	IsPublic      sql.NullBool   `db:"is_public" json:"is_public"`
 	PrivilegeType sql.NullString `db:"privilege_type" json:"privilege_type"`
 	IsGrantable   sql.NullBool   `db:"is_grantable" json:"is_grantable"`
 	Owner         sql.NullString `db:"owner" json:"owner"`
@@ -3574,6 +3582,7 @@ func (q *Queries) GetPrivilegesForSchema(ctx context.Context, dollar_1 sql.NullS
 			&i.ObjectName,
 			&i.ObjectType,
 			&i.GranteeName,
+			&i.IsPublic,
 			&i.PrivilegeType,
 			&i.IsGrantable,
 			&i.Owner,
@@ -4249,6 +4258,7 @@ WITH objects_with_acl AS (
                      ELSE pg_get_function_identity_arguments(p.oid) END
         END || ')' AS object_name,
         CASE WHEN p.prokind = 'a' THEN 'AGGREGATE' ELSE 'FUNCTION' END AS object_type,
+        p.proowner AS owner_oid,
         p.proacl AS acl
     FROM pg_proc p
     JOIN pg_namespace n ON p.pronamespace = n.oid
@@ -4280,6 +4290,7 @@ WITH objects_with_acl AS (
             CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
         ) || ')' AS object_name,
         'PROCEDURE' AS object_type,
+        p.proowner AS owner_oid,
         p.proacl AS acl
     FROM pg_proc p
     JOIN pg_namespace n ON p.pronamespace = n.oid
@@ -4309,6 +4320,7 @@ WITH objects_with_acl AS (
     SELECT
         t.typname::text AS object_name,
         'TYPE' AS object_type,
+        t.typowner AS owner_oid,
         t.typacl AS acl
     FROM pg_type t
     JOIN pg_namespace n ON t.typnamespace = n.oid
@@ -4337,6 +4349,7 @@ public_grants AS (
     SELECT
         object_name,
         object_type,
+        owner_oid,
         EXISTS (
             SELECT 1
             FROM unnest(acl) AS acl_entry
@@ -4345,7 +4358,7 @@ public_grants AS (
         acl IS NOT NULL AS has_explicit_acl
     FROM objects_with_acl
 )
-SELECT object_name, object_type
+SELECT object_name, object_type, pg_catalog.pg_get_userbyid(owner_oid)::text AS owner
 FROM public_grants
 WHERE has_explicit_acl = true AND has_public_grant = false
 ORDER BY object_type, object_name
@@ -4354,6 +4367,7 @@ ORDER BY object_type, object_name
 type GetRevokedDefaultPrivilegesForSchemaRow struct {
 	ObjectName sql.NullString `db:"object_name" json:"object_name"`
 	ObjectType sql.NullString `db:"object_type" json:"object_type"`
+	Owner      sql.NullString `db:"owner" json:"owner"`
 }
 
 // GetRevokedDefaultPrivilegesForSchema finds objects where default PUBLIC grants have been explicitly revoked
@@ -4366,7 +4380,7 @@ func (q *Queries) GetRevokedDefaultPrivilegesForSchema(ctx context.Context, doll
 	var items []GetRevokedDefaultPrivilegesForSchemaRow
 	for rows.Next() {
 		var i GetRevokedDefaultPrivilegesForSchemaRow
-		if err := rows.Scan(&i.ObjectName, &i.ObjectType); err != nil {
+		if err := rows.Scan(&i.ObjectName, &i.ObjectType, &i.Owner); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

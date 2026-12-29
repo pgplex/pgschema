@@ -3,6 +3,7 @@ package plan
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/pgplex/pgschema/cmd/util"
@@ -11,16 +12,20 @@ import (
 )
 
 // validateReferencedRoles rejects desired-state SQL that grants to roles the
-// target database does not have. Roles are cluster-global and not managed by
-// pgschema, so plan stubs the referenced ones in its throwaway database (issue
-// #450) — but stubbing a role the target lacks would only move the failure to
-// apply time, with a worse message.
+// target database does not have. Stubbing a missing role in the plan
+// database would postpone the error until apply (issue #450).
 //
-// A role [cluster] declares present counts as there: the plan creates it
-// before the schema's steps. One it declares absent does not, though the
-// target still has it: the same plan drops it.
-func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, desiredSQL string, cluster *ir.ClusterConfig) error {
+// A configured role counts as present because the plan creates it first.
+func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, desiredSQL string, project *util.Config, globals []ir.GlobalDefaultRule) error {
+	cluster := project.Cluster
 	referenced := postgres.ExtractReferencedRoles(desiredSQL)
+	for _, rule := range globals {
+		for _, grantee := range rule.Grantees {
+			if grantee != "" && !project.Ignore.ShouldIgnoreDefaultPrivilege(grantee) && !slices.Contains(referenced, grantee) {
+				referenced = append(referenced, grantee)
+			}
+		}
+	}
 	if len(referenced) == 0 {
 		return nil
 	}
@@ -50,9 +55,6 @@ func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, de
 
 	var missing []string
 	for _, role := range referenced {
-		if cluster.Retires(role) {
-			return fmt.Errorf("role %s is referenced by the schema, but cluster.roles.%s in pgschema.toml declares it absent; remove the references before retiring the role", ir.QuoteIdentifier(role), role)
-		}
 		if !existing[role] && !cluster.Creates(role) {
 			missing = append(missing, ir.QuoteIdentifier(role))
 		}

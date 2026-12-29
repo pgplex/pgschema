@@ -35,8 +35,8 @@ type DesiredStateProvider interface {
 	// For external database: creates temporary schema with timestamp suffix
 	//
 	// Supply ir.DataLoadSettings to load managed rows. This pins the session
-	// settings and directs INSERTs into the temporary schema. An empty string
-	// keeps the usual schema-only load behavior.
+	// settings; an empty string leaves them as the plan database has them.
+	// INSERTs go to the temporary schema or fail either way.
 	ApplySchema(ctx context.Context, schema string, sql string, dataSettings string) error
 
 	// Stop performs cleanup.
@@ -791,6 +791,8 @@ func blankStringsAndComments(text string) string {
 	return string(out)
 }
 
+var schemaKeyword = regexp.MustCompile(`(?i)\bschema\b`)
+
 // replaceSchemaInDefaultPrivileges replaces schema names in ALTER DEFAULT PRIVILEGES statements.
 // This is needed because stripSchemaQualifications only handles "schema.object" patterns,
 // not "IN SCHEMA <schema>" clauses used by ALTER DEFAULT PRIVILEGES.
@@ -813,44 +815,55 @@ func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema strin
 		return sql
 	}
 
-	escapedTarget := regexp.QuoteMeta(targetSchema)
-
-	// Pattern: IN SCHEMA <schema> (case insensitive for SQL keywords)
-	// Handle both quoted and unquoted schema names
-	// Pattern 1: IN SCHEMA "schema" (quoted)
-	pattern1 := fmt.Sprintf(`(?i)(IN\s+SCHEMA\s+)"%s"`, escapedTarget)
-	re1 := regexp.MustCompile(pattern1)
-
-	// Pattern 2: IN SCHEMA schema (unquoted)
-	// Use word boundary to avoid partial matches
-	pattern2 := fmt.Sprintf(`(?i)(IN\s+SCHEMA\s+)%s\b`, escapedTarget)
-	re2 := regexp.MustCompile(pattern2)
-
-	rewrite := func(text string) string {
-		text = re1.ReplaceAllString(text, fmt.Sprintf(`${1}"%s"`, tempSchema))
-		return re2.ReplaceAllString(text, fmt.Sprintf(`${1}"%s"`, tempSchema))
-	}
-
+	// Keep the historical rewrite of dollar-quoted bodies. For SQL outside
+	// them, scan identifiers so that comments can separate the keywords and
+	// quotes, punctuation and case in a schema name are significant.
+	escaped := regexp.QuoteMeta(targetSchema)
+	bodyPattern := regexp.MustCompile(`(?i)(IN\s+SCHEMA\s+)(?:"` + escaped + `"|` + escaped + `\b)`)
+	quoted := quoteIdent(tempSchema)
 	var result strings.Builder
 	result.Grow(len(sql))
 	for _, seg := range splitDollarQuotedSegments(sql) {
 		if seg.quoted {
-			result.WriteString(rewrite(seg.text))
-		} else {
-			result.WriteString(mapCodePreservingStrings(seg.text, rewrite))
+			result.WriteString(bodyPattern.ReplaceAllString(seg.text, "${1}"+quoted))
+			continue
 		}
+		if !schemaKeyword.MatchString(seg.text) {
+			result.WriteString(seg.text)
+			continue
+		}
+		tokens := tokenize(maskNonCode(seg.text))
+		last := 0
+		for i := 0; i+2 < len(tokens); i++ {
+			if !tokens[i].isKeyword("in") || !tokens[i+1].isKeyword("schema") {
+				continue
+			}
+			for i += 2; i < len(tokens); i += 2 {
+				name := tokens[i]
+				if name.text == targetSchema {
+					result.WriteString(seg.text[last:name.pos])
+					result.WriteString(quoted)
+					last = name.end
+				}
+				if i+1 == len(tokens) || !tokens[i+1].isKeyword(",") {
+					break
+				}
+			}
+		}
+		result.WriteString(seg.text[last:])
 	}
 	return result.String()
 }
 
-// prepareDataLoad runs the row settings on the same connection that will
-// load the schema files. Schema-only plans leave the session and SQL alone.
+// prepareDataLoad runs the row settings, if any, on the same connection that
+// will load the schema files, and keeps the rows of the files in the temporary
+// schema. Rows are loaded whether or not a table is listed under [data], so
+// that part does not depend on the settings.
 func prepareDataLoad(ctx context.Context, conn *sql.Conn, sqlText, schema, tempSchema, settings string) (string, error) {
-	if settings == "" {
-		return sqlText, nil
-	}
-	if _, err := util.ExecContextWithLogging(ctx, conn, settings, "set session settings for desired state"); err != nil {
-		return "", fmt.Errorf("failed to set session settings for desired state: %w", err)
+	if settings != "" {
+		if _, err := util.ExecContextWithLogging(ctx, conn, settings, "set session settings for desired state"); err != nil {
+			return "", fmt.Errorf("failed to set session settings for desired state: %w", err)
+		}
 	}
 	return qualifyInsertTargets(sqlText, schema, tempSchema), nil
 }
@@ -858,6 +871,10 @@ func prepareDataLoad(ctx context.Context, conn *sql.Conn, sqlText, schema, tempS
 // qualifyInsertTargets prevents a missing or late CREATE TABLE from sending
 // rows to a table on the fallback search path. Keep explicit references to
 // other schemas and SQL inside strings or dollar-quoted bodies unchanged.
+//
+// An INSERT inside a CREATE statement (a BEGIN ATOMIC body, a rule) writes
+// nothing while loading, and may name a table of another schema that only the
+// search path finds. Its bare names are left to the search path.
 func qualifyInsertTargets(sqlText, schema, tempSchema string) string {
 	if tempSchema == "" {
 		return sqlText
@@ -866,6 +883,7 @@ func qualifyInsertTargets(sqlText, schema, tempSchema string) string {
 	// identifiers remain intact even if they contain INSERT INTO themselves.
 	code := maskNonCode(sqlText)
 	quoted := quoteIdent(tempSchema)
+	definitions := createStatementSpans(code)
 	var out strings.Builder
 	last := 0
 	for i := 0; i < len(code); {
@@ -899,6 +917,12 @@ func qualifyInsertTargets(sqlText, schema, tempSchema string) string {
 			out.WriteString(quoted)
 			last = end
 		} else {
+			for len(definitions) > 0 && definitions[0].end <= start {
+				definitions = definitions[1:]
+			}
+			if len(definitions) > 0 && definitions[0].start <= start {
+				continue
+			}
 			out.WriteString(sqlText[last:start])
 			out.WriteString(quoted)
 			out.WriteByte('.')
@@ -910,6 +934,27 @@ func qualifyInsertTargets(sqlText, schema, tempSchema string) string {
 	}
 	out.WriteString(sqlText[last:])
 	return out.String()
+}
+
+var beginAtomicRe = regexp.MustCompile(`(?i)\bBEGIN\s+ATOMIC\b`)
+
+// createStatementSpans returns the CREATE statements of masked SQL, in order.
+// The statements of a BEGIN ATOMIC body are part of the one that holds it.
+func createStatementSpans(code string) []span {
+	var creates []span
+	inBody := false
+	for _, statement := range splitStatementSpans(code) {
+		first := skipSpace(code, statement.start)
+		switch {
+		case inBody:
+			creates[len(creates)-1].end = statement.end
+			inBody = !hasKeywordAt(code, first, "end")
+		case hasKeywordAt(code, first, "create"):
+			creates = append(creates, statement)
+			inBody = beginAtomicRe.MatchString(code[statement.start:statement.end])
+		}
+	}
+	return creates
 }
 
 // enhanceApplyError extracts the surrounding SQL context from a PostgreSQL error's

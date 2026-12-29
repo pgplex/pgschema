@@ -311,7 +311,10 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Warn about and drop statements that cannot change the plan, before they
 	// reach role validation or the plan database (issues #602, #603).
-	desiredState = stripNoEffectStatements(warningWriter, desiredState)
+	desiredState, globalRules, err := splitPlanStatements(warningWriter, desiredState, projectConfig.DefaultPrivilegeCreators())
+	if err != nil {
+		return nil, err
+	}
 
 	// Get current state from target database
 	target := config.TargetConfig()
@@ -344,9 +347,8 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		return nil, fmt.Errorf("failed to stub cross-schema partition parents: %w", err)
 	}
 
-	// Roles are cluster-global and unmanaged: the provider stubs the ones the
-	// schema references, but only roles the target has (issue #450).
-	if err := validateReferencedRoles(ctx, &target, desiredState, projectConfig.Cluster); err != nil {
+	// Only stub roles that exist on the target or will be created in this plan.
+	if err := validateReferencedRoles(ctx, &target, desiredState, projectConfig, globalRules); err != nil {
 		return nil, err
 	}
 
@@ -367,9 +369,46 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		return nil, err
 	}
 
-	desiredStateIR, schemaToInspect, err := loadDesiredState(ctx, config, provider, projectConfig, desiredState)
+	var globalSteps []diff.Diff
+	var desiredDefaults *ir.GlobalDefaults
+	if db := currentStateIR.Database; db != nil && db.DefaultPrivileges != nil {
+		for _, name := range projectConfig.DefaultPrivilegeCreators() {
+			if !db.DefaultPrivileges.Creators[name] && !projectConfig.Cluster.Creates(name) {
+				return nil, fmt.Errorf("database.default_privileges creator %s does not exist on the target database and has no cluster.roles.%s section to create it", ir.QuoteIdentifier(name), name)
+			}
+		}
+		desiredDefaults, err = db.DefaultPrivileges.Desired(globalRules, ignoreConfig)
+		if err != nil {
+			return nil, err
+		}
+		globalSteps = diff.GlobalDefaultSteps(db.DefaultPrivileges, desiredDefaults)
+	}
+
+	desiredState, exceptions, err := postgres.MarkDefaultExceptions(desiredState, config.Schema, desiredDefaults, ignoreConfig)
 	if err != nil {
 		return nil, err
+	}
+	if _, external := provider.(*postgres.ExternalDatabase); external && len(exceptions) > 0 {
+		return nil, fmt.Errorf("object privileges overriding database-wide defaults require temporary roles; use the embedded plan database")
+	}
+	// Markers only represent grantees which passed the project's ignore
+	// rules. Keep them visible even with privileges = ["*", "!reader"].
+	inspection := *projectConfig
+	if len(exceptions) > 0 && ignoreConfig != nil {
+		ignore := *ignoreConfig
+		ignore.Privileges = slices.Clone(ignore.Privileges)
+		for marker := range exceptions {
+			ignore.Privileges = append(ignore.Privileges, "!"+marker)
+		}
+		inspection.Ignore = &ignore
+	}
+	desiredStateIR, schemaToInspect, err := loadDesiredState(ctx, config, provider, &inspection, desiredState)
+	if err != nil {
+		return nil, err
+	}
+
+	if desiredDefaults != nil {
+		desiredStateIR.Database = &ir.Database{DefaultPrivileges: desiredDefaults}
 	}
 
 	// Normalize schema names in the IR from temporary schema to target schema.
@@ -382,6 +421,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 	if desiredSchema, ok := desiredStateIR.GetSchema(config.Schema); ok {
 		restorePartitionParents(desiredSchema, partitionParents)
+		exceptions.Collect(desiredSchema, desiredDefaults)
 	}
 
 	// Only the desired state is held to the [data] rules. A target database
@@ -394,6 +434,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err := validateDataState(currentStateIR, desiredStateIR, config.Schema, projectConfig.Data); err != nil {
 		return nil, err
 	}
+	warnListedTablesWithoutRows(warningWriter, desiredStateIR, config.Schema)
 
 	// The desired owner comes from [schema] owner alone; the plan database's
 	// owners say nothing about the target. The fingerprint above was taken
@@ -422,11 +463,10 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate migration: %w", err)
 	}
-	// Roles are created, altered and granted before the schema's steps, which
-	// may grant to them or hand objects to them, and dropped after. The
-	// database changes hands in between: its owner can be one of those roles.
+	// Create roles and grant access before changing ownership or privileges.
+	// Keep access through the schema steps before reducing memberships.
 	databaseSteps := diff.GenerateDatabaseMigration(databaseOwner, currentStateIR.Database)
-	diffs = slices.Concat(rolesFirst, databaseSteps, diffs, rolesLast)
+	diffs = slices.Concat(rolesFirst, databaseSteps, globalSteps, diffs, rolesLast)
 
 	// Create plan from diffs with fingerprint
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)
@@ -442,8 +482,14 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 // that the files were loaded into, which is the second result; GeneratePlan
 // renames it to the target schema.
 func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres.DesiredStateProvider, projectConfig *util.Config, desiredState string) (*ir.IR, string, error) {
-	// Apply desired state SQL to the provider (embedded postgres or external database)
-	if err := provider.ApplySchema(ctx, config.Schema, desiredState, dataLoadSettings(projectConfig.Data)); err != nil {
+	// Roles are shared across databases. A placeholder on an external plan
+	// host could create the very role whose absence the plan just recorded.
+	applySchema := provider.ApplySchema
+	if external, ok := provider.(*postgres.ExternalDatabase); ok && (projectConfig.Cluster != nil ||
+		projectConfig.SchemaOwner() != "" || projectConfig.DatabaseOwner() != "" || len(projectConfig.DefaultPrivilegeCreators()) > 0) {
+		applySchema = external.ApplySchemaWithExistingRoles
+	}
+	if err := applySchema(ctx, config.Schema, desiredState, dataLoadSettings(projectConfig.Data)); err != nil {
 		return nil, "", fmt.Errorf("failed to apply desired state: %w", err)
 	}
 
@@ -473,9 +519,7 @@ func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres
 		return nil, "", err
 	}
 
-	// The desired state has been read. Take it down now rather than at Stop:
-	// apply runs the plan before that, and a stub role on the target's own
-	// cluster would be in the way of the role the plan creates.
+	// Remove the temporary schema and any schema-only stubs before apply.
 	if external, ok := provider.(*postgres.ExternalDatabase); ok {
 		external.DropDesiredState(ctx)
 	}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/ir"
@@ -46,16 +47,19 @@ func validateOwner(ctx context.Context, cfg *util.ConnectionConfig, table, owner
 func applyManagedOwner(current, desired *ir.IR, schemaName, owner string) {
 	for _, state := range []*ir.IR{current, desired} {
 		schema, ok := state.GetSchema(schemaName)
-		if !ok {
+		// PUBLIC is the pseudo-role in the privilege IR, even when the
+		// configured owner is a role with that exact uppercase spelling.
+		if !ok || owner == "PUBLIC" {
 			continue
 		}
-		kept := schema.Privileges[:0:0]
-		for _, privilege := range schema.Privileges {
-			if privilege.Grantee != owner {
-				kept = append(kept, privilege)
-			}
+		isOwnerGrant := func(p *ir.Privilege) bool { return p.Grantee == owner }
+		schema.Privileges = slices.DeleteFunc(schema.Privileges, isOwnerGrant)
+		// An exception to a global grant would otherwise be emitted as a
+		// REVOKE after CREATE and OWNER TO, taking access from the owner.
+		if db := state.Database; db != nil && db.DefaultPrivileges != nil {
+			defaults := db.DefaultPrivileges
+			defaults.Exceptions = slices.DeleteFunc(defaults.Exceptions, isOwnerGrant)
 		}
-		schema.Privileges = kept
 		keptColumns := schema.ColumnPrivileges[:0:0]
 		for _, privilege := range schema.ColumnPrivileges {
 			if privilege.Grantee != owner {
