@@ -78,6 +78,9 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 	check("drop as administrator", "deploy", "", role("drop", "team", "DROP ROLE team;"))
 	check("alter as administrator", "deploy", "", role("alter", "team", "ALTER ROLE team WITH LOGIN;"))
 
+	check("reformatted saved alter", "deploy", "", role("alter", "team", "alter /* SUPERUSER */ role TEAM with login;"))
+	check("reformatted elevated attribute", "deploy", "SUPERUSER", role("create", "elevated", "create role elevated with SuperUser;"))
+
 	var admin, createdb, replication, bypass, elevated string
 	if version >= 16 {
 		admin, createdb, replication, bypass = "ADMIN OPTION", "CREATEDB", "REPLICATION", "BYPASSRLS"
@@ -120,7 +123,7 @@ GRANT team TO reader GRANTED BY deploy;`)
 	revoke := plan.Step{Type: "role.membership", Operation: "drop", Path: "team.reader", SQL: "REVOKE team FROM reader GRANTED BY deploy;"}
 	other := revoke
 	other.Continuation = true
-	other.SQL = `REVOKE team FROM reader GRANTED BY "other. GRANTED BY admin";`
+	other.SQL = `revoke team from reader granted by "other. GRANTED BY admin";`
 	check("own grant", "deploy", "", revoke)
 	check("second grantor", "deploy", `privileges of grantor "other. GRANTED BY admin"`, revoke, other)
 	db.Exec(t, `GRANT "other. GRANTED BY admin" TO deploy;`)

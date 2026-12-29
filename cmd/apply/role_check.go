@@ -4,11 +4,11 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/internal/plan"
+	"github.com/pgplex/pgschema/internal/postgres"
 	"github.com/pgplex/pgschema/ir"
 )
 
@@ -60,7 +60,13 @@ func refuseForbiddenRoleChange(p *plan.Plan, target *util.ConnectionConfig) erro
 	}
 	for _, step := range steps {
 		if err := a.check(step); err != nil {
-			return fmt.Errorf("applying role %s cannot run %s (%w). Nothing was applied", ir.QuoteIdentifier(a.user), strings.TrimSuffix(step.SQL, ";"), err)
+			// A user-edited statement may include a password. Describe it
+			// using plan metadata instead of echoing the SQL.
+			kind := "role"
+			if step.Type == diff.DiffTypeRoleMembership.String() {
+				kind = "membership"
+			}
+			return fmt.Errorf("applying role %s cannot %s %s %s (%w). Nothing was applied", ir.QuoteIdentifier(a.user), step.Operation, kind, step.Path, err)
 		}
 	}
 	return nil
@@ -145,32 +151,28 @@ func (a *roleAuthority) check(step plan.Step) error {
 		return nil
 	}
 
-	// Strip the exact identifier first: a quoted role may itself contain
-	// spaces, WITH, or an attribute name. Only canonical role DDL is emitted.
-	prefix := strings.ToUpper(step.Operation) + " ROLE " + ir.QuoteIdentifier(name)
-	options, ok := strings.CutPrefix(strings.TrimSuffix(step.SQL, ";"), prefix)
+	flags, ok := postgres.RoleOptionKeywords(step.SQL, step.Operation, name)
 	if !ok {
-		return fmt.Errorf("unrecognized role statement")
+		return fmt.Errorf("role statement does not match the plan step")
 	}
-	flags := strings.Fields(options)
 	changes := func(flag string) bool {
-		return slices.Contains(flags, flag) || (!create && slices.Contains(flags, "NO"+flag))
+		return flags[flag] || (!create && flags["no"+flag])
 	}
 	switch {
-	case changes("SUPERUSER"):
+	case changes("superuser"):
 		return fmt.Errorf("requires SUPERUSER")
-	case !a.pg16 && (r.Replication || changes("REPLICATION") || changes("BYPASSRLS")):
+	case !a.pg16 && (r.Replication || changes("replication") || changes("bypassrls")):
 		return fmt.Errorf("requires SUPERUSER on PostgreSQL 15")
-	case a.pg16 && changes("CREATEDB") && !a.createDB:
+	case a.pg16 && changes("createdb") && !a.createDB:
 		return fmt.Errorf("requires CREATEDB")
-	case a.pg16 && changes("REPLICATION") && !a.replication:
+	case a.pg16 && changes("replication") && !a.replication:
 		return fmt.Errorf("requires REPLICATION")
-	case a.pg16 && changes("BYPASSRLS") && !a.bypassRLS:
+	case a.pg16 && changes("bypassrls") && !a.bypassRLS:
 		return fmt.Errorf("requires BYPASSRLS")
 	}
-	if slices.Contains(flags, "NOINHERIT") {
+	if flags["noinherit"] {
 		r.Inherit = false
-	} else if slices.Contains(flags, "INHERIT") {
+	} else if flags["inherit"] {
 		r.Inherit = true
 	}
 	if create && a.pg16 {
@@ -194,7 +196,7 @@ func (a *roleAuthority) membership(step plan.Step, role *ir.Role, member string,
 		a.parents[member] = append(a.parents[member], ir.RoleMembership{Role: role.Name, Inherit: a.roles[member].Inherit})
 		return nil
 	}
-	grantor, explicit := diff.MembershipGrantor(step.SQL)
+	grantor, explicit := postgres.MembershipGrantor(step.SQL)
 	if a.pg16 && explicit && !a.has(grantor, grantorPrivileges) {
 		return fmt.Errorf("requires the privileges of grantor %s", ir.QuoteIdentifier(grantor))
 	}

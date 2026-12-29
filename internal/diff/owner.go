@@ -15,20 +15,11 @@ const DatabaseOwnerRole = "pg_database_owner"
 // NewOwner returns the role an ownership step gives its object to. sql is the
 // step's statement as the diff writes it: ALTER ... OWNER TO role;
 func NewOwner(sql string) (string, bool) {
-	return trailingRole(sql, " OWNER TO ")
-}
-
-// MembershipGrantor returns the explicit grantor of a PostgreSQL 16+
-// membership revoke, including when its name contains GRANTED BY.
-func MembershipGrantor(sql string) (string, bool) {
-	return trailingRole(sql, " GRANTED BY ")
-}
-
-func trailingRole(sql, clause string) (string, bool) {
+	const clause = " OWNER TO "
 	statement := strings.TrimSuffix(strings.TrimSpace(sql), ";")
 	if !strings.HasSuffix(statement, `"`) {
 		at := strings.LastIndex(statement, clause)
-		if at < 0 || strings.ContainsAny(statement[at+len(clause):], `" `) {
+		if at < 0 {
 			return "", false
 		}
 		return statement[at+len(clause):], true
