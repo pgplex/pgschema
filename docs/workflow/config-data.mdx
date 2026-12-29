@@ -99,7 +99,7 @@ Table names without a schema. `*` is a wildcard and a leading `!` excludes, as i
 tables = ["ref_*", "!ref_audit"]
 ```
 
-A name without a wildcard must exist in the schema files. A table cannot be both listed here and ignored under `[ignore]`.
+A name without a wildcard must be a table in the schema files for `plan`, and in the database for `dump`. A table cannot be both listed here and ignored under `[ignore]`.
 
 ### ignore_columns
 
@@ -116,6 +116,8 @@ A listed table must:
 - hold at most 10,000 rows
 - not be partitioned, a partition, or a parent of `INHERITS` children
 - not have a foreign key to itself, or be part of a foreign key cycle between listed tables
+
+Its rows must satisfy every constraint, including ones added as `NOT VALID`. PostgreSQL does not check the rows that were there before such a constraint, but it checks them when `plan` loads the schema files. Correct those rows in the database first.
 
 Every `INSERT` must give the primary key, also when it is `serial` or an identity column.
 
@@ -136,6 +138,20 @@ Some row changes are refused:
 - **Triggering a foreign key action.** A delete or update that would set off `ON DELETE CASCADE`, `SET NULL` or the like changes rows that the plan does not show, so it is refused, whether or not referencing rows exist.
 
 Use the same `pgschema.toml` for `plan` and `apply`. A plan with row changes does not pass the fingerprint check if `apply` runs without its `[data]` table.
+
+## Sequences
+
+Rows are written with their primary key, which does not advance the sequence of a `serial` or identity column. After `apply` adds rows, the next `INSERT` that leaves out the key can fail with a duplicate key. Rows of a listed table belong in the schema files, so this matters mostly when you stop managing a table and let the application add rows. Advance the sequence first:
+
+```sql
+SELECT setval(pg_get_serial_sequence('country', 'id'), max(id)) FROM country;
+```
+
+Run it in the database. In the schema files, `setval()` makes `plan` stop, because it looks like a row that took its key from the sequence.
+
+## Materialized Views
+
+When `apply` creates a materialized view together with the rows it reads, the rows come first. A view that already exists is not refreshed when rows change, so run `REFRESH MATERIALIZED VIEW` after `apply`. If you run a dump directly with `psql`, refresh the views too, because the dump has the rows after them.
 
 ## Triggers
 

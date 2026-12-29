@@ -43,6 +43,31 @@ CREATE TABLE token (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), label text);
 	require.ErrorContains(t, err, "cannot be both managed and ignored")
 }
 
+// plan refuses schema files without a table that [data] names, so dump must
+// not write them. Patterns that match nothing are fine.
+func TestDump_ListedTableMissing(t *testing.T) {
+	db := sharedPG.NewDatabase(t)
+	db.Exec(t, "CREATE TABLE country (id int PRIMARY KEY); CREATE VIEW region AS SELECT 1 AS id;")
+	config := configFor(db, "public")
+	config.ConfigFile = filepath.Join(t.TempDir(), "pgschema.toml")
+	for _, tt := range []struct{ tables, missing string }{
+		{"['country', 'city']", "city"},
+		{"['region']", "region"},
+		{"['country', 'ref_*']", ""},
+		{"['country', 'city', '!city']", ""},
+	} {
+		t.Run(tt.tables, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(config.ConfigFile, []byte("[data]\ntables = "+tt.tables+"\n"), 0644))
+			_, err := ExecuteDump(config)
+			if tt.missing == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `table "`+tt.missing+`" is not in schema "public" of the database`)
+		})
+	}
+}
+
 // The dump cannot be loaded without the referenced rows, so say which are
 // missing. A row that references none, or an ignored column, needs no parent.
 func TestDump_WarnsAboutMissingParentRows(t *testing.T) {

@@ -111,6 +111,9 @@ func ExecuteDump(config *DumpConfig) (string, error) {
 	if err := ir.ValidateDataTables(schemaIR, config.Schema, projectConfig.Data); err != nil {
 		return "", err
 	}
+	if err := requireListedTables(schemaIR, config.Schema, projectConfig.Data); err != nil {
+		return "", err
+	}
 	warnMissingParentRows(os.Stderr, schemaIR, config.Schema)
 
 	// Generate the complete schema, preserving partitioned index identities.
