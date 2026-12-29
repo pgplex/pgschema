@@ -3,6 +3,8 @@ package diff
 import (
 	"maps"
 	"slices"
+
+	"github.com/pgplex/pgschema/ir"
 )
 
 // RowChange identifies a row and describes the column assignments of an
@@ -62,10 +64,16 @@ func DataChanges(diffs []Diff) []DataChange {
 	return changes
 }
 
-func generateDataSQL(diffs []*tableDataDiff, targetSchema string, qualifySchema bool) ([]Diff, error) {
+func generateDataSQL(diffs []*tableDataDiff, desired *ir.IR, targetSchema string, qualifySchema bool) ([]Diff, error) {
 	ordered, err := orderRowOperations(diffs)
 	if err != nil {
 		return nil, err
+	}
+	sequences := make(map[*rowOperation][]string)
+	for _, d := range diffs {
+		schema, _ := desired.GetSchema(d.Table.Schema)
+		name := getTableNameWithSchemaMode(d.Table.Schema, d.Table.Name, targetSchema, qualifySchema)
+		maps.Copy(sequences, d.advanceSequences(schema, ordered, name, targetSchema, qualifySchema))
 	}
 	collector := newDiffCollector()
 	for _, op := range ordered {
@@ -107,6 +115,11 @@ func generateDataSQL(diffs []*tableDataDiff, targetSchema string, qualifySchema 
 				row.Changes = append(row.Changes, change)
 			}
 			collector.collect(ctx, render.update(op.before, op.after, op.changes))
+		}
+		// Part of the same change, so that the plan lists the row once.
+		step := &collector.diffs[len(collector.diffs)-1]
+		for _, sql := range sequences[op] {
+			step.Statements = append(step.Statements, SQLStatement{SQL: sql, CanRunInTransaction: true})
 		}
 	}
 	return collector.diffs, nil

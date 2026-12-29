@@ -35,6 +35,18 @@
           }
         },
         {
+          "sql": "SELECT setval(pg_get_serial_sequence('color', 'id'), greatest(nextval(pg_get_serial_sequence('color', 'id')) - 1, 4)) WHERE coalesce(pg_sequence_last_value(pg_get_serial_sequence('color', 'id')), 0) < 4;",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.color.4",
+          "continuation": true,
+          "row": {
+            "schema": "public",
+            "table": "color",
+            "key": "4"
+          }
+        },
+        {
           "sql": "UPDATE color SET name = 'lime' WHERE id = 2;",
           "type": "table.data",
           "operation": "alter",

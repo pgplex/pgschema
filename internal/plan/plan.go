@@ -1007,7 +1007,7 @@ func (p *Plan) rowSteps() []Step {
 	var steps []Step
 	for _, group := range p.Groups {
 		for _, step := range group.Steps {
-			if step.isRowChange() {
+			if step.isRowChange() && !step.Continuation {
 				steps = append(steps, step)
 			}
 		}

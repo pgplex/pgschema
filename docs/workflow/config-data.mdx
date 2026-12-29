@@ -141,13 +141,17 @@ Use the same `pgschema.toml` for `plan` and `apply`. A plan with row changes doe
 
 ## Sequences
 
-Rows are written with their primary key, which does not advance the sequence of a `serial` or identity column. After `apply` adds rows, the next `INSERT` that leaves out the key can fail with a duplicate key. Rows of a listed table belong in the schema files, so this matters mostly when you stop managing a table and let the application add rows. Advance the sequence first:
+Rows are written with their primary key, which on its own does not advance the sequence of a `serial` or identity column. When a plan writes such a column, it therefore also moves the sequence past the highest value in the schema files, so that a later `INSERT` without the key does not run into a row that exists:
 
 ```sql
-SELECT setval(pg_get_serial_sequence('country', 'id'), max(id)) FROM country;
+INSERT INTO color (id, name) OVERRIDING SYSTEM VALUE VALUES (4, 'yellow');
+
+SELECT setval(pg_get_serial_sequence('color', 'id'), greatest(nextval(pg_get_serial_sequence('color', 'id')) - 1, 4)) WHERE coalesce(pg_sequence_last_value(pg_get_serial_sequence('color', 'id')), 0) < 4;
 ```
 
-Run it in the database. In the schema files, `setval()` makes `plan` stop, because it looks like a row that took its key from the sequence.
+A sequence that is already further is left alone. The role running `apply` needs the privilege to update the sequence, which its owner has. Sequences that `[ignore]` excludes or that are in another schema are not moved.
+
+Do not call `setval()` in the schema files. It makes `plan` stop, because it looks like a row that took its key from the sequence.
 
 ## Materialized Views
 

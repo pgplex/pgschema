@@ -2181,7 +2181,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			return nil, err
 		}
 		collector.afterData = diff.constraintsAfterData(dataDiffs)
-		diff.dataDiffs, err = generateDataSQL(dataDiffs, targetSchema, qualifySchema)
+		diff.dataDiffs, err = generateDataSQL(dataDiffs, newIR, targetSchema, qualifySchema)
 		if err != nil {
 			return nil, err
 		}
