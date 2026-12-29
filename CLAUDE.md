@@ -228,7 +228,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 - Loaded by `util.LoadConfig(path)` in dump, plan, and apply; optional in the current directory, but a file named with `--config` must exist
 - `[ignore]` holds one key per object type (`tables = ["temp_*"]`) and decodes straight into `ir.IgnoreConfig`
-- `[schema] owner` names the role that owns the schema and every object in it; unset means ownership is not managed
+- `[schema] owner` manages only the schema itself. Existing objects keep their owners and new objects belong to the creating role.
 - `[database] owner` names the role that owns the database the run targets; unset means it is not managed
 - `[database] default_privileges` lists the creators whose database-wide defaults are managed through explicit `ALTER DEFAULT PRIVILEGES FOR ROLE` statements without `IN SCHEMA`. Omitted SQL restores built-in defaults. Removing a creator stops management.
 - `[cluster.roles.<name>]` declares a role pgschema manages (attributes and `members`). Removing the section stops management and leaves the role in place.
@@ -237,10 +237,10 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 **Ownership (`[schema] owner`)**:
 
-- The target is inspected with `Config.InspectTarget`, which also reads owners (`ir/owners.go`) when the key is set; the desired state and `dump` never carry owners, so fingerprints and fixtures without the key are unchanged
-- `plan` sets the desired schema's `Owner` from the config (`cmd/plan/owner.go`); `internal/diff/owner.go` then adds the `ALTER ... OWNER TO` steps as a pass over the finished step list, one after each `CREATE` and one up front for each existing object with another owner
-- A new way of creating an object needs no ownership code as long as its step carries the IR object as `Source` and starts with `CREATE <kind>`; `TestPlanAndApplySchemaOwner` runs every diff fixture with an owner set and fails if anything is left with the deploying role
-- Before it runs anything, `apply` refuses a plan whose ownership steps the connected role may not make (`cmd/apply/owner_check.go`). It reads the steps (type, path and the role in `OWNER TO`), so it works on saved plans, and reports only what is certain to fail; `TestRefuseForbiddenOwnerChange` compares it with PostgreSQL's own answer
+- `Config.InspectTarget` reads the schema owner and the database owner it may follow through `pg_database_owner` when the key is set. Object owners are used separately when dumping default privilege exceptions.
+- `cmd/plan/plan.go` sets the desired schema owner. `internal/diff/owner.go` emits `ALTER SCHEMA ... OWNER TO` before other schema changes when needed.
+- `TestSchemaOwner` covers mixed owners, grants to the schema owner and the execution identity of security definer functions.
+- Before executing any group, `cmd/apply/role_check.go` rejects saved plans with legacy object ownership steps. `cmd/apply/owner_check.go` checks database and schema transfers.
 
 **Database owner (`[database] owner`)**:
 
@@ -250,7 +250,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 **Database-wide defaults (`[database] default_privileges`)**:
 
-- `splitPlanStatements` removes global statements before loading either plan provider. `ParseGlobalDefault` accepts the bounded SQL form with an explicit creator. `GlobalDefaults.Desired` evaluates it from PostgreSQL's built-in ACLs. The target inspector reads `pg_default_acl` with namespace zero. Preserve unselected object owners’ and the deployment role’s defaults for object ACL comparison only. Dump and database-level changes stay scoped to the selected creators. `TestGlobalDefaultsMatchPostgres` compares the interpretation against native execution in a test database.
+- `splitPlanStatements` removes global statements before loading either plan provider. `ParseGlobalDefault` accepts the bounded SQL form with an explicit creator. `GlobalDefaults.Desired` evaluates it from PostgreSQL's built-in ACLs. The target inspector reads `pg_default_acl` with namespace zero. Preserve unselected object owners’ and the deployment role’s defaults for object ACL comparison only. For private routines and types owned by another role, keep matching PUBLIC restrictions across ownership transfers independently of the schema owner. Dump and database-level changes stay scoped to the selected creators. `TestGlobalDefaultsMatchPostgres` compares the interpretation against native execution in a test database.
 - Object-level grants still come from inspection. `MarkDefaultExceptions` lets PostgreSQL resolve individual objects and overloads that would otherwise show no ACL change under the plan database's built-in defaults. `Collect` converts the temporary marker ACLs into exceptions before the diff.
 
 **Roles (`[cluster]`)**:
@@ -260,7 +260,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `members` accepts names and inline tables with `role` and optional `admin`, `inherit`, `set` booleans. Only explicit options reconcile. PostgreSQL 15 supports only `admin`. On 16+, compare each option across direct grants and target existing rows with `GRANTED BY`. Plan option changes as `role.membership` alters and revoke dependent grants before removing ADMIN.
 - Unlisted members lose direct grants including `ADMIN OPTION`, even if they have no role section. Preserve PostgreSQL 16+ automatic ADMIN-only creator grants from the bootstrap superuser. A name alone accepts any existing direct membership, even if both INHERIT and SET are disabled.
 - Check that saved role and membership steps still match the managed role sections and member lists before executing the first group. A never-created role leaves no catalog row in the fingerprint.
-- Plan and apply both refuse to alter the role running them. Before the first group, `cmd/apply/role_check.go` checks authority in plan order. Check SET access to each new owner, inherited privileges of each current owner and the recipient's schema `CREATE` privilege for object transfers. For database-wide defaults, check creator membership on PostgreSQL 15 and inheritance on 16+.
+- Plan and apply both refuse to alter the role running them. Before the first group, `cmd/apply/role_check.go` checks authority in plan order. Check SET access to each new owner, inherited privileges of each current owner and the applying role's `CREATE` privilege on the database for schema transfers or `CREATEDB` for database transfers. For database-wide defaults, check creator membership on PostgreSQL 15 and inheritance on 16+.
 - Never plan `DROP ROLE`. Before the first group, reject legacy saved `role` steps with operation `drop`. Membership revokes still use `role.membership` with operation `drop`.
 - Role statements in schema files are stripped with a warning by `internal/postgres/no_effect.go` (`NoEffectRole`), like `OWNER TO`
 
@@ -289,7 +289,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `ir/normalize.go` - Schema normalization (version-specific differences, type mappings)
 - `ir/quote.go` - Identifier quoting utilities
 - `ir/ignore.go` - IgnoreConfig for filtering database objects with glob patterns (the `[ignore]` table of `pgschema.toml`)
-- `ir/owners.go` - Reads the owners of the schema and its objects, only when `[schema] owner` is set, and the database's name and owner when `[database] owner` is
+- `ir/owners.go` - Reads configured schema and database ownership and collects object owners for dump ACL comparisons
 - `ir/cluster.go` - `[cluster]` config types and validation, and the read of managed roles and memberships from the target
 - `cmd/util/config.go` - `pgschema.toml` loader; each top-level TOML table is a field on `util.Config`
 - `ir/queries/` - sqlc-generated code for type-safe SQL queries (`queries.sql`, `queries.sql.go`, `models.sql.go`, `dml.sql.go`, `sqlc.yaml`)
@@ -299,7 +299,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `diff.go` - Main diff logic, schema comparison
 - `table.go`, `column.go`, `constraint.go`, `index.go`, `trigger.go`, `view.go`, `function.go`, `procedure.go`, `sequence.go`, `type.go`, `policy.go` - Object-specific diff operations
 - `privilege.go`, `column_privilege.go`, `default_privilege.go` - Permission management (GRANT/REVOKE, column-level privileges)
-- `owner.go` - Ownership steps for `[schema] owner` (`ALTER ... OWNER TO`)
+- `owner.go` - Schema ownership step for `[schema] owner` (`ALTER SCHEMA ... OWNER TO`)
 - `database.go` - The database owner step for `[database] owner` (`ALTER DATABASE ... OWNER TO`)
 - `role.go` - Role and membership steps for `[cluster]` (`CREATE`/`ALTER ROLE`, `GRANT role TO member`, `REVOKE role FROM member`)
 - `collector.go` - SQL collection with context

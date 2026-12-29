@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/ir"
@@ -33,42 +32,4 @@ func validateOwner(ctx context.Context, cfg *util.ConnectionConfig, table, owner
 		return fmt.Errorf("check the %s owner: %w", table, err)
 	}
 	return nil
-}
-
-// applyManagedOwner makes owner the desired owner of the schema and of every
-// object in it, which is what [schema] owner declares.
-//
-// Privileges granted to the owner leave both sides. An owner holds every
-// privilege on what it owns, and inspection skips an owner's own grants, so
-// once ownership is transferred a GRANT to the owner in the schema file can
-// never be read back. On the target, a grant the future owner already has is
-// merged into its owner privileges by ALTER ... OWNER TO; revoking it instead
-// would run after the transfer and take the privilege away from the owner.
-func applyManagedOwner(current, desired *ir.IR, schemaName, owner string) {
-	for _, state := range []*ir.IR{current, desired} {
-		schema, ok := state.GetSchema(schemaName)
-		// PUBLIC is the pseudo-role in the privilege IR, even when the
-		// configured owner is a role with that exact uppercase spelling.
-		if !ok || owner == "PUBLIC" {
-			continue
-		}
-		isOwnerGrant := func(p *ir.Privilege) bool { return p.Grantee == owner }
-		schema.Privileges = slices.DeleteFunc(schema.Privileges, isOwnerGrant)
-		// An exception to a global grant would otherwise be emitted as a
-		// REVOKE after CREATE and OWNER TO, taking access from the owner.
-		if db := state.Database; db != nil && db.DefaultPrivileges != nil {
-			defaults := db.DefaultPrivileges
-			defaults.Exceptions = slices.DeleteFunc(defaults.Exceptions, isOwnerGrant)
-		}
-		keptColumns := schema.ColumnPrivileges[:0:0]
-		for _, privilege := range schema.ColumnPrivileges {
-			if privilege.Grantee != owner {
-				keptColumns = append(keptColumns, privilege)
-			}
-		}
-		schema.ColumnPrivileges = keptColumns
-	}
-	if schema, ok := desired.GetSchema(schemaName); ok {
-		schema.Owner = owner
-	}
 }

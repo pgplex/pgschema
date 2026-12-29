@@ -75,9 +75,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUB
 	database := "ALTER DATABASE " + db.Name + " OWNER TO app_owner;"
 	defaults := "ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;"
 	schema := "ALTER SCHEMA public OWNER TO app_owner;"
-	table := "ALTER TABLE documents OWNER TO app_owner;"
 	grants := "GRANT INSERT, SELECT ON TABLE documents TO app_runtime;"
-	apply("CREATE ROLE app_owner;", "CREATE ROLE app_runtime;", membership, database, defaults, schema, table, grants)
+	apply("CREATE ROLE app_owner;", "CREATE ROLE app_runtime;", membership, database, defaults, schema, grants)
 
 	for _, drift := range []struct{ change, repair string }{
 		{"ALTER ROLE app_runtime LOGIN", "ALTER ROLE app_runtime WITH NOLOGIN;"},
@@ -85,7 +84,6 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUB
 		{"GRANT app_runtime TO app_login WITH ADMIN OPTION", repairAdmin},
 		{"ALTER DATABASE " + db.Name + " OWNER TO provider_admin", database},
 		{"ALTER SCHEMA public OWNER TO provider_admin", schema},
-		{"ALTER TABLE documents OWNER TO provider_admin", table},
 		{"ALTER DEFAULT PRIVILEGES FOR ROLE app_owner GRANT EXECUTE ON FUNCTIONS TO PUBLIC", defaults},
 		{"REVOKE INSERT, SELECT ON TABLE documents FROM app_runtime", grants},
 	} {
@@ -99,6 +97,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUB
 		db.Exec(t, "GRANT app_runtime TO app_login WITH INHERIT FALSE")
 		apply("GRANT app_runtime TO app_login WITH INHERIT TRUE GRANTED BY " + db.User + ";")
 	}
+	require.Equal(t, 1, db.Count(t, `SELECT count(*) FROM pg_tables
+		WHERE schemaname = 'public' AND tablename = 'documents' AND tableowner = 'provider_admin'`))
 	require.Equal(t, 1, db.Count(t, `SELECT count(*) FROM pg_auth_members a
 		JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member
 		WHERE r.rolname = 'provider_admin' AND m.rolname = 'app_login'
@@ -132,8 +132,8 @@ CREATE INDEX search_by_label ON documents (label);`)
 	db.requireNoChanges(t, "public")
 }
 
-// An unrelated grant cannot confer SET on the intended owner. Without the
-// check, ADD VALUE commits the new role and enum label before the transfer fails.
+// An unrelated grant cannot confer SET on the intended schema owner.
+// Check the transfer before executing any step of the multi-group plan.
 func TestOwnershipBeforeEnumCommit(t *testing.T) {
 	db := newTargetDB(t)
 	version, err := testutil.GetMajorVersion(db.Conn)
@@ -144,7 +144,8 @@ func TestOwnershipBeforeEnumCommit(t *testing.T) {
 	db.Exec(t, `
 CREATE ROLE app_owner;
 CREATE ROLE limited_deploy LOGIN CREATEROLE PASSWORD 'pw';
-ALTER SCHEMA public OWNER TO app_owner;
+ALTER SCHEMA public OWNER TO limited_deploy;
+GRANT CREATE ON DATABASE `+db.Name+` TO limited_deploy;
 GRANT app_owner TO limited_deploy WITH INHERIT TRUE, SET FALSE;
 CREATE TYPE status AS ENUM ('draft');
 ALTER TYPE status OWNER TO app_owner;`)
@@ -157,7 +158,7 @@ CREATE TABLE documents(id bigint PRIMARY KEY, state status DEFAULT 'published');
 
 	saved := reload(t, db.plan(t, "public"))
 	require.Greater(t, len(saved.Groups), 1)
-	require.Contains(t, sqlOf(saved), "ALTER TABLE documents OWNER TO app_owner;")
+	require.Contains(t, sqlOf(saved), "ALTER SCHEMA public OWNER TO app_owner;")
 	limited := db.as("limited_deploy", "pw")
 	err = limited.tryApply("public", saved)
 	require.ErrorContains(t, err, "cannot SET ROLE to app_owner")

@@ -255,7 +255,7 @@ REVOKE SELECT ON restricted_item FROM selected_reader;
 	db.requireNoChanges(t, "public")
 }
 
-func TestGlobalDefaultPrivilegesAfterOwnerTransfer(t *testing.T) {
+func TestGlobalDefaultPrivilegesWithSchemaOwner(t *testing.T) {
 	db := newTargetDB(t)
 	db.Exec(t, "CREATE ROLE transfer_reader; CREATE ROLE transfer_owner")
 	writeFile(t, "pgschema.toml", `[database]
@@ -267,10 +267,10 @@ CREATE TABLE transfer_item (id integer);
 ALTER DEFAULT PRIVILEGES FOR ROLE ` + db.User + ` GRANT SELECT ON TABLES TO transfer_reader;`
 	writeFile(t, "schema.sql", sql)
 	db.apply(t, "public", reload(t, db.plan(t, "public")))
-	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_tables WHERE tablename='transfer_item' AND tableowner='transfer_owner'"))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_tables WHERE tablename='transfer_item' AND tableowner=current_user"))
 	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('transfer_reader','transfer_item','SELECT')::int"))
 	db.requireNoChanges(t, "public")
-	// The explicit revoke must still win after ownership changes.
+	// An explicit revoke still overrides the creator’s default grant.
 	writeFile(t, "schema.sql", sql+"\nREVOKE SELECT ON transfer_item FROM transfer_reader;")
 	db.apply(t, "public", db.plan(t, "public"))
 	require.Zero(t, db.Count(t, "SELECT has_table_privilege('transfer_reader','transfer_item','SELECT')::int"))
@@ -315,7 +315,23 @@ ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator GRANT CREATE ON SCHEMAS TO pari
 	db.requireNoChanges(t, "public")
 }
 
-func TestGlobalDefaultsPreserveViewOwner(t *testing.T) {
+// A missing ACL entry for an object's actual owner isn't an exception
+// to restore. Dump must consult the object even without a schema owner.
+func TestGlobalDefaultsDumpOwnerGrant(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `CREATE ROLE view_owner;
+ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO view_owner;
+CREATE VIEW owner_view AS SELECT 1 AS n;
+ALTER VIEW owner_view OWNER TO view_owner;`)
+	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = ['"+db.User+"']")
+	dump, err := db.cli(t, "dump")
+	require.NoError(t, err)
+	require.Contains(t, dump, "GRANT SELECT ON TABLES TO view_owner")
+	require.NotContains(t, dump, "REVOKE SELECT ON TABLE owner_view FROM view_owner")
+	require.NotContains(t, dump, "OWNER TO")
+}
+
+func TestGlobalDefaultsGrantToSchemaOwner(t *testing.T) {
 	db := newTargetDB(t)
 	db.Exec(t, "CREATE ROLE default_view_owner")
 	writeFile(t, "pgschema.toml", `[database]
@@ -331,17 +347,17 @@ CREATE VIEW owner_view AS SELECT 1::integer AS n;`)
 	require.NotContains(t, dump, "OWNER TO")
 	const revoke = "REVOKE SELECT ON TABLE owner_view FROM default_view_owner;"
 	assert.NotContains(t, dump, revoke)
-	// A previously dumped or hand-written exception must also be filtered
-	// out when the view is dropped, recreated and transferred to its owner.
+	// The schema owner is an ordinary grantee on this view. An explicit
+	// exception must survive a drop and recreation.
 	writeFile(t, "schema.sql", `
 ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` GRANT SELECT ON TABLES TO default_view_owner;
 CREATE VIEW owner_view AS SELECT 1::bigint AS n;
 `+revoke)
 	p := db.plan(t, "public")
-	require.Contains(t, sqlOf(p), "ALTER VIEW owner_view OWNER TO default_view_owner;")
-	assert.NotContains(t, sqlOf(p), revoke)
+	require.NotContains(t, sqlOf(p), "OWNER TO")
+	require.Contains(t, sqlOf(p), revoke)
 	db.apply(t, "public", p)
-	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('default_view_owner','owner_view','SELECT')::int"))
+	require.Zero(t, db.Count(t, "SELECT has_table_privilege('default_view_owner','owner_view','SELECT')::int"))
 	db.requireNoChanges(t, "public")
 }
 
@@ -472,6 +488,17 @@ ALTER SCHEMA public OWNER TO final_owner;`)
 	writeFile(t, "pgschema.toml", owner)
 	writeFile(t, "schema.sql", objects)
 	db.requireNoChanges(t, "public")
+	// A schema handoff must not restore PUBLIC access to a function an
+	// older plan transferred to the former owner, even on the next plan.
+	db.Exec(t, "CREATE ROLE next_owner")
+	writeFile(t, "pgschema.toml", "[schema]\nowner = 'next_owner'")
+	handoff := reload(t, db.plan(t, "public"))
+	require.Equal(t, "ALTER SCHEMA public OWNER TO next_owner;", strings.TrimSpace(sqlOf(handoff)))
+	db.apply(t, "public", handoff)
+	db.requireNoChanges(t, "public")
+	writeFile(t, "pgschema.toml", "")
+	db.requireNoChanges(t, "public")
+	require.Zero(t, db.Count(t, "SELECT has_function_privilege('next_owner','transferred_fn()','EXECUTE')::int"))
 	writeFile(t, "schema.sql", objects+"\nGRANT EXECUTE ON FUNCTION transferred_fn() TO PUBLIC;")
 	require.Equal(t, "GRANT EXECUTE ON FUNCTION transferred_fn() TO PUBLIC;", strings.TrimSpace(sqlOf(db.plan(t, "public"))))
 }

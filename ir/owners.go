@@ -5,17 +5,13 @@ import (
 	"fmt"
 )
 
-// SetInspectOwners makes BuildIR also read who owns the schema, its database
-// and each ownable object. Off by default: owners are part of the IR, and so of
-// the plan fingerprint, only when ownership is managed ([schema] owner). Must
-// be called before BuildIR.
-func (i *Inspector) SetInspectOwners(inspect bool) {
-	i.inspectOwners = inspect
+// SetInspectSchemaOwner includes the schema owner and the database owner
+// it may follow via pg_database_owner in the target fingerprint.
+func (i *Inspector) SetInspectSchemaOwner(inspect bool) {
+	i.inspectSchemaOwner = inspect
 }
 
-// SetInspectDatabaseOwner makes BuildIR also read the name and owner of the
-// database. Off by default, for the same reason as SetInspectOwners: it is on
-// only when [database] owner is set. Must be called before BuildIR.
+// SetInspectDatabaseOwner includes the owner for [database] owner comparisons.
 func (i *Inspector) SetInspectDatabaseOwner(inspect bool) {
 	i.inspectDatabaseOwner = inspect
 }
@@ -45,27 +41,27 @@ func (i *Inspector) buildDatabase(ctx context.Context, schema *IR, targetSchema 
 	return nil
 }
 
-// buildOwners fills in the owner of the schema, of its database and of the
-// relations and types in the IR that have an owner of their own. A routine's
-// owner comes with its own row instead (buildFunctions and the like): its
-// arguments are spelled differently from one query to the next, so they could
-// not be matched here by name. Indexes follow their table. So does a sequence
-// attached to a column (serial, identity or OWNED BY), which PostgreSQL refuses
-// to give another owner: it is left without one here.
 func (i *Inspector) buildOwners(ctx context.Context, schema *IR, targetSchema string) error {
 	dbSchema, ok := schema.GetSchema(targetSchema)
 	if !ok {
 		return nil
 	}
 
-	if err := i.db.QueryRowContext(ctx, `
-		SELECT pg_catalog.pg_get_userbyid(n.nspowner), pg_catalog.pg_get_userbyid(d.datdba)
-		FROM pg_catalog.pg_namespace n, pg_catalog.pg_database d
-		WHERE n.nspname = $1 AND d.datname = pg_catalog.current_database()`,
-		targetSchema).Scan(&dbSchema.Owner, &dbSchema.DatabaseOwner); err != nil {
-		return fmt.Errorf("failed to read the schema owner: %w", err)
+	if i.inspectSchemaOwner {
+		if err := i.db.QueryRowContext(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(n.nspowner), pg_catalog.pg_get_userbyid(d.datdba)
+			FROM pg_catalog.pg_namespace n, pg_catalog.pg_database d
+			WHERE n.nspname = $1 AND d.datname = pg_catalog.current_database()`,
+			targetSchema).Scan(&dbSchema.Owner, &dbSchema.DatabaseOwner); err != nil {
+			return fmt.Errorf("failed to read the schema owner: %w", err)
+		}
+	}
+	if !i.DumpObjectOwners {
+		return nil
 	}
 
+	// Dump needs object owners to avoid synthesizing ACL exceptions for
+	// an object's own owner. Routine owners come from the routine queries.
 	relations, err := i.db.QueryContext(ctx, `
 		SELECT c.relkind::text, c.relname, pg_catalog.pg_get_userbyid(c.relowner)
 		FROM pg_catalog.pg_class c
@@ -109,12 +105,9 @@ func (i *Inspector) buildOwners(ctx context.Context, schema *IR, targetSchema st
 	// A table's row type is a composite type too; only a standalone one (its
 	// pg_class entry has relkind 'c') has an owner of its own.
 	types, err := i.db.QueryContext(ctx, `
-		SELECT t.typname, pg_catalog.pg_get_userbyid(t.typowner),
-		       COALESCE(pg_catalog.pg_get_userbyid(m.typowner), '')
+		SELECT t.typname, pg_catalog.pg_get_userbyid(t.typowner)
 		FROM pg_catalog.pg_type t
 		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-		LEFT JOIN pg_catalog.pg_range r ON r.rngtypid = t.oid
-		LEFT JOIN pg_catalog.pg_type m ON m.oid = r.rngmultitypid
 		WHERE n.nspname = $1
 		  AND (t.typtype IN ('e', 'd', 'r') OR (t.typtype = 'c' AND EXISTS (
 		      SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c')))`,
@@ -124,15 +117,12 @@ func (i *Inspector) buildOwners(ctx context.Context, schema *IR, targetSchema st
 	}
 	defer types.Close()
 	for types.Next() {
-		var name, owner, multirangeOwner string
-		if err := types.Scan(&name, &owner, &multirangeOwner); err != nil {
+		var name, owner string
+		if err := types.Scan(&name, &owner); err != nil {
 			return fmt.Errorf("failed to scan a type owner: %w", err)
 		}
 		if customType, ok := dbSchema.Types[name]; ok {
 			customType.Owner = owner
-			if multirangeOwner != owner {
-				customType.MultirangeOwner = multirangeOwner
-			}
 		}
 	}
 	if err := types.Err(); err != nil {

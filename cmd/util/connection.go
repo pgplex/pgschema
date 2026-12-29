@@ -217,14 +217,14 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 	if dumpDefaults {
 		// Inspection omits grants to an object's own owner. Dump needs the
 		// owner to distinguish that omission from an explicit exception.
-		inspector.SetInspectOwners(true)
+		inspector.DumpObjectOwners = true
 	}
 	if managedSchema != "" {
 		inspector.SetManagedSchema(managedSchema)
 	}
 	if target {
 		inspector.ObserveObjectDefaults = true
-		inspector.SetInspectOwners(project.SchemaOwner() != "")
+		inspector.SetInspectSchemaOwner(project.SchemaOwner() != "")
 		inspector.SetInspectDatabaseOwner(project.DatabaseOwner() != "")
 		inspector.SetManagedCluster(project.Cluster)
 	}
@@ -238,14 +238,6 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 	schemaIR, err := inspector.BuildIR(ctx, targetSchema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build IR: %w", err)
-	}
-
-	if dumpDefaults {
-		// A nonempty schema owner requests ownership DDL. Keep only the
-		// individual owners for ACL comparisons in this dump.
-		if schema, ok := schemaIR.GetSchema(targetSchema); ok {
-			schema.Owner, schema.DatabaseOwner = "", ""
-		}
 	}
 	return schemaIR, nil
 }

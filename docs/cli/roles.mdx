@@ -4,6 +4,8 @@ title: "Roles"
 
 By default `pgschema` does not manage roles: they belong to the whole PostgreSQL cluster, not to a schema. Add a `[cluster.roles.<name>]` section to `pgschema.toml` to declare a role, its attributes and its memberships.
 
+See [Application roles](/workflow/application-roles) for a complete example from initial setup through revoking access and transferring ownership.
+
 ```toml pgschema.toml
 [cluster.roles.app_owner]
 members = ["deploy_bot"]
@@ -189,7 +191,7 @@ members = ["deployer"]
 owner = "app_owner"
 ```
 
-The membership is what lets `deployer` hand the objects it creates to `app_owner`.
+Membership lets `deployer` transfer the schema to `app_owner` and inherit its privileges. Tables created by `deployer` still belong to `deployer`.
 
 ## Roles in Schema Files
 

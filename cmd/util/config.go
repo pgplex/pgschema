@@ -67,8 +67,7 @@ type DatabaseConfig struct {
 
 // SchemaConfig is the [schema] table.
 type SchemaConfig struct {
-	// Owner is the role that owns the schema and every object pgschema manages
-	// in it. Empty means ownership is not managed.
+	// Owner is the role that owns the schema itself. Empty leaves it unmanaged.
 	Owner string `toml:"owner,omitempty"`
 }
 

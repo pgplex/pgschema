@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,6 +59,10 @@ type Metadata struct {
 
 // Schema represents a single database schema (namespace)
 type Schema struct {
+	// Owner ACL entries are only used to recognize satisfied GRANTs.
+	// They are never dumped, fingerprinted or revoked on omission.
+	ownerGrants map[string][]string
+
 	Name string `json:"name"`
 	// Owner is the schema's owner. On a target it is read only when ownership
 	// is managed ([schema] owner); on the desired state it is that setting, and
@@ -92,7 +97,7 @@ type LikeClause struct {
 type Table struct {
 	Schema            string                 `json:"schema"`
 	Name              string                 `json:"name"`
-	Owner             string                 `json:"owner,omitempty"`       // owning role; read only when [schema] owner is set
+	Owner             string                 `json:"owner,omitempty"`       // owner for dumping default privilege exceptions
 	Type              TableType              `json:"type"`                  // BASE_TABLE, VIEW, etc.
 	IsExternal        bool                   `json:"is_external,omitempty"` // True if table is externally managed (e.g., in ignored schemas)
 	Columns           []*Column              `json:"columns"`
@@ -279,7 +284,7 @@ type TableDependency struct {
 type View struct {
 	Schema         string              `json:"schema"`
 	Name           string              `json:"name"`
-	Owner          string              `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
+	Owner          string              `json:"owner,omitempty"` // owner for dumping default privilege exceptions
 	Definition     string              `json:"definition"`
 	Columns        []string            `json:"columns,omitempty"` // Ordered list of output column names
 	ColumnTypes    []string            `json:"-"`                 // Formatted type per column, parallel to Columns; derived from Definition, so kept out of JSON and the fingerprint
@@ -295,7 +300,7 @@ type View struct {
 type Function struct {
 	Schema              string       `json:"schema"`
 	Name                string       `json:"name"`
-	Owner               string       `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
+	Owner               string       `json:"owner,omitempty"` // owner for dumping default privilege exceptions
 	Definition          string       `json:"definition"`
 	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
 	ReturnType          string       `json:"return_type"`
@@ -371,7 +376,7 @@ type Parameter struct {
 type Sequence struct {
 	Schema        string `json:"schema"`
 	Name          string `json:"name"`
-	Owner         string `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
+	Owner         string `json:"owner,omitempty"` // owner for dumping default privilege exceptions
 	DataType      string `json:"data_type"`
 	StartValue    int64  `json:"start_value"`
 	MinValue      *int64 `json:"min_value,omitempty"`
@@ -592,7 +597,7 @@ type DomainConstraint struct {
 type Type struct {
 	Schema      string              `json:"schema"`
 	Name        string              `json:"name"`
-	Owner       string              `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
+	Owner       string              `json:"owner,omitempty"` // owner for dumping default privilege exceptions
 	Kind        TypeKind            `json:"kind"`
 	Comment     string              `json:"comment,omitempty"`
 	EnumValues  []string            `json:"enum_values,omitempty"` // For ENUM types
@@ -622,10 +627,6 @@ type Type struct {
 	Canonical          string `json:"canonical,omitempty"`
 	SubtypeDiff        string `json:"subtype_diff,omitempty"`
 	MultirangeTypeName string `json:"multirange_type_name,omitempty"`
-	// MultirangeOwner is the owner of the multirange type when it is another
-	// role than Owner, read with it. Before PostgreSQL 17 a range type and
-	// its multirange type change owner separately.
-	MultirangeOwner string `json:"multirange_owner,omitempty"`
 }
 
 // Aggregate represents a database aggregate function.
@@ -637,7 +638,6 @@ type Type struct {
 type Aggregate struct {
 	Schema     string `json:"schema"`
 	Name       string `json:"name"`
-	Owner      string `json:"owner,omitempty"`     // owning role; read only when [schema] owner is set
 	Arguments  string `json:"arguments,omitempty"` // identity arg types (for DROP/COMMENT and the overload key)
 	Signature  string `json:"signature,omitempty"` // full arg list incl. ORDER BY for ordered-set (for CREATE)
 	Kind       string `json:"kind,omitempty"`      // 'n' normal, 'o' ordered-set, 'h' hypothetical-set
@@ -683,7 +683,7 @@ type Aggregate struct {
 type Procedure struct {
 	Schema              string       `json:"schema"`
 	Name                string       `json:"name"`
-	Owner               string       `json:"owner,omitempty"` // owning role; read only when [schema] owner is set
+	Owner               string       `json:"owner,omitempty"` // owner for dumping default privilege exceptions
 	Definition          string       `json:"definition"`
 	QualifiedDefinition string       `json:"-"` // SQL-standard body with fully qualified references, used for comparison
 	Language            string       `json:"language"`
@@ -757,6 +757,21 @@ func (p *Privilege) GetObjectKey() string {
 	return string(p.ObjectType) + ":" + p.ObjectName + ":" + p.Grantee
 }
 
+// HasOwnerGrant reports whether the object's own ACL already covers a
+// requested grant. The owner always has the grant option.
+func (s *Schema) HasOwnerGrant(p *Privilege) bool {
+	if s == nil || len(s.ownerGrants) == 0 {
+		return false
+	}
+	held := s.ownerGrants[p.GetObjectKey()]
+	for _, priv := range p.Privileges {
+		if !slices.Contains(held, priv) {
+			return false
+		}
+	}
+	return true
+}
+
 // GetFullKey returns a unique identifier including WithGrantOption.
 // Use this when you need to distinguish between the same privilege with different grant options.
 func (p *Privilege) GetFullKey() string {
@@ -775,6 +790,9 @@ func (p *Privilege) GetObjectName() string {
 // RevokedDefaultPrivilege represents an explicit revoke of a default PUBLIC privilege
 // This is used to track when default PUBLIC grants (e.g., EXECUTE on functions) are revoked
 type RevokedDefaultPrivilege struct {
+	// A routine or type owned by another role may have been transferred
+	// after creation, including by older versions of pgschema.
+	OtherOwner bool                `json:"-"`
 	Owner      string              `json:"owner,omitempty"`
 	ObjectType PrivilegeObjectType `json:"object_type"`
 	ObjectName string              `json:"object_name"` // function signature or type name

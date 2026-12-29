@@ -436,11 +436,10 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	}
 	warnListedTablesWithoutRows(warningWriter, desiredStateIR, config.Schema)
 
-	// The desired owner comes from [schema] owner alone; the plan database's
-	// owners say nothing about the target. The fingerprint above was taken
-	// before this trims the current state.
-	if schemaOwner != "" {
-		applyManagedOwner(currentStateIR, desiredStateIR, config.Schema, schemaOwner)
+	// Only the namespace changes owner. Object grants to that role
+	// must still be compared like any other grants.
+	if schema, ok := desiredStateIR.GetSchema(config.Schema); ok {
+		schema.Owner = schemaOwner
 	}
 	// By the time the schema's steps run, the database has its new owner, and
 	// so has a schema that belongs to pg_database_owner.

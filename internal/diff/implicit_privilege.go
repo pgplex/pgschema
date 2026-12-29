@@ -27,6 +27,7 @@ func globalObjectPrivileges(current, desired *ir.Database, schema *ir.Schema) im
 		}
 	}
 	implicit := make(implicitPrivileges)
+	restricted := make(map[string]bool)
 	for _, c := range desired.DefaultPrivileges.Changes {
 		// Only an existing default can explain a grant on the target.
 		// For PUBLIC revokes, avoid restoring access even on the first
@@ -36,19 +37,25 @@ func globalObjectPrivileges(current, desired *ir.Database, schema *ir.Schema) im
 		}
 		owner := c.Creator
 		// A declared PUBLIC restriction also covers ownership changes.
-		// An observed default alone must not mask an unrelated owner's ACL.
 		_, managed := desired.DefaultPrivileges.Creators[c.Creator]
 		if c.Access == ir.DefaultNone && managed {
 			owner = ""
 		}
 		key := implicitPrivilege{owner, c.ObjectType, c.GranteeName(), c.Privilege, c.Access}
 		implicit[key] = true
-		// A managed transfer follows CREATE. PostgreSQL preserves the
-		// creator's grants but records only the new owner. Limit this
-		// fallback to that configured owner and an unchanged default.
-		if owner != "" && schema != nil && schema.Owner != "" {
-			key.owner = schema.Owner
-			implicit[key] = true
+		if c.Access == ir.DefaultNone && c.Grantee == "" {
+			restricted[c.ObjectType] = true
+		}
+	}
+	// Older versions transferred objects after creation. PostgreSQL
+	// doesn't retain the creator, so preserve a matching restriction on
+	// other roles' objects even if the schema changes hands again.
+	if schema != nil && len(restricted) > 0 {
+		for _, r := range schema.RevokedDefaultPrivileges {
+			kind := defaultObjectKind(r.ObjectType)
+			if r.OtherOwner && restricted[kind] && len(r.Privileges) == 1 {
+				implicit[implicitPrivilege{r.Owner, kind, "PUBLIC", r.Privileges[0], ir.DefaultNone}] = true
+			}
 		}
 	}
 	return implicit

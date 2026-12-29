@@ -1,7 +1,6 @@
 package apply
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"slices"
@@ -69,10 +68,17 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *
 					names = append(names, path[2])
 				}
 			} else if strings.HasSuffix(step.Type, ".owner") {
-				if owner, ok := postgres.NewOwner(step.SQL); ok {
-					steps = append(steps, checkedStep{Step: step, owner: owner})
-					names = append(names, owner)
+				// Older plans transferred the schema's objects too. Refuse the
+				// entire plan before any earlier group can commit.
+				if step.Type != diff.DiffTypeDatabaseOwner.String() && step.Type != diff.DiffTypeSchemaOwner.String() {
+					return fmt.Errorf("saved plan contains unsupported object ownership step %s for %s. Regenerate the plan. Nothing was applied", step.Type, step.Path)
 				}
+				owner, ok := postgres.NewOwner(step.SQL)
+				if !ok || owner == "" || len(diff.SplitPath(step.Path)) != 1 {
+					return fmt.Errorf("invalid ownership step %s for %s", step.Type, step.Path)
+				}
+				steps = append(steps, checkedStep{Step: step, owner: owner})
+				names = append(names, owner)
 			}
 		}
 	}
@@ -125,7 +131,6 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *
 	// Check ownership and defaults with the grants in effect at that point.
 	// A later revoke cannot remove authority from an earlier step, nor can
 	// a later grant enable it.
-	var changes []ownerChange
 	for _, step := range steps {
 		if step.Type == diff.DiffTypeGlobalDefaultPrivilege.String() {
 			if err := a.checkGlobalDefault(step.creator, step.grantee, super); err != nil {
@@ -141,19 +146,11 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *
 			}
 			continue
 		}
-		if kind, ok := strings.CutSuffix(step.Type, ".owner"); ok {
-			changes = append(changes, ownerChange{
-				kind: strings.ReplaceAll(kind, "_", " "), path: step.Path,
-				names: diff.SplitPath(step.Path), owner: step.owner,
-				existing: step.Operation == diff.DiffOperationAlter.String(),
-			})
-			continue
-		}
-		if len(changes) > 0 {
-			if err := a.checkOwners(context.Background(), conn, changes); err != nil {
+		if step.owner != "" {
+			if err := a.checkOwner(conn, step.Step, step.owner); err != nil {
 				return err
 			}
-			changes = nil
+			continue
 		}
 		kind := "role"
 		if step.Type == diff.DiffTypeRoleMembership.String() {
@@ -168,7 +165,7 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *
 			return fmt.Errorf("applying role %s cannot %s %s %s (%w). Nothing was applied", ir.QuoteIdentifier(a.user), step.Operation, kind, step.Path, err)
 		}
 	}
-	return a.checkOwners(context.Background(), conn, changes)
+	return nil
 }
 
 type roleAuthority struct {
@@ -177,7 +174,6 @@ type roleAuthority struct {
 	pg16                                         bool // PostgreSQL 16 and later
 	roles                                        map[string]*ir.Role
 	parents                                      map[string][]ir.RoleMembership
-	schemaOwners                                 map[string]string // earlier ALTER SCHEMA ... OWNER TO
 }
 
 // Start with named roles too: a planned grant can connect the applying
@@ -206,7 +202,6 @@ func (a *roleAuthority) load(conn *sql.DB, names []string) error {
 	defer rows.Close()
 	a.roles = make(map[string]*ir.Role)
 	a.parents = make(map[string][]ir.RoleMembership)
-	a.schemaOwners = make(map[string]string)
 	for rows.Next() {
 		var r ir.Role
 		var m ir.RoleMembership

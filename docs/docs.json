@@ -47,6 +47,7 @@
               "workflow/online-ddl",
               "workflow/rollback",
               "workflow/config-data",
+              "workflow/application-roles",
               "workflow/data-migration",
               "workflow/modular-schema-files",
               "workflow/gitops",

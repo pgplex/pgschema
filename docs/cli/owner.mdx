@@ -2,133 +2,74 @@
 title: "Ownership"
 ---
 
-By default `pgschema` does not manage ownership: an object belongs to the role that ran `apply`, and `plan` never compares owners. Set `[schema] owner` in `pgschema.toml` to declare one role as the owner of the schema and of every object in it. Set [`[database] owner`](#the-database-owner) to declare the owner of the database too.
-
-```toml pgschema.toml
-[schema]
-owner = "app_owner"
-```
-
-The setting is state, like the rest of the schema: `plan` compares it with the target database and `apply` makes the database match. Without a key its owner is not managed, so existing projects are not affected.
-
-## What It Manages
-
-With `[schema] owner` set, the role owns:
-
-- the schema itself
-- tables, including each partition of a partitioned table
-- views and materialized views
-- sequences
-- functions, procedures and aggregates
-- types and domains
-
-Indexes, and sequences attached to a column (`serial`, identity columns, `OWNED BY`), have no owner of their own in PostgreSQL. They follow their table.
-
-Objects excluded by [`[ignore]`](/cli/ignore) are left as they are.
-
-## The Database Owner
-
-`[database] owner` names the owner of the database the run connects to. It is separate from `[schema] owner`: set either one, or both.
+Set either or both `owner` keys in `pgschema.toml`. Removing a key stops managing that owner and leaves the current owner in place.
 
 ```toml pgschema.toml
 [database]
-owner = "app_owner"
+owner = "db_owner"
 
 [schema]
 owner = "app_owner"
 ```
 
-When the owner differs, the plan contains one statement, after any [role changes](/cli/roles) and before the schema's own:
+## What It Manages
+
+| Setting | Scope |
+| --- | --- |
+| `[database] owner` | The database you connect to |
+| `[schema] owner` | The target schema itself |
+
+Changing either owner leaves the owners of tables, views, sequences, routines and types unchanged. A schema can contain objects owned by several roles. A `SECURITY DEFINER` function continues to run with its existing owner's privileges.
+
+PostgreSQL assigns new objects to the role that creates them. For example, if `deployer` runs `apply` and creates a table in a schema owned by `app_owner`, the table belongs to `deployer`. This also applies when a migration drops and recreates an object. Review those steps carefully for `SECURITY DEFINER` functions.
+
+<Note>
+If an earlier version transferred objects to the schema owner, they stay with that role. Make any further object ownership changes separately in PostgreSQL. Review [grants inherited from the original creator](/syntax/alter_default_privileges) and declare the ones you need to keep. Regenerate saved plans that contain object ownership steps such as `table.owner`. `apply` refuses those steps before executing the plan.
+</Note>
+
+## The Database Owner
+
+When both owners differ, a plan for the database `app` and schema `billing` can include these statements after [role changes](/cli/roles) and before the schema's other changes.
 
 ```sql
-ALTER DATABASE app OWNER TO app_owner;
+ALTER DATABASE app OWNER TO db_owner;
+ALTER SCHEMA billing OWNER TO app_owner;
 ```
 
-Set `[database] default_privileges` separately to manage [database-wide defaults](/syntax/alter_default_privileges#database-wide-defaults) for selected creator roles. `pgschema` does not create, drop or rename databases, or change their settings.
+If you run pgschema for several schemas in one database, configure the database owner in one place. Two configurations that name different owners would undo each other.
 
-If you run `pgschema` for several schemas in one database, put `[database]` in the config of one of those runs only. Two configs that name different owners would undo each other.
-
-## Plan Output
-
-An object that `apply` creates belongs to the role running it, so each `CREATE` is followed by the ownership change:
-
-```sql
-CREATE TABLE IF NOT EXISTS audit (
-    id integer,
-    CONSTRAINT audit_pkey PRIMARY KEY (id)
-);
-
-ALTER TABLE audit OWNER TO app_owner;
-```
-
-An existing object with another owner gets one statement. These come before the other schema changes, together with the schema:
-
-```sql
-ALTER SCHEMA public OWNER TO app_owner;
-
-ALTER TABLE legacy OWNER TO app_owner;
-```
-
-The first plan after you add the setting lists every object whose owner differs. After that plan is applied, only new objects appear.
-
-## Requirements
-
-Each owner must exist on the target database, or be declared under [`[cluster]`](/cli/roles) so the same plan creates it. `plan` fails otherwise.
-
-A superuser can apply any ownership change. For any other role, PostgreSQL requires that the role running `apply`:
-
-- owns the object being changed, which is the case for everything it created
-- is able to `SET ROLE` to the new owner, usually by being a member of it
-
-The new owner needs `CREATE` on the schema to receive objects. A schema owner can revoke its own `CREATE` privilege. Transferring the schema preserves that restriction, so `apply` checks the effective grants before running the first step. To change the owner of the schema itself, the role running `apply` needs the `CREATE` privilege on the database.
-
-To change the owner of the database, the role running `apply` must also have `CREATEDB`. If the same plan goes on to change a `public` schema that [follows the database](#the-public-schema), that role must inherit the privileges of the new database owner, because it no longer owns the database itself. A plain `GRANT` does that, unless the role is `NOINHERIT`.
-
-`apply` checks these permissions before it runs anything, for a saved plan too, and stops if the connected role is certain to be refused:
-
-```
-Error: role deployer may not make the ownership changes in this plan:
-  - it cannot SET ROLE to app_owner, the new owner; a superuser or an admin of that role can run: GRANT app_owner TO deployer WITH SET TRUE;
-  - it does not have the privileges of legacy_admin, which owns table public.legacy
-
-Nothing was applied. Grant the role what it lacks, or apply as a role that has it
-```
-
-The check runs during `apply` because a different account may have created the plan. It follows direct and indirect memberships, including grants and revokes earlier in the plan. For example, granting `app_owner` to `deployer` before a transfer can give it the required `SET ROLE` access. Granting an unrelated role or granting `app_owner` after the transfer cannot. On PostgreSQL 16 and later, inheriting a role's privileges and being allowed to `SET ROLE` to it are separate permissions.
-
-A common setup is a login role for deployments that is a member of a non-login owner role:
-
-```sql
-CREATE ROLE app_owner NOLOGIN;
-CREATE ROLE deployer LOGIN;
-GRANT app_owner TO deployer;
-```
-
-The owner role and the membership can also be declared in `pgschema.toml`, see [Roles](/cli/roles).
-
-The first `apply` after adding the setting changes objects that someone else created. Run it as a superuser, or as the current owner of those objects if that role is a member of the new owner. Later runs can use `deployer`.
+Set `[database] default_privileges` separately to manage [database-wide defaults](/syntax/alter_default_privileges#database-wide-defaults) for selected creator roles.
 
 ## The public Schema
 
-In a new database, `public` is owned by `pg_database_owner`, a role whose only member is the owner of the database. When that owner is the role named in `[schema] owner`, the schema already belongs to it and `plan` leaves `public` alone. Otherwise the plan contains `ALTER SCHEMA public OWNER TO ...`.
+In a new PostgreSQL 15 or later database, `public` usually belongs to `pg_database_owner`. Its only member is the current database owner. Changing the database owner therefore hands over control of `public` without changing the recorded schema owner.
 
-With `[database] owner` set, what counts is the owner the database has after the plan. The same role in both keys needs no statement for `public`; two different roles need both `ALTER DATABASE` and `ALTER SCHEMA public`.
+If `public` belongs to `pg_database_owner` and the two configured owners are the same, pgschema skips `ALTER SCHEMA`. If they differ, pgschema assigns `public` directly to the configured schema owner. Future database ownership changes then leave that schema with its named owner.
+
+## Requirements
+
+Each owner must exist on the target or be declared under [`[cluster.roles]`](/cli/roles) so the same plan creates it.
+
+For a transfer, a non-superuser running `apply` needs the privileges of the current owner and permission to `SET ROLE` to the new owner. A database transfer also requires `CREATEDB`. A schema transfer requires `CREATE` on the database.
+
+`apply` checks permissions before executing the plan, including saved plans. It accounts for memberships granted or revoked earlier in the plan. On PostgreSQL 16 and later, inheriting a role's privileges and being allowed to `SET ROLE` to it are separate [membership options](/cli/roles#membership-options).
 
 ## Privileges
 
-An owner holds every privilege on what it owns, and PostgreSQL does not keep a separate grant for it. A `GRANT` to the owner role in your schema files is therefore not planned, and a grant the role already has on the target is not revoked. Grants to other roles are managed as usual.
+The deployment role still needs permission to create objects in the schema and to modify existing objects. Owning the schema alone does not give it permission to alter another role's tables.
+
+Manage object grants to the schema owner like grants to any other role. For example, if `deployer` owns `documents`, you can grant the schema owner access in your schema file.
+
+```sql
+GRANT SELECT ON TABLE documents TO app_owner;
+```
 
 ## Concurrent Change Detection
 
-With the setting, owners are part of the [schema fingerprint](/cli/apply#schema-fingerprint-validation). If an owner changes between `plan` and `apply`, `apply` stops and asks for a new plan.
-
-With `[database] owner`, the fingerprint also covers the name of the database. `ALTER DATABASE` names the database it changes, so a plan saved for one database is refused on another, even if their schemas are identical. Generate a plan for each database.
-
-When you apply a saved plan with `--plan`, use the same `pgschema.toml` the plan was generated with. A plan made with one of these keys fails the fingerprint check if `apply` runs without it, and the other way round.
+With `[schema] owner` set, the [schema fingerprint](/cli/apply#schema-fingerprint-validation) includes the schema owner and the database owner used to resolve `pg_database_owner`. With `[database] owner` set, it includes the database name and owner. Generate a separate plan for each database and use the same configuration for `plan` and `apply`.
 
 ## What It Does Not Do
 
-- `OWNER TO` statements in schema files are still skipped with a warning. The owner comes from `pgschema.toml` only, so the same schema files work in environments with different owners.
-- `dump` does not write owners.
-- There is one owner for the whole schema. A different owner for a single object is not supported.
-- The constructor functions PostgreSQL generates for a range type keep the role that created the type. `ALTER TYPE ... OWNER TO` does not reach them, and `pg_dump` does not change them either. The multirange type does get the owner: on PostgreSQL 15 and 16 the plan has a second `ALTER TYPE` for it, which later versions do themselves.
+- `OWNER TO` statements in schema files are skipped with a warning. Use the configuration keys above for database and schema ownership.
+- `dump` omits ownership statements.
+- pgschema does not create, drop or rename databases.
