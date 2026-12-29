@@ -167,6 +167,9 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 		keys := make([]string, len(undecoded))
 		for i, key := range undecoded {
 			keys[i] = key.String()
+			if len(key) == 4 && key[0] == "cluster" && key[1] == "roles" && key[3] == "state" {
+				return nil, fmt.Errorf("%s in %s is no longer supported. For \"absent\", remove the entire role section and drop the role separately if needed. For \"present\", remove the state key (see %s)", keys[i], filePath, clusterDocsURL)
+			}
 			if len(key) == 4 && key[0] == "cluster" && key[1] == "roles" && key[3] == "member_of" {
 				return nil, fmt.Errorf("%s in %s is no longer supported: use members on the granted role and list every member to keep, or manage the grant outside pgschema (see %s)", keys[i], filePath, clusterDocsURL)
 			}
@@ -209,20 +212,11 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 	if err := config.Cluster.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w (see %s)", filePath, err, clusterDocsURL)
 	}
-	// A role being dropped cannot be the owner the same run hands things to.
-	for _, owner := range owners {
-		if config.Cluster.Retires(owner.name) {
-			return nil, fmt.Errorf("%s: %s.owner names %s, which cluster.roles.%s declares absent", filePath, owner.table, owner.name, owner.name)
-		}
-	}
 
 	if creators := config.DefaultPrivilegeCreators(); len(creators) > 0 {
 		for _, name := range creators {
 			if strings.TrimSpace(name) == "" || name == "public" || name == "none" {
 				return nil, fmt.Errorf("%s: database.default_privileges requires a creator role name, got %q", filePath, name)
-			}
-			if config.Cluster.Retires(name) {
-				return nil, fmt.Errorf("%s: database.default_privileges names %s, which cluster.roles.%s declares absent", filePath, name, name)
 			}
 		}
 		slices.Sort(creators)

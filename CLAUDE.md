@@ -231,7 +231,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `[schema] owner` names the role that owns the schema and every object in it; unset means ownership is not managed
 - `[database] owner` names the role that owns the database the run targets; unset means it is not managed
 - `[database] default_privileges` lists the creators whose database-wide defaults are managed through explicit `ALTER DEFAULT PRIVILEGES FOR ROLE` statements without `IN SCHEMA`. Omitted SQL restores built-in defaults. Removing a creator stops management.
-- `[cluster.roles.<name>]` declares a role pgschema manages (attributes, `members`, `state = "absent"`); without the table roles are not managed
+- `[cluster.roles.<name>]` declares a role pgschema manages (attributes and `members`). Removing the section stops management and leaves the role in place.
 - `[data] tables` lists the tables whose rows are part of the schema. `plan` compares them (`cmd/plan/data.go`, `internal/plan/data.go`) and `apply` checks the rows and incoming foreign keys under lock in the transaction that changes them (`cmd/apply/data_guard.go`). `dump` writes the rows as `INSERT` statements after the schema objects (`internal/dump/data.go`), in `data/` with `--multi-file`
 - Unknown tables/keys are rejected; add a new config block as a field on `util.Config`
 
@@ -256,11 +256,11 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 **Roles (`[cluster]`)**:
 
 - `ir.ClusterConfig` in `ir/cluster.go` declares the desired roles. `Config.InspectTarget` reads the managed roles and all their direct memberships into `IR.Cluster`, which joins the fingerprint only when `[cluster]` is present. With global management enabled, an external plan database must already have the roles needed to load the schema SQL. Only embedded planning can create placeholders in this mode.
-- `GenerateClusterMigration` in `internal/diff/role.go` schedules `CREATE ROLE`, `ALTER ROLE` and membership increases before schema changes. Defer option reductions until after dependent revokes and before `DROP ROLE`. Omitted attributes take PostgreSQL defaults. Omitting `members` means an empty list. Omit the role section to leave the role unmanaged.
+- `GenerateClusterMigration` in `internal/diff/role.go` schedules `CREATE ROLE`, `ALTER ROLE` and membership increases before schema changes. Defer option reductions until after dependent revokes. Omitted attributes take PostgreSQL defaults. Omitting `members` means an empty list. Omit the role section to leave the role unmanaged.
 - `members` accepts names and inline tables with `role` and optional `admin`, `inherit`, `set` booleans. Only explicit options reconcile. PostgreSQL 15 supports only `admin`. On 16+, compare each option across direct grants and target existing rows with `GRANTED BY`. Plan option changes as `role.membership` alters and revoke dependent grants before removing ADMIN.
 - When removing unlisted members, `ProtectedAdmin` preserves the bootstrap superuser's automatic ADMIN-only creator grants and all `ADMIN OPTION` grants to members without a managed role section. Revoke other unlisted direct grants, including separate ordinary grants to the same member. Explicit `admin = false` can demote an external administrator. Never modify automatic creator grants.
-- Plan and apply both refuse to alter or drop the role running them. Before the first group, `cmd/apply/role_check.go` checks authority in plan order. Check SET access to each new owner, inherited privileges of each current owner and the recipient's schema `CREATE` privilege for object transfers. For database-wide defaults, check creator membership on PostgreSQL 15 and inheritance on 16+.
-- Before execution, `cmd/apply/drop_role_check.go` blocks role drops with dependencies in other databases or local dependencies that earlier plan steps cannot clear, even for superusers. Earlier steps can transfer ownership, revoke privileges or drop dependent objects. PostgreSQL checks remaining dependencies at `DROP ROLE`.
+- Plan and apply both refuse to alter the role running them. Before the first group, `cmd/apply/role_check.go` checks authority in plan order. Check SET access to each new owner, inherited privileges of each current owner and the recipient's schema `CREATE` privilege for object transfers. For database-wide defaults, check creator membership on PostgreSQL 15 and inheritance on 16+.
+- Never plan `DROP ROLE`. Before the first group, reject legacy saved `role` steps with operation `drop`. Membership revokes still use `role.membership` with operation `drop`.
 - Role statements in schema files are stripped with a warning by `internal/postgres/no_effect.go` (`NoEffectRole`), like `OWNER TO`
 
 **pgschema Directives**:
@@ -300,7 +300,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `privilege.go`, `column_privilege.go`, `default_privilege.go` - Permission management (GRANT/REVOKE, column-level privileges)
 - `owner.go` - Ownership steps for `[schema] owner` (`ALTER ... OWNER TO`)
 - `database.go` - The database owner step for `[database] owner` (`ALTER DATABASE ... OWNER TO`)
-- `role.go` - Role and membership steps for `[cluster]` (`CREATE`/`ALTER`/`DROP ROLE`, `GRANT role TO member`, `REVOKE role FROM member`)
+- `role.go` - Role and membership steps for `[cluster]` (`CREATE`/`ALTER ROLE`, `GRANT role TO member`, `REVOKE role FROM member`)
 - `collector.go` - SQL collection with context
 - `topological.go` - Dependency sorting for migration ordering
 

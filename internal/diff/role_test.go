@@ -28,9 +28,6 @@ func TestGenerateClusterMigration(t *testing.T) {
 		"app_runtime": {Login: &no, CreateDB: &no, Members: []ir.MembershipConfig{{Role: "app_login"}}},
 		// Exists and matches
 		"app_admin": {CreateRole: &yes},
-		// Declared absent: one exists, one is already gone
-		"app_legacy": {State: ir.RoleStateAbsent},
-		"app_gone":   {State: ir.RoleStateAbsent},
 	}}
 	current := &ir.Cluster{
 		Roles: map[string]*ir.Role{
@@ -41,7 +38,7 @@ func TestGenerateClusterMigration(t *testing.T) {
 		Memberships: []*ir.RoleMembership{
 			// Usable, from another grantor: left as it is
 			{Role: "app_runtime", Member: "app_login", Grantor: "dba", Inherit: true},
-			// Remove the old member after schema changes, before retiring it.
+			// Revoke the unlisted member after schema changes. Leave the role alone.
 			{Role: "app_runtime", Member: "app_legacy", Grantor: "dba", Inherit: true},
 			// A role without a section keeps its grants to managed roles.
 			{Role: "external", Member: "app_admin", Grantor: "dba", Inherit: true},
@@ -66,7 +63,6 @@ func TestGenerateClusterMigration(t *testing.T) {
 	}
 	wantLast := []string{
 		`role.membership/drop app_runtime.app_legacy: REVOKE app_runtime FROM app_legacy;`,
-		`role/drop app_legacy: DROP ROLE app_legacy;`,
 	}
 	if got := roleTestSQL(last); strings.Join(got, "\n") != strings.Join(wantLast, "\n") {
 		t.Errorf("last:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantLast, "\n"))
@@ -125,11 +121,6 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 			want:  "would alter role deployer, which is the role running it",
 		},
 		{
-			name:  "dropping the connected role",
-			roles: map[string]ir.RoleConfig{"deployer": {State: ir.RoleStateAbsent}},
-			want:  "would drop role deployer, which is the role running it",
-		},
-		{
 			name:  "a member that neither exists nor is declared",
 			roles: map[string]ir.RoleConfig{"team": {Members: []ir.MembershipConfig{{Role: "nobody"}}}},
 			want:  "role nobody is named in a membership",
@@ -186,7 +177,7 @@ func TestIsConnectedRoleChange(t *testing.T) {
 		want                            bool
 	}{
 		{"role", "alter", "deployer", "deployer", true},
-		{"role", "drop", `"Deploy.Bot"`, "Deploy.Bot", true},
+		{"role", "alter", `"Deploy.Bot"`, "Deploy.Bot", true},
 		{"role", "create", "deployer", "deployer", false},
 		{"role", "alter", "other", "deployer", false},
 		{"role.membership", "create", "team.deployer", "deployer", false},

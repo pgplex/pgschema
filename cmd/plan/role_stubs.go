@@ -15,9 +15,7 @@ import (
 // target database does not have. Stubbing a missing role in the plan
 // database would postpone the error until apply (issue #450).
 //
-// A role [cluster] declares present counts as there: the plan creates it
-// before the schema's steps. One it declares absent does not, though the
-// target still has it: the same plan drops it.
+// A configured role counts as present because the plan creates it first.
 func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, desiredSQL string, project *util.Config, globals []ir.GlobalDefaultRule) error {
 	cluster := project.Cluster
 	referenced := postgres.ExtractReferencedRoles(desiredSQL)
@@ -57,9 +55,6 @@ func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, de
 
 	var missing []string
 	for _, role := range referenced {
-		if cluster.Retires(role) {
-			return fmt.Errorf("role %s is referenced by the schema, but cluster.roles.%s in pgschema.toml declares it absent; remove the references before retiring the role", ir.QuoteIdentifier(role), role)
-		}
 		if !existing[role] && !cluster.Creates(role) {
 			missing = append(missing, ir.QuoteIdentifier(role))
 		}

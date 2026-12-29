@@ -12,7 +12,7 @@ import (
 )
 
 // Managed roles converge on explicit attributes and PostgreSQL defaults.
-// Removing a section stops management. Only an explicit absent drops a role.
+// Removing a section stops management and preserves the role and its members.
 func TestClusterRoles(t *testing.T) {
 	db := newTargetDB(t)
 	majorVersion, err := testutil.GetMajorVersion(db.Conn)
@@ -118,6 +118,7 @@ owner = "role_it_owner"
 `)
 	db.requireNoChanges(t, "public")
 	require.True(t, roleExists("role_it_runtime"))
+	require.True(t, roleExists("role_it_runtime_old"))
 	require.True(t, isMember("role_it_owner", "role_it_deploy"))
 	require.True(t, isMember("role_it_runtime", "role_it_login"))
 	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_login' AND rolcanlogin"))
@@ -135,37 +136,15 @@ connection_limit = 3
 	db.apply(t, "public", db.plan(t, "public"))
 	db.requireNoChanges(t, "public")
 
-	// Only state = "absent" drops a role, and only the one it names. The role
-	// goes after the schema's steps, which take its grants away first.
-	exec("CREATE ROLE role_it_report_2")
-	exec("REVOKE role_it_runtime FROM role_it_report")
+	// Removing a grant in schema SQL still manages that object privilege.
+	// Leave the external role and its members intact.
 	writeFile(t, "schema.sql", "CREATE TABLE item (id integer PRIMARY KEY);\n")
-	writeFile(t, "pgschema.toml", `
-[cluster.roles.role_it_runtime]
-state = "absent"
-
-[cluster.roles.role_it_gone]
-state = "absent"
-`)
-	retire := db.plan(t, "public")
-	retireSQL := sqlOf(retire)
-	require.Contains(t, retireSQL, "REVOKE SELECT ON TABLE item FROM role_it_runtime;")
-	require.True(t, strings.HasSuffix(strings.TrimSpace(retireSQL), "DROP ROLE role_it_runtime;"), retireSQL)
-	require.NotContains(t, retireSQL, "role_it_gone")
-	require.Contains(t, retire.HumanColored(false), "roles: 1 to drop\n")
-	db.apply(t, "public", retire)
-	require.False(t, roleExists("role_it_runtime"))
-	require.True(t, roleExists("role_it_runtime_old"))
-	require.True(t, roleExists("role_it_report_2"))
+	revoke := reload(t, db.plan(t, "public"))
+	require.Equal(t, "REVOKE SELECT ON TABLE item FROM role_it_runtime;", strings.TrimSpace(sqlOf(revoke)))
+	db.apply(t, "public", revoke)
+	require.True(t, roleExists("role_it_runtime"))
+	require.True(t, isMember("role_it_runtime", "role_it_login"))
 	db.requireNoChanges(t, "public")
-
-	// A schema file may not grant to a role the same run retires.
-	writeFile(t, "schema.sql", schemaSQL)
-	exec("CREATE ROLE role_it_runtime")
-	_, err = db.tryPlan("public")
-	require.ErrorContains(t, err, "declares it absent")
-	exec("DROP ROLE role_it_runtime")
-	writeFile(t, "schema.sql", "CREATE TABLE item (id integer PRIMARY KEY);\n")
 
 	// Roles the target cannot satisfy are reported before anything is planned.
 	writeFile(t, "pgschema.toml", "[cluster.roles.role_it_team]\nmembers = [\"role_it_nobody\"]\n")
@@ -179,7 +158,7 @@ state = "absent"
 	_, err = db.tryPlan("public")
 	require.ErrorContains(t, err, "cannot be managed")
 
-	// The connected role may be declared, but a plan may not alter or drop it:
+	// The connected role may be declared, but a plan may not alter it:
 	// neither the role that plans nor, for a saved plan, the one that applies.
 	exec("CREATE ROLE role_it_admin LOGIN SUPERUSER PASSWORD 'role_it_admin_pw'")
 	admin := db.as("role_it_admin", "role_it_admin_pw")
@@ -191,9 +170,6 @@ state = "absent"
 	byOther := db.plan(t, "public")
 	require.ErrorContains(t, admin.tryApply("public", byOther), "which is the role applying it")
 	db.apply(t, "public", byOther)
-	writeFile(t, "pgschema.toml", "[cluster.roles.role_it_admin]\nstate = \"absent\"\n")
-	_, err = admin.tryPlan("public")
-	require.ErrorContains(t, err, "which is the role running it")
 
 	// An administrator that is not a superuser creates a role and makes
 	// itself a member, which is what lets it hand objects to the role later.
@@ -237,8 +213,15 @@ func TestClusterRoles_EmptySection(t *testing.T) {
 		ALTER ROLE reset_managed SET work_mem = '8MB';
 	`)
 	writeFile(t, "schema.sql", "")
+	// An omitted section leaves attributes and grants alone. An empty
+	// section manages both, exactly like an explicit empty member list.
+	writeFile(t, "pgschema.toml", "[cluster]")
+	db.requireNoChanges(t, "public")
+	writeFile(t, "pgschema.toml", "[cluster.roles.reset_managed]\nmembers = []")
+	explicit := db.plan(t, "public")
 	writeFile(t, "pgschema.toml", "[cluster.roles.reset_managed]")
 	saved := reload(t, db.plan(t, "public"))
+	require.Equal(t, explicit.Groups, saved.Groups)
 	require.Contains(t, sqlOf(saved), "ALTER ROLE reset_managed WITH NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOLOGIN NOREPLICATION NOBYPASSRLS CONNECTION LIMIT -1;")
 	require.Contains(t, sqlOf(saved), "REVOKE reset_managed FROM reset_external")
 	db.apply(t, "public", saved)
@@ -385,13 +368,11 @@ func TestClusterRoles_SessionUser(t *testing.T) {
 	login := db.as("role_session_login", "pw")
 	writeFile(t, "schema.sql", "")
 	for _, role := range []string{"role_session_login", "role_session_admin"} {
-		for _, setting := range []string{"createdb = true", `state = "absent"`} {
-			writeFile(t, "pgschema.toml", "[cluster.roles."+role+"]\n"+setting+"\n")
-			_, err := login.tryPlan("public")
-			require.ErrorContains(t, err, role+", which is the role running it")
-			saved := reload(t, db.plan(t, "public"))
-			require.ErrorContains(t, login.tryApply("public", saved), role+", which is the role applying it")
-		}
+		writeFile(t, "pgschema.toml", "[cluster.roles."+role+"]\ncreatedb = true\n")
+		_, err := login.tryPlan("public")
+		require.ErrorContains(t, err, role+", which is the role running it")
+		saved := reload(t, db.plan(t, "public"))
+		require.ErrorContains(t, login.tryApply("public", saved), role+", which is the role applying it")
 	}
 }
 

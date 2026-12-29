@@ -73,7 +73,7 @@ The first plan after you add the setting lists every object whose owner differs.
 
 ## Requirements
 
-Each owner must exist on the target database, or be declared under [`[cluster]`](/cli/roles) so the same plan creates it. `plan` fails otherwise. A role declared `absent` cannot be an owner.
+Each owner must exist on the target database, or be declared under [`[cluster]`](/cli/roles) so the same plan creates it. `plan` fails otherwise.
 
 A superuser can apply any ownership change. For any other role, PostgreSQL requires that the role running `apply`:
 

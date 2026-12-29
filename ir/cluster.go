@@ -10,12 +10,6 @@ import (
 	"strings"
 )
 
-// Role states of a [cluster.roles.<name>] section.
-const (
-	RoleStatePresent = "present"
-	RoleStateAbsent  = "absent"
-)
-
 // reservedRolePrefix starts the names PostgreSQL keeps for its own roles.
 const reservedRolePrefix = "pg_"
 
@@ -31,17 +25,14 @@ type ClusterConfig struct {
 // RoleConfig is one [cluster.roles.<name>] section. Omitted attributes
 // take PostgreSQL's CREATE ROLE defaults, including on existing roles.
 type RoleConfig struct {
-	// State is "present" (the default) or "absent". An absent role is dropped
-	// if it exists and can have no other key.
-	State           string `toml:"state,omitempty"`
-	Login           *bool  `toml:"login,omitempty"`
-	Superuser       *bool  `toml:"superuser,omitempty"`
-	CreateDB        *bool  `toml:"createdb,omitempty"`
-	CreateRole      *bool  `toml:"createrole,omitempty"`
-	Inherit         *bool  `toml:"inherit,omitempty"`
-	Replication     *bool  `toml:"replication,omitempty"`
-	BypassRLS       *bool  `toml:"bypassrls,omitempty"`
-	ConnectionLimit *int   `toml:"connection_limit,omitempty"`
+	Login           *bool `toml:"login,omitempty"`
+	Superuser       *bool `toml:"superuser,omitempty"`
+	CreateDB        *bool `toml:"createdb,omitempty"`
+	CreateRole      *bool `toml:"createrole,omitempty"`
+	Inherit         *bool `toml:"inherit,omitempty"`
+	Replication     *bool `toml:"replication,omitempty"`
+	BypassRLS       *bool `toml:"bypassrls,omitempty"`
+	ConnectionLimit *int  `toml:"connection_limit,omitempty"`
 	// Members is the complete set of direct members. Omitted means empty.
 	Members []MembershipConfig `toml:"members,omitempty"`
 }
@@ -102,25 +93,13 @@ func (m MembershipConfig) sameOptions(other MembershipConfig) bool {
 	return equal(m.Admin, other.Admin) && equal(m.Inherit, other.Inherit) && equal(m.Set, other.Set)
 }
 
-// Absent reports whether the section retires the role.
-func (role RoleConfig) Absent() bool {
-	return role.State == RoleStateAbsent
-}
-
-// hasSettings reports whether the section has a key other than state.
-func (role RoleConfig) hasSettings() bool {
-	return role.Login != nil || role.Superuser != nil || role.CreateDB != nil || role.CreateRole != nil ||
-		role.Inherit != nil || role.Replication != nil || role.BypassRLS != nil || role.ConnectionLimit != nil ||
-		role.Members != nil
-}
-
 // RoleMembershipPair is a declared membership: Member is granted Role.
 type RoleMembershipPair struct {
 	Role   string
 	Member string
 }
 
-// RoleNames returns the managed role names, absent ones included, sorted.
+// RoleNames returns the managed role names in sorted order.
 func (cluster *ClusterConfig) RoleNames() []string {
 	if cluster == nil {
 		return nil
@@ -133,23 +112,13 @@ func (cluster *ClusterConfig) RoleNames() []string {
 	return names
 }
 
-// Creates reports whether the config declares name present, so a plan creates
-// the role where the target lacks it.
+// Creates reports whether the plan creates name if it is missing.
 func (cluster *ClusterConfig) Creates(name string) bool {
 	if cluster == nil {
 		return false
 	}
-	role, ok := cluster.Roles[name]
-	return ok && !role.Absent()
-}
-
-// Retires reports whether the config declares name absent.
-func (cluster *ClusterConfig) Retires(name string) bool {
-	if cluster == nil {
-		return false
-	}
-	role, ok := cluster.Roles[name]
-	return ok && role.Absent()
+	_, ok := cluster.Roles[name]
+	return ok
 }
 
 // Memberships returns the declared memberships, each pair once, sorted by
@@ -197,8 +166,7 @@ func (cluster *ClusterConfig) ReferencedRoles() []string {
 	return slices.Compact(names)
 }
 
-// Validate checks what can be checked without the target: states, the keys of
-// an absent role, protected names and references to roles being retired.
+// Validate checks role names, attributes and memberships without a target.
 func (cluster *ClusterConfig) Validate() error {
 	if cluster == nil {
 		return nil
@@ -215,15 +183,6 @@ func (cluster *ClusterConfig) Validate() error {
 		if strings.HasPrefix(name, reservedRolePrefix) {
 			return fmt.Errorf("%s: role names starting with %q belong to PostgreSQL and cannot be managed", section, reservedRolePrefix)
 		}
-		switch role.State {
-		case "", RoleStatePresent:
-		case RoleStateAbsent:
-			if role.hasSettings() {
-				return fmt.Errorf("%s: a role with state = %q is dropped and cannot have other keys", section, RoleStateAbsent)
-			}
-		default:
-			return fmt.Errorf("%s: state is %q, want %q or %q", section, role.State, RoleStatePresent, RoleStateAbsent)
-		}
 		if role.ConnectionLimit != nil && (*role.ConnectionLimit < -1 || *role.ConnectionLimit > math.MaxInt32) {
 			return fmt.Errorf("%s: connection_limit is %d, want -1 (no limit) or 0 to %d", section, *role.ConnectionLimit, math.MaxInt32)
 		}
@@ -237,8 +196,6 @@ func (cluster *ClusterConfig) Validate() error {
 				return fmt.Errorf("%s: members names pg_database_owner, whose membership is implicit", section)
 			case member == name:
 				return fmt.Errorf("%s: members names the role itself", section)
-			case cluster.Retires(member):
-				return fmt.Errorf("%s: members names %s, which cluster.roles.%s declares absent", section, member, member)
 			}
 			if previous, exists := seen[member]; exists && !previous.sameOptions(entry) {
 				return fmt.Errorf("%s: conflicting membership options for %q", section, member)
