@@ -165,14 +165,23 @@ func (cluster *ClusterConfig) Validate() error {
 	return validateMemberships(cluster.Memberships())
 }
 
-// GrantsWouldCycle reports whether adding the desired grants before
-// removing old memberships would create a cycle among the managed roles.
-func (cluster *ClusterConfig) GrantsWouldCycle(current []*RoleMembership) bool {
-	pairs := cluster.Memberships()
-	for _, row := range current {
+// RevokeBeforeGrant checks the final graph first, including paths that
+// cannot be removed by this plan. A cycle only in the combined graph is
+// temporary and can be avoided by revoking the old grants first.
+func (cluster *ClusterConfig) RevokeBeforeGrant(current *Cluster) (bool, error) {
+	pairs := append(cluster.Memberships(), current.ExternalPaths...)
+	for _, row := range current.Memberships {
+		if current.CreatorAdmin(row) {
+			pairs = append(pairs, row.Pair())
+		}
+	}
+	if err := validateMemberships(pairs); err != nil {
+		return false, err
+	}
+	for _, row := range current.Memberships {
 		pairs = append(pairs, row.Pair())
 	}
-	return validateMemberships(pairs) != nil
+	return validateMemberships(pairs) != nil, nil
 }
 
 // PostgreSQL rejects even indirect membership in oneself. Check the declared
@@ -214,6 +223,9 @@ type Cluster struct {
 	Roles map[string]*Role `json:"roles,omitempty"`
 	// Memberships includes every direct grant of each managed role.
 	Memberships []*RoleMembership `json:"memberships,omitempty"`
+	// ExternalPaths links external members to managed roles reachable
+	// through external grants. They affect ordering, never reconciliation.
+	ExternalPaths []RoleMembershipPair `json:"external_paths,omitempty"`
 	// A plan requires all external roles in a membership to exist. If one
 	// disappears before apply, even a membership yet to be granted must
 	// change the fingerprint. Valid plans keep their original fingerprint.
@@ -260,6 +272,12 @@ type RoleMembership struct {
 	Admin   bool   `json:"admin"`
 	Inherit bool   `json:"inherit"`
 	Set     bool   `json:"set"`
+}
+
+// CreatorAdmin identifies the ADMIN-only grant PostgreSQL 16+ makes
+// from the bootstrap role to a non-superuser creator.
+func (cluster *Cluster) CreatorAdmin(row *RoleMembership) bool {
+	return row.Admin && !row.Usable() && row.Grantor == cluster.BootstrapSuperuser
 }
 
 // Pair identifies a membership across grantors.
@@ -356,6 +374,57 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 		return fmt.Errorf("failed to read role memberships: %w", err)
 	}
 
+	if err := i.readExternalPaths(ctx, config, cluster); err != nil {
+		return fmt.Errorf("failed to read external membership paths: %w", err)
+	}
 	schema.Cluster = cluster
 	return nil
+}
+
+// A grant can close a cycle through one or more unmanaged roles. Walk
+// upward from managed roles through external grants only, stopping at
+// managed boundaries. Keep just the paths that start at a current or
+// desired member, so unrelated grants do not invalidate saved plans.
+func (i *Inspector) readExternalPaths(ctx context.Context, config *ClusterConfig, cluster *Cluster) error {
+	var external []string
+	for _, pair := range config.Memberships() {
+		if _, managed := config.Roles[pair.Member]; !managed {
+			external = append(external, pair.Member)
+		}
+	}
+	for _, row := range cluster.Memberships {
+		if _, managed := config.Roles[row.Member]; !managed {
+			external = append(external, row.Member)
+		}
+	}
+	if len(external) == 0 {
+		return nil
+	}
+	rows, err := i.db.QueryContext(ctx, `
+		WITH RECURSIVE managed AS (
+			SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ANY($1::text[])
+		), paths(roleid, member) AS (
+			SELECT oid, oid FROM managed
+			UNION
+			SELECT am.roleid, p.member
+			FROM paths p JOIN pg_catalog.pg_auth_members am ON am.member = p.roleid
+			WHERE am.roleid NOT IN (SELECT oid FROM managed)
+		)
+		SELECT r.rolname, m.rolname FROM paths p
+		JOIN pg_catalog.pg_roles r ON r.oid = p.roleid
+		JOIN pg_catalog.pg_roles m ON m.oid = p.member
+		WHERE r.rolname = ANY($2::text[])
+		ORDER BY r.rolname, m.rolname`, config.RoleNames(), external)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pair RoleMembershipPair
+		if err := rows.Scan(&pair.Role, &pair.Member); err != nil {
+			return err
+		}
+		cluster.ExternalPaths = append(cluster.ExternalPaths, pair)
+	}
+	return rows.Err()
 }

@@ -111,7 +111,11 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 	}
 	// When reversing memberships, PostgreSQL would reject a new grant
 	// before the old link is removed. Otherwise retain access through DDL.
-	if len(grants) > 0 && len(revokes) > 0 && config.GrantsWouldCycle(current.Memberships) {
+	revokeFirst, err := config.RevokeBeforeGrant(current)
+	if err != nil {
+		return nil, nil, err
+	}
+	if revokeFirst {
 		first = append(first, revokes...)
 	} else {
 		last = slices.Concat(revokes, last)
@@ -127,18 +131,12 @@ func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*i
 	if len(extra) == 0 {
 		return nil, nil
 	}
-	// PostgreSQL 16+ gives a non-superuser creator an ADMIN-only grant
-	// from the bootstrap role. Preserve it even if the creator also has
-	// a separate usable grant to revoke.
-	protected := func(row *ir.RoleMembership) bool {
-		return row.Admin && !row.Usable() && row.Grantor == current.BootstrapSuperuser
-	}
 	dependents := make(map[ir.RoleMembershipPair][]ir.RoleMembershipPair)
 	if current.MultipleGrantors {
 		for _, row := range current.Memberships {
 			grantor := ir.RoleMembershipPair{Role: row.Role, Member: row.Grantor}
 			grants := extra[grantor]
-			if len(grants) == 0 || row.Grantor == current.BootstrapSuperuser || slices.ContainsFunc(grants, protected) {
+			if len(grants) == 0 || row.Grantor == current.BootstrapSuperuser || slices.ContainsFunc(grants, current.CreatorAdmin) {
 				continue
 			}
 			if extra[row.Pair()] == nil {
@@ -165,7 +163,7 @@ func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*i
 			Path: Path(pair.Role, pair.Member), Source: rows[0],
 		}
 		for _, row := range rows {
-			if protected(row) {
+			if current.CreatorAdmin(row) {
 				continue
 			}
 			sql := fmt.Sprintf("REVOKE %s FROM %s", ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Member))

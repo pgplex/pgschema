@@ -555,3 +555,46 @@ members = ["exact.login"]
 		    AND admin_option AND NOT inherit_option AND NOT set_option`))
 	db.requireNoChanges(t, "public")
 }
+
+// A reversal can also pass through an external role. Its own grants
+// constrain the order without becoming part of the managed member list.
+func TestClusterRoles_ReverseViaExternalRole(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `
+		CREATE ROLE chain_a;
+		CREATE ROLE chain_b;
+		CREATE ROLE chain_external;
+		CREATE ROLE chain_middle;
+		GRANT chain_a TO chain_external;
+		GRANT chain_external TO chain_middle;
+		GRANT chain_middle TO chain_b;
+	`)
+	writeFile(t, "schema.sql", "")
+	writeFile(t, "pgschema.toml", `
+[cluster.roles.chain_a]
+[cluster.roles.chain_b]
+members = ["chain_a"]
+`)
+	saved := reload(t, db.plan(t, "public"))
+	// Removing the external link changes the required order, invalidating
+	// the plan even though no managed role changed.
+	db.Exec(t, "REVOKE chain_external FROM chain_middle")
+	require.ErrorContains(t, db.tryApply("public", saved), "schema fingerprint mismatch")
+	db.Exec(t, "GRANT chain_external TO chain_middle")
+	db.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
+	require.Equal(t, 2, db.Count(t, `
+		SELECT count(*) FROM pg_auth_members
+		WHERE (roleid = 'chain_external'::regrole AND member = 'chain_middle'::regrole)
+		   OR (roleid = 'chain_middle'::regrole AND member = 'chain_b'::regrole)`))
+
+	// Keeping the old link as well would leave a permanent cycle.
+	writeFile(t, "pgschema.toml", `
+[cluster.roles.chain_a]
+members = ["chain_external"]
+[cluster.roles.chain_b]
+members = ["chain_a"]
+`)
+	_, err := db.tryPlan("public")
+	require.ErrorContains(t, err, "membership cycle")
+}
