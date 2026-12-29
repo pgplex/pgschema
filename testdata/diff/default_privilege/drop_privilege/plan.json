@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE test_admin IN SCHEMA public REVOKE DELETE, INSERT, UPDATE ON TABLES FROM app_user;",
-          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "drop",
           "path": "default_privileges.test_admin.TABLES.app_user"
         },
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE test_admin IN SCHEMA public REVOKE SELECT ON TABLES FROM readonly_user;",
-          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "drop",
           "path": "default_privileges.test_admin.TABLES.readonly_user"

@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "DROP PROCEDURE IF EXISTS cleanup_old_data(IN days_old integer);",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "drop",
           "path": "public.cleanup_old_data"

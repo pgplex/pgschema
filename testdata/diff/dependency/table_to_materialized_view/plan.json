@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "DROP MATERIALIZED VIEW expensive_products RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "recreate",
           "path": "public.expensive_products"
         },
         {
           "sql": "ALTER TABLE products ADD COLUMN category text;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.products.category"
         },
         {
           "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS expensive_products AS\n SELECT id,\n    name,\n    price,\n    category\n   FROM products\n  WHERE price > 100::numeric;",
-          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "create",
           "path": "public.expensive_products"

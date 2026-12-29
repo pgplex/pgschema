@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS departments (\n    id integer,\n    name text NOT NULL,\n    manager_id integer,\n    CONSTRAINT departments_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.departments"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS users (\n    id integer,\n    name text,\n    email text,\n    department_id integer,\n    CONSTRAINT users_pkey PRIMARY KEY (id),\n    CONSTRAINT users_email_key UNIQUE (email),\n    CONSTRAINT users_department_id_fkey FOREIGN KEY (department_id) REFERENCES departments (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.users"
         },
         {
           "sql": "ALTER TABLE departments\nADD CONSTRAINT departments_manager_id_fkey FOREIGN KEY (manager_id) REFERENCES users (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.departments.departments_manager_id_fkey"

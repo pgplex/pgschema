@@ -25,14 +25,12 @@
       "steps": [
         {
           "sql": "ALTER TABLE country ADD COLUMN region text;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.country.region"
         },
         {
           "sql": "INSERT INTO country (code, name, region) VALUES ('FR', 'France', NULL);",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.FR",
@@ -44,7 +42,6 @@
         },
         {
           "sql": "UPDATE country SET region = 'Oceania' WHERE code = 'NZ';",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.NZ",
@@ -62,7 +59,6 @@
         },
         {
           "sql": "DELETE FROM country WHERE code = 'XX';",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.country.XX",

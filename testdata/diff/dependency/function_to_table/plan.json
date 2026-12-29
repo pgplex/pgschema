@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION get_default_status()\nRETURNS text\nLANGUAGE plpgsql\nVOLATILE\nAS $$\nBEGIN\n    RETURN 'active';\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.get_default_status"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS users (\n    id SERIAL,\n    name text NOT NULL,\n    status text DEFAULT get_default_status(),\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.users"

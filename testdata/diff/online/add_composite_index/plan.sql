@@ -1,4 +1,4 @@
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email_include ON users (email) INCLUDE (username);
 
 -- pgschema:wait
@@ -15,7 +15,7 @@ LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
 WHERE c.relname = 'idx_users_email_include'
   AND n.nspname = 'public';
 
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email_status ON users (email, status DESC);
 
 -- pgschema:wait

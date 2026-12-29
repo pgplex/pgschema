@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE people ADD CONSTRAINT people_created_at_not_null NOT NULL created_at NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.people.created_at"
@@ -21,7 +20,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE people VALIDATE CONSTRAINT people_created_at_not_null;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.people.created_at",
@@ -33,7 +31,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE people ALTER COLUMN created_at SET DEFAULT now();",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.people.created_at"

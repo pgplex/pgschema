@@ -10,35 +10,30 @@
       "steps": [
         {
           "sql": "REVOKE INSERT (a, b), UPDATE (a, b) ON TABLE t FROM app_user;",
-          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "drop",
           "path": "column_privileges.TABLE.t.a,b.app_user"
         },
         {
           "sql": "GRANT INSERT (x), UPDATE (x) ON TABLE u TO app_user;",
-          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "alter",
           "path": "column_privileges.TABLE.u.x.app_user"
         },
         {
           "sql": "GRANT INSERT (c), UPDATE (c) ON TABLE v TO app_user WITH GRANT OPTION;",
-          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "alter",
           "path": "column_privileges.TABLE.v.c.app_user"
         },
         {
           "sql": "REVOKE GRANT OPTION FOR INSERT (c), UPDATE (c) ON TABLE w FROM app_user;",
-          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "alter",
           "path": "column_privileges.TABLE.w.c.app_user"
         },
         {
           "sql": "GRANT INSERT (a), UPDATE (a) ON TABLE t TO app_user;",
-          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "create",
           "path": "column_privileges.TABLE.t.a.app_user"

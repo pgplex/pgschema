@@ -10,42 +10,36 @@
       "steps": [
         {
           "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS salary_stats AS\n SELECT department,\n    avg(salary) AS avg_salary\n   FROM employees\n  GROUP BY department;",
-          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "create",
           "path": "public.salary_stats"
         },
         {
           "sql": "COMMENT ON COLUMN salary_stats.avg_salary IS 'Average salary per department';",
-          "can_run_in_transaction": true,
           "type": "materialized_view.column.comment",
           "operation": "create",
           "path": "public.salary_stats.avg_salary"
         },
         {
           "sql": "COMMENT ON COLUMN department_summary.headcount IS 'Number of employees';",
-          "can_run_in_transaction": true,
           "type": "materialized_view.column.comment",
           "operation": "alter",
           "path": "public.department_summary.headcount"
         },
         {
           "sql": "COMMENT ON VIEW employee_view IS 'Shows all active employees';",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "alter",
           "path": "public.employee_view"
         },
         {
           "sql": "COMMENT ON COLUMN employee_view.name IS 'Employee full name';",
-          "can_run_in_transaction": true,
           "type": "view.column.comment",
           "operation": "alter",
           "path": "public.employee_view.name"
         },
         {
           "sql": "COMMENT ON COLUMN employee_view.department IS NULL;",
-          "can_run_in_transaction": true,
           "type": "view.column.comment",
           "operation": "alter",
           "path": "public.employee_view.department"

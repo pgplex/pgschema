@@ -10,35 +10,30 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_new PARTITION OF events FOR VALUES FROM (10) TO (20) WITH (fillfactor='90');",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_new"
         },
         {
           "sql": "CREATE UNLOGGED TABLE IF NOT EXISTS staging (\n    payload text\n) WITH (fillfactor='75', toast.autovacuum_enabled='false');",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.staging"
         },
         {
           "sql": "ALTER TABLE events_old RESET (fillfactor);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "alter",
           "path": "public.events_old"
         },
         {
           "sql": "ALTER TABLE orders SET (autovacuum_vacuum_scale_factor='0.01', fillfactor='80', toast.autovacuum_enabled='true');",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "alter",
           "path": "public.orders"
         },
         {
           "sql": "ALTER TABLE orders RESET (autovacuum_enabled);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "alter",
           "path": "public.orders"

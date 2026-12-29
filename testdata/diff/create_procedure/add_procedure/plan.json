@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE PROCEDURE example_procedure(\n    IN input_value integer,\n    OUT output_value integer\n)\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path = public, pg_temp\nSET work_mem = '4MB'\nAS $$\nBEGIN\n    RAISE NOTICE 'Input value is: %', input_value;\n    output_value := input_value + 1;\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "create",
           "path": "public.example_procedure"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE validate_input(\n    IN input_value integer\n)\nLANGUAGE sql\nBEGIN ATOMIC\n SELECT (input_value * 2);\nEND;",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "create",
           "path": "public.validate_input"

@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER TYPE status ADD VALUE 'archived' AFTER 'pending';",
-          "can_run_in_transaction": true,
           "type": "type",
           "operation": "alter",
           "path": "public.status"
@@ -21,14 +20,12 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS work_archive (\n    id integer,\n    state status DEFAULT 'archived'::status NOT NULL,\n    CONSTRAINT work_archive_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.work_archive"
         },
         {
           "sql": "ALTER TABLE work ALTER COLUMN state SET DEFAULT 'archived'::status;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.work.state"

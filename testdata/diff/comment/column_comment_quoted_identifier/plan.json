@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "COMMENT ON COLUMN ex.\"ID\" IS 'Primary identifier';",
-          "can_run_in_transaction": true,
           "type": "table.column.comment",
           "operation": "alter",
           "path": "public.ex.ID"

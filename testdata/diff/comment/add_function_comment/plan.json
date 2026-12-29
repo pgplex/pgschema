@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "COMMENT ON FUNCTION calculate_total(numeric, integer) IS 'Calculates total price from unit price and quantity';",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.calculate_total"

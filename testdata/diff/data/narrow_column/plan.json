@@ -24,14 +24,12 @@
       "steps": [
         {
           "sql": "DROP VIEW IF EXISTS prices RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.prices"
         },
         {
           "sql": "INSERT INTO product (id, price) VALUES (3, 3.00);",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.product.3",
@@ -43,7 +41,6 @@
         },
         {
           "sql": "UPDATE product SET price = 2.00 WHERE id = 1;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.product.1",
@@ -62,7 +59,6 @@
         },
         {
           "sql": "DELETE FROM product WHERE id = 2;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.product.2",
@@ -74,14 +70,12 @@
         },
         {
           "sql": "ALTER TABLE product ALTER COLUMN price TYPE numeric(3,2);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.product.price"
         },
         {
           "sql": "CREATE OR REPLACE VIEW prices AS\n SELECT price\n   FROM product;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.prices"

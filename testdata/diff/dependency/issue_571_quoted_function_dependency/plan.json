@@ -10,42 +10,36 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION \"MyFunc\"(\n    val integer DEFAULT 0\n)\nRETURNS integer\nLANGUAGE plpgsql\nIMMUTABLE\nAS $$\nBEGIN\n    RETURN val * 2;\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.MyFunc"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION \"ZHelper\"(\n    input text\n)\nRETURNS text\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT upper(input)\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.ZHelper"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION \"AWrapper\"(\n    input text\n)\nRETURNS text\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT \"ZHelper\"(input)\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.AWrapper"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS widgets (\n    id SERIAL,\n    code integer DEFAULT \"MyFunc\"(),\n    CONSTRAINT widgets_pkey PRIMARY KEY (id),\n    CONSTRAINT widgets_code_excl EXCLUDE USING btree (\"MyFunc\"(code) WITH =)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.widgets"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS widgets_active_partial_idx ON widgets (id) WHERE (\"MyFunc\"(code) > 0);",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.widgets.widgets_active_partial_idx"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS widgets_code_myfunc_idx ON widgets (\"MyFunc\"(code));",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.widgets.widgets_code_myfunc_idx"

@@ -10,28 +10,24 @@
       "steps": [
         {
           "sql": "ALTER TABLE users ADD COLUMN fqdn citext NOT NULL;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.users.fqdn"
         },
         {
           "sql": "ALTER TABLE users ADD COLUMN metadata utils.hstore;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.users.metadata"
         },
         {
           "sql": "ALTER TABLE users ADD COLUMN description utils.custom_text;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.users.description"
         },
         {
           "sql": "ALTER TABLE users ADD COLUMN status utils.custom_enum DEFAULT 'active'::utils.custom_enum;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.users.status"

@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "ALTER DOMAIN user_rating SET DEFAULT 3;",
-          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "alter",
           "path": "public.user_rating"
         },
         {
           "sql": "ALTER DOMAIN user_rating DROP CONSTRAINT user_rating_check;",
-          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "alter",
           "path": "public.user_rating"
         },
         {
           "sql": "ALTER DOMAIN user_rating ADD CONSTRAINT user_rating_check CHECK (VALUE >= 1 AND VALUE <= 10);",
-          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "alter",
           "path": "public.user_rating"

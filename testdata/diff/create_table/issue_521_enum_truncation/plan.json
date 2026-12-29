@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE user_status_log ADD COLUMN name text;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.user_status_log.name"

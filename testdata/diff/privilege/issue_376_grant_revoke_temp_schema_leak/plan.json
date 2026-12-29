@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "REVOKE EXECUTE ON FUNCTION f_test(p_items my_input[]) FROM PUBLIC;",
-          "can_run_in_transaction": true,
           "type": "revoked_default_privilege",
           "operation": "create",
           "path": "revoked_default.FUNCTION.f_test(p_items my_input[])"
         },
         {
           "sql": "GRANT EXECUTE ON FUNCTION f_test(p_items my_input[]) TO appname_apiuser;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.FUNCTION.f_test(p_items my_input[]).appname_apiuser"

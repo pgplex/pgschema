@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "COMMENT ON TABLE orders IS 'Customer orders with payment and shipping information';",
-          "can_run_in_transaction": true,
           "type": "table.comment",
           "operation": "alter",
           "path": "public.orders"

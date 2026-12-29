@@ -21,7 +21,7 @@ SQL to be executed:
 DROP INDEX IF EXISTS entries_lookup_idx_pgschema_new;
 
 -- Transaction Group #2
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS entries_lookup_idx_pgschema_new ON entries (b);
 
 -- Transaction Group #3

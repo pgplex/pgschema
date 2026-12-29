@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE employees ADD COLUMN employee_id serial;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.employees.employee_id"

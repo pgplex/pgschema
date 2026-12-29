@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE activity ADD COLUMN embedding halfvec(384);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.activity.embedding"
@@ -21,7 +20,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS activity_embedding_idx ON activity USING hnsw (embedding halfvec_cosine_ops);",
-          "can_run_in_transaction": false,
+          "non_transactional": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.activity.activity_embedding_idx"
@@ -32,7 +31,6 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'activity_embedding_idx'\n  AND n.nspname = 'public';",
-          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index activity_embedding_idx"

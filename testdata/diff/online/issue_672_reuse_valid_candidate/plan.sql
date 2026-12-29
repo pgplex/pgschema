@@ -1,6 +1,6 @@
 DROP INDEX IF EXISTS entries_lookup_idx_pgschema_new;
 
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS entries_lookup_idx_pgschema_new ON entries (b);
 
 -- pgschema:wait

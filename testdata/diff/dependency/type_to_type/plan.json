@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "CREATE TYPE status_type AS ENUM (\n    'active',\n    'inactive'\n);",
-          "can_run_in_transaction": true,
           "type": "type",
           "operation": "create",
           "path": "public.status_type"
         },
         {
           "sql": "CREATE TYPE record_type AS (id integer, status status_type);",
-          "can_run_in_transaction": true,
           "type": "type",
           "operation": "create",
           "path": "public.record_type"

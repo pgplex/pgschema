@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "COMMENT ON AGGREGATE group_concat(text) IS 'Concatenates text values with commas';",
-          "can_run_in_transaction": true,
           "type": "aggregate",
           "operation": "alter",
           "path": "public.group_concat"

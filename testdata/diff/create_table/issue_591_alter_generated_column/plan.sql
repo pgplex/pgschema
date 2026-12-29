@@ -26,7 +26,7 @@ ADD CONSTRAINT metrics_tripled_check CHECK (tripled > 0) NOT VALID;
 
 ALTER TABLE metrics VALIDATE CONSTRAINT metrics_tripled_check;
 
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS metrics_tripled_idx_pgschema_new ON metrics ((tripled + 1)) WHERE (tripled > 10);
 
 -- pgschema:wait
@@ -70,7 +70,7 @@ CREATE OR REPLACE TRIGGER orders_total_trg
 
 CREATE POLICY orders_big ON orders TO PUBLIC USING (total > 100);
 
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS orders_code_key_pgschema_new ON orders (code);
 
 -- pgschema:wait
@@ -91,7 +91,7 @@ DROP INDEX IF EXISTS orders_code_key;
 
 ALTER INDEX orders_code_key_pgschema_new RENAME TO orders_code_key;
 
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS orders_lookup_idx_pgschema_new ON orders (total);
 
 -- pgschema:wait
@@ -112,7 +112,7 @@ DROP INDEX IF EXISTS orders_lookup_idx;
 
 ALTER INDEX orders_lookup_idx_pgschema_new RENAME TO orders_lookup_idx;
 
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS orders_total_key ON orders (total);
 
 -- pgschema:wait

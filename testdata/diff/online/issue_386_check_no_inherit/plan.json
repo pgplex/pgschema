@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE parent_base\nADD CONSTRAINT no_direct_insert CHECK (false) NO INHERIT NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.parent_base.no_direct_insert"
@@ -21,7 +20,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE parent_base VALIDATE CONSTRAINT no_direct_insert;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.parent_base.no_direct_insert",

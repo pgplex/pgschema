@@ -152,8 +152,7 @@ func TestApplyCommand_WithPlanFile(t *testing.T) {
 	var nonTransactional []string
 	for _, group := range loaded.Groups {
 		for _, step := range group.Steps {
-			require.NotNil(t, step.CanRunInTransaction, step.SQL)
-			if !*step.CanRunInTransaction {
+			if step.NonTransactional {
 				nonTransactional = append(nonTransactional, step.SQL)
 			}
 		}

@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE orders TO app_role;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.TABLE.orders.app_role"

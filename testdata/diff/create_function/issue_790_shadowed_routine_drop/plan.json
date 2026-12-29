@@ -10,35 +10,30 @@
       "steps": [
         {
           "sql": "DROP FUNCTION IF EXISTS shout(text);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.shout"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS public.lower(text);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.lower"
         },
         {
           "sql": "DROP PROCEDURE IF EXISTS public.abs(IN integer);",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "drop",
           "path": "public.abs"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS public.upper(text);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.upper"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION upper(\n    text\n)\nRETURNS varchar\nLANGUAGE sql\nIMMUTABLE\nAS $_$ SELECT $1\n$_$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.upper",
@@ -46,14 +41,12 @@
         },
         {
           "sql": "DROP PROCEDURE IF EXISTS public.length(IN text);",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.length"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE length(\n    IN text\n)\nLANGUAGE sql\nAS $$ SELECT 2 \n$$;",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.length",

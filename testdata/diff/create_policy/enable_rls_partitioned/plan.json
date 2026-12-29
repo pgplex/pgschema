@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "ALTER TABLE events ENABLE ROW LEVEL SECURITY;",
-          "can_run_in_transaction": true,
           "type": "table.rls",
           "operation": "create",
           "path": "public.events"
         },
         {
           "sql": "CREATE POLICY events_org_isolation ON events TO PUBLIC USING (org_id = (NULLIF(current_setting('app.current_org_id', true), ''::text))::uuid);",
-          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.events.events_org_isolation"

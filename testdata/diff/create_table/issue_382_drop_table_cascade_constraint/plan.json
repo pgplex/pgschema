@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "DROP TABLE IF EXISTS b CASCADE;",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "drop",
           "path": "public.b"
         },
         {
           "sql": "ALTER TABLE a DROP COLUMN b_id;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.a.b_id"

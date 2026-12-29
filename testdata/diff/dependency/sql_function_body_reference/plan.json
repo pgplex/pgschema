@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION z_helper(\n    input text\n)\nRETURNS text\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT upper(input)\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.z_helper"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION a_wrapper(\n    input text\n)\nRETURNS text\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT z_helper(input)\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.a_wrapper"

@@ -10,35 +10,30 @@
       "steps": [
         {
           "sql": "DROP VIEW IF EXISTS answer_doubled RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.answer_doubled"
         },
         {
           "sql": "DROP MATERIALIZED VIEW IF EXISTS answer_cached RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "recreate",
           "path": "public.answer_cached"
         },
         {
           "sql": "DROP VIEW IF EXISTS answer RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.answer"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS calculate(integer);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.calculate"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION calculate(\n    x integer\n)\nRETURNS bigint\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT x + 2\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.calculate",
@@ -46,14 +41,12 @@
         },
         {
           "sql": "DROP FUNCTION IF EXISTS label_value(integer);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.label_value"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION label_value(\n    x integer\n)\nRETURNS bigint\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT x\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.label_value",
@@ -61,63 +54,54 @@
         },
         {
           "sql": "CREATE OR REPLACE VIEW answer AS\n SELECT calculate(4) AS answer;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.answer"
         },
         {
           "sql": "COMMENT ON VIEW answer IS 'The answer';",
-          "can_run_in_transaction": true,
           "type": "view.comment",
           "operation": "create",
           "path": "public.answer"
         },
         {
           "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS answer_cached AS\n SELECT calculate(5) AS cached;",
-          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "create",
           "path": "public.answer_cached"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_answer_cached ON answer_cached (cached);",
-          "can_run_in_transaction": true,
           "type": "materialized_view.index",
           "operation": "create",
           "path": "public.answer_cached.idx_answer_cached"
         },
         {
           "sql": "CREATE OR REPLACE VIEW answer_label AS\n SELECT 'answer'::text AS label,\n    label_value(7) AS value;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "alter",
           "path": "public.answer_label"
         },
         {
           "sql": "CREATE OR REPLACE VIEW answer_doubled AS\n SELECT answer * 2 AS doubled,\n    calculate(1) AS base\n   FROM answer;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.answer_doubled"
         },
         {
           "sql": "CREATE OR REPLACE VIEW answer_next AS\n SELECT calculate(6) AS next;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.answer_next"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS standalone(integer);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.standalone"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION standalone(\n    x integer\n)\nRETURNS bigint\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT x\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.standalone",
@@ -125,7 +109,6 @@
         },
         {
           "sql": "GRANT SELECT ON TABLE answer TO readonly_role;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.VIEW.answer.readonly_role"

@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION create_hello(\n    p_title text\n)\nRETURNS void\nLANGUAGE plpgsql\nVOLATILE\nSET search_path = ''\nAS $$\nBEGIN\n  INSERT INTO public.test (title) VALUES (p_title);\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.create_hello"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION demo_fn()\nRETURNS integer\nLANGUAGE plpgsql\nVOLATILE\nSECURITY DEFINER\nSET search_path = '', public, extensions\nAS $$\nBEGIN\n    RETURN 1;\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.demo_fn"

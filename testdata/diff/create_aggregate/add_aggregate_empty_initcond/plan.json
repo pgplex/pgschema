@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION str_append(\n    text,\n    text\n)\nRETURNS text\nLANGUAGE sql\nIMMUTABLE\nAS $_$ SELECT $1 || $2\n$_$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.str_append"
         },
         {
           "sql": "CREATE AGGREGATE str_concat(text) (\n    SFUNC = str_append,\n    STYPE = text,\n    INITCOND = ''\n);",
-          "can_run_in_transaction": true,
           "type": "aggregate",
           "operation": "create",
           "path": "public.str_concat"

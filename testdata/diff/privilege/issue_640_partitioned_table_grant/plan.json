@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "REVOKE INSERT ON TABLE events FROM reader;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "alter",
           "path": "privileges.TABLE.events.reader"
         },
         {
           "sql": "GRANT SELECT ON TABLE events TO reader;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "alter",
           "path": "privileges.TABLE.events.reader"
         },
         {
           "sql": "GRANT UPDATE (at) ON TABLE events TO reader;",
-          "can_run_in_transaction": true,
           "type": "column_privilege",
           "operation": "create",
           "path": "column_privileges.TABLE.events.at.reader"

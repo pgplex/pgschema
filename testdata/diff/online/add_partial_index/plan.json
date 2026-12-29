@@ -10,7 +10,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_active_orders_customer_date ON orders (customer_id, order_date DESC, total_amount) WHERE (status IN ('pending'::order_status, 'processing'::order_status, 'confirmed'::order_status)) AND (is_active IS NOT NULL);",
-          "can_run_in_transaction": false,
+          "non_transactional": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.orders.idx_active_orders_customer_date"
@@ -21,7 +21,6 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'idx_active_orders_customer_date'\n  AND n.nspname = 'public';",
-          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index idx_active_orders_customer_date"

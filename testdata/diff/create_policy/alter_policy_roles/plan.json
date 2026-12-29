@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "CREATE POLICY user_write ON users FOR INSERT TO \"App_Admin\" WITH CHECK (true);",
-          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "create",
           "path": "public.users.user_write"
         },
         {
           "sql": "ALTER POLICY user_read ON users TO \"App_Admin\", \"app-reader\";",
-          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "alter",
           "path": "public.users.user_read"
         },
         {
           "sql": "ALTER POLICY user_tenant_isolation ON users TO testuser;",
-          "can_run_in_transaction": true,
           "type": "table.policy",
           "operation": "alter",
           "path": "public.users.user_tenant_isolation"

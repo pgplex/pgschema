@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION a(\n    n integer\n)\nRETURNS integer\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT CASE WHEN n <= 0 THEN 0 ELSE b(n - 1) END\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.a"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION b(\n    n integer\n)\nRETURNS integer\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT CASE WHEN n <= 0 THEN 1 ELSE a(n - 1) END\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.b"

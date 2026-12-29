@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "ALTER TABLE z_companies\nADD CONSTRAINT z_companies_company_id_name_key UNIQUE (company_id, company_name);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.z_companies.z_companies_company_id_name_key"
         },
         {
           "sql": "ALTER TABLE a_employees\nADD CONSTRAINT a_employees_company_fkey FOREIGN KEY (tenant_id, company_id) REFERENCES z_companies (tenant_id, company_id) ON UPDATE CASCADE ON DELETE RESTRICT DEFERRABLE NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.a_employees.a_employees_company_fkey"
@@ -28,7 +26,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE a_employees VALIDATE CONSTRAINT a_employees_company_fkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.a_employees.a_employees_company_fkey",
@@ -40,7 +37,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE a_employees\nADD CONSTRAINT a_employees_company_name_fkey FOREIGN KEY (company_id, company_name) REFERENCES z_companies (company_id, company_name) ON UPDATE CASCADE ON DELETE RESTRICT DEFERRABLE NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.a_employees.a_employees_company_name_fkey"
@@ -51,7 +47,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE a_employees VALIDATE CONSTRAINT a_employees_company_name_fkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.a_employees.a_employees_company_name_fkey",

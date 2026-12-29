@@ -12,7 +12,7 @@ SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_status_active ON orders (user_id, created_at) WITH (fillfactor=100, deduplicate_items=true) WHERE (status IS NOT NULL);
 
 -- Transaction Group #2
@@ -31,7 +31,7 @@ WHERE c.relname = 'idx_orders_status_active'
   AND n.nspname = 'public';
 
 -- Transaction Group #3
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_user_id ON orders (user_id) WITH (fillfactor=90);
 
 -- Transaction Group #4

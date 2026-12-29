@@ -35,7 +35,6 @@
       "steps": [
         {
           "sql": "UPDATE country SET code = 'C' WHERE id = 2;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.2",
@@ -54,7 +53,6 @@
         },
         {
           "sql": "UPDATE country SET code = 'B' WHERE id = 1;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.1",
@@ -73,7 +71,6 @@
         },
         {
           "sql": "INSERT INTO country (id, code) VALUES (4, 'A');",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.4",
@@ -85,7 +82,6 @@
         },
         {
           "sql": "DELETE FROM city WHERE id = 1;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.city.1",
@@ -97,7 +93,6 @@
         },
         {
           "sql": "DELETE FROM country WHERE id = 3;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.country.3",
@@ -109,7 +104,6 @@
         },
         {
           "sql": "INSERT INTO country (id, code) VALUES (5, 'X');",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.5",
@@ -121,7 +115,6 @@
         },
         {
           "sql": "INSERT INTO city (id, country_code) VALUES (2, 'C');",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.city.2",

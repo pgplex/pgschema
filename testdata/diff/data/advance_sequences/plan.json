@@ -41,21 +41,18 @@
       "steps": [
         {
           "sql": "CREATE SEQUENCE IF NOT EXISTS ticket_numbers START WITH 100;",
-          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "create",
           "path": "public.ticket_numbers"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS ticket (\n    code text,\n    number bigint DEFAULT nextval('ticket_numbers'::regclass) NOT NULL,\n    CONSTRAINT ticket_pkey PRIMARY KEY (code)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.ticket"
         },
         {
           "sql": "INSERT INTO color (id, name) VALUES (4, 'yellow');",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.color.4",
@@ -67,7 +64,6 @@
         },
         {
           "sql": "SELECT setval('color_id_seq', greatest(n, 9), n <= 9) FROM (SELECT coalesce(pg_sequence_last_value('color_id_seq'), nextval('color_id_seq')) AS n WHERE coalesce(pg_sequence_last_value('color_id_seq') < 9, true)) AS s;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.color.4",
@@ -80,7 +76,6 @@
         },
         {
           "sql": "INSERT INTO ticket (code, number) VALUES ('a', 100);",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.ticket.a",
@@ -92,7 +87,6 @@
         },
         {
           "sql": "INSERT INTO ticket (code, number) VALUES ('b', 120);",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.ticket.b",
@@ -104,7 +98,6 @@
         },
         {
           "sql": "SELECT setval('ticket_numbers', greatest(n, 120), n <= 120) FROM (SELECT coalesce(pg_sequence_last_value('ticket_numbers'), nextval('ticket_numbers')) AS n WHERE coalesce(pg_sequence_last_value('ticket_numbers') < 120, true)) AS s;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.ticket.b",
@@ -117,7 +110,6 @@
         },
         {
           "sql": "UPDATE untouched SET name = 'after' WHERE id = 1;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.untouched.1",

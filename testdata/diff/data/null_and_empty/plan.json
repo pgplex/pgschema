@@ -25,7 +25,6 @@
       "steps": [
         {
           "sql": "UPDATE country SET region = '' WHERE code = 'CI';",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.CI",
@@ -44,7 +43,6 @@
         },
         {
           "sql": "UPDATE country SET region = NULL WHERE code = 'NZ';",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.NZ",

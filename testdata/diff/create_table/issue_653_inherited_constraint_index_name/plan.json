@@ -10,63 +10,54 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS events (\n    id integer NOT NULL,\n    region text NOT NULL\n) PARTITION BY RANGE (id);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS event_notes (\n    event_id integer NOT NULL,\n    note text\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.event_notes"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_archive PARTITION OF events FOR VALUES FROM (10) TO (20) PARTITION BY RANGE (id);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_archive"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_archive_old PARTITION OF events_archive FOR VALUES FROM (10) TO (15);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_archive_old"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS events_archive_old_id_idx ON events_archive_old (id);",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.events_archive_old.events_archive_old_id_idx"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_leaf PARTITION OF events FOR VALUES FROM (0) TO (10);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_leaf"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS events_leaf_id_idx ON events_leaf (id);",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.events_leaf.events_leaf_id_idx"
         },
         {
           "sql": "ALTER TABLE ONLY events ADD CONSTRAINT events_pkey PRIMARY KEY (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pkey"
         },
         {
           "sql": "ALTER TABLE ONLY events_archive ADD CONSTRAINT events_archive_pkey PRIMARY KEY (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pkey",
@@ -74,7 +65,6 @@
         },
         {
           "sql": "ALTER TABLE ONLY events_archive_old ADD CONSTRAINT events_archive_old_pkey PRIMARY KEY (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pkey",
@@ -82,7 +72,6 @@
         },
         {
           "sql": "ALTER INDEX events_archive_pkey ATTACH PARTITION events_archive_old_pkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pkey",
@@ -90,7 +79,6 @@
         },
         {
           "sql": "ALTER INDEX events_pkey ATTACH PARTITION events_archive_pkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pkey",
@@ -98,7 +86,6 @@
         },
         {
           "sql": "ALTER TABLE ONLY events_leaf ADD CONSTRAINT events_leaf_pkey1 PRIMARY KEY (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pkey",
@@ -106,7 +93,6 @@
         },
         {
           "sql": "ALTER INDEX events_pkey ATTACH PARTITION events_leaf_pkey1;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pkey",
@@ -114,14 +100,12 @@
         },
         {
           "sql": "ALTER TABLE ONLY events ADD CONSTRAINT events_region_id_key UNIQUE (region, id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_id_key"
         },
         {
           "sql": "ALTER TABLE ONLY events_archive ADD CONSTRAINT events_archive_region_id_key UNIQUE (region, id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_id_key",
@@ -129,7 +113,6 @@
         },
         {
           "sql": "ALTER TABLE ONLY events_archive_old ADD CONSTRAINT events_archive_old_region_id_key UNIQUE (region, id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_id_key",
@@ -137,7 +120,6 @@
         },
         {
           "sql": "ALTER INDEX events_archive_region_id_key ATTACH PARTITION events_archive_old_region_id_key;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_id_key",
@@ -145,7 +127,6 @@
         },
         {
           "sql": "ALTER INDEX events_region_id_key ATTACH PARTITION events_archive_region_id_key;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_id_key",
@@ -153,7 +134,6 @@
         },
         {
           "sql": "ALTER TABLE ONLY events_leaf ADD CONSTRAINT events_leaf_region_id_key UNIQUE (region, id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_id_key",
@@ -161,7 +141,6 @@
         },
         {
           "sql": "ALTER INDEX events_region_id_key ATTACH PARTITION events_leaf_region_id_key;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_id_key",
@@ -169,63 +148,54 @@
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS leaf_notes (\n    event_id integer NOT NULL\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.leaf_notes"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION upsert_event(\n    p_id integer,\n    p_region text\n)\nRETURNS void\nLANGUAGE sql\nVOLATILE\nBEGIN ATOMIC\n INSERT INTO public.events (id, region)\n   VALUES (upsert_event.p_id, upsert_event.p_region) ON CONFLICT ON CONSTRAINT events_pkey DO UPDATE SET region = excluded.region;\nEND;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.upsert_event"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS events_archive_id_idx ON ONLY events_archive (id);",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.events_archive.events_archive_id_idx"
         },
         {
           "sql": "ALTER INDEX events_archive_id_idx ATTACH PARTITION events_archive_old_id_idx;",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "attach",
           "path": "public.events_archive.events_archive_id_idx"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS events_leaf_pkey ON ONLY events (id);",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.events.events_leaf_pkey"
         },
         {
           "sql": "ALTER INDEX events_leaf_pkey ATTACH PARTITION events_archive_id_idx;",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "attach",
           "path": "public.events.events_leaf_pkey"
         },
         {
           "sql": "ALTER INDEX events_leaf_pkey ATTACH PARTITION events_leaf_id_idx;",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "attach",
           "path": "public.events.events_leaf_pkey"
         },
         {
           "sql": "ALTER TABLE event_notes\nADD CONSTRAINT event_notes_event_id_fkey FOREIGN KEY (event_id) REFERENCES events (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.event_notes.event_notes_event_id_fkey"
         },
         {
           "sql": "ALTER TABLE leaf_notes\nADD CONSTRAINT leaf_notes_event_id_fkey FOREIGN KEY (event_id) REFERENCES events_leaf (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.leaf_notes.leaf_notes_event_id_fkey"

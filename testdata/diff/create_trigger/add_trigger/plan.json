@@ -10,49 +10,42 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE TRIGGER employees_audit_args_trigger\n    AFTER INSERT ON employees\n    FOR EACH ROW\n    EXECUTE FUNCTION update_last_modified('a,b', 'x,  y', '{p,q}', 'it''s', 'c;d');",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.employees.employees_audit_args_trigger"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER employees_insert_timestamp_trigger\n    AFTER INSERT ON employees\n    FOR EACH ROW\n    EXECUTE FUNCTION update_last_modified();",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.employees.employees_insert_timestamp_trigger"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER employees_last_modified_trigger\n    BEFORE UPDATE ON employees\n    FOR EACH ROW\n    EXECUTE FUNCTION update_last_modified();",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.employees.employees_last_modified_trigger"
         },
         {
           "sql": "COMMENT ON TRIGGER employees_last_modified_trigger ON employees IS 'Updates last_modified timestamp on every row update';",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_last_modified_trigger"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER employees_salary_update_trigger\n    BEFORE UPDATE OF salary ON employees\n    FOR EACH ROW\n    EXECUTE FUNCTION update_last_modified();",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.employees.employees_salary_update_trigger"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER employees_truncate_log_trigger\n    AFTER TRUNCATE ON employees\n    FOR EACH STATEMENT\n    EXECUTE FUNCTION update_last_modified();",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.employees.employees_truncate_log_trigger"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER trg_employee_emails_insert\n    INSTEAD OF INSERT ON employee_emails\n    FOR EACH ROW\n    EXECUTE FUNCTION insert_employee_emails();",
-          "can_run_in_transaction": true,
           "type": "view.trigger",
           "operation": "create",
           "path": "public.employee_emails.trg_employee_emails_insert"

@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "ALTER TABLE users ADD COLUMN email text;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.users.email"
         },
         {
           "sql": "ALTER TABLE users ADD COLUMN sort_key text COLLATE \"C\" DEFAULT '' NOT NULL;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.users.sort_key"

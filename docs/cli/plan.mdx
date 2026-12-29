@@ -281,41 +281,27 @@ pgschema plan \
   --output-json stdout
 ```
 
-Each step in `groups[].steps[]` includes `can_run_in_transaction`. A value of `false` means the statement must run outside a transaction block, as with `CREATE INDEX CONCURRENTLY`. A value of `true` allows a transaction even when the step has its own execution group. Older plans omit this field, so their transaction eligibility is unknown.
+Steps that must run outside a transaction block include `"non_transactional": true`. Other steps omit the field, even if they have their own execution group. For example, a concurrent index build appears in `groups[].steps[]` as follows.
 
 ```json
 {
-  "version": "1.0.0",
-  "pgschema_version": "2.1.0",
-  "created_at": "2026-01-15T00:00:00Z",
-  "source_fingerprint": {
-    "hash": "965b1131737c955e24c7f827c55bd78e4cb49a75adfd04229e0ba297376f5085"
-  },
-  "groups": [
-    {
-      "steps": [
-        {
-          "sql": "CREATE TABLE IF NOT EXISTS users (\n    id SERIAL,\n    name text,\n    email text,\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
-          "type": "table",
-          "operation": "create",
-          "path": "public.users"
-        }
-      ]
-    }
-  ]
+  "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);",
+  "non_transactional": true,
+  "type": "table.index",
+  "operation": "create",
+  "path": "public.users.idx_users_email"
 }
 ```
 
-For example, CI can require review unless every step explicitly allows a transaction. This check also sends older plans with missing metadata for review.
+To detect plans that need separate review in CI, run this check on a freshly generated plan. Older versions omitted the field on every step, including concurrent index builds.
 
 ```bash
-jq -e 'all(.groups[]?.steps[]?; .can_run_in_transaction == true)' plan.json
+jq -e 'any(.groups[]?.steps[]?; .non_transactional == true)' plan.json
 ```
 
 ### SQL Migration Script
 
-SQL and human-readable output mark statements that must run outside a transaction block with `-- pgschema:can_run_in_transaction=false`. The comment describes the following statement. It does not change how the script runs.
+SQL and human-readable output mark statements that must run outside a transaction block with `-- pgschema:non_transactional=true`. The comment describes the following statement. It does not change how the script runs.
 
 ```bash
 pgschema plan \

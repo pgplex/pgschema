@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO api_user;",
-          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "create",
           "path": "default_privileges.testuser.FUNCTIONS.api_user"

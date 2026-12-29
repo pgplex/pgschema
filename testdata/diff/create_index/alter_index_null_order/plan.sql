@@ -1,4 +1,4 @@
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_events_desc_pgschema_new ON events (occurred_at DESC NULLS LAST);
 
 -- pgschema:wait

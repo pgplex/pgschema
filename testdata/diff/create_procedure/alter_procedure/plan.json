@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "DROP PROCEDURE IF EXISTS process_payment(IN order_id integer, IN amount numeric);",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "drop",
           "path": "public.process_payment"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE process_payment(\n    IN order_id integer,\n    IN amount numeric,\n    IN payment_method text DEFAULT 'credit_card'\n)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n    UPDATE orders \n    SET status = 'paid', \n        payment_amount = amount,\n        payment_method = payment_method,\n        processed_at = NOW()\n    WHERE id = order_id;\n    \n    INSERT INTO payment_history (order_id, amount, method, processed_at)\n    VALUES (order_id, amount, payment_method, NOW());\n    \n    COMMIT;\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "create",
           "path": "public.process_payment"
         },
         {
           "sql": "COMMENT ON PROCEDURE process_payment(integer, numeric, text) IS 'Marks an order as paid';",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "create",
           "path": "public.process_payment",
@@ -32,14 +29,12 @@
         },
         {
           "sql": "DROP PROCEDURE IF EXISTS log_event(IN message text);",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.log_event"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE log_event(\n    IN message text\n)\nLANGUAGE plpgsql\nSECURITY DEFINER\nAS $$\nBEGIN\n    INSERT INTO event_log (message, logged_at) VALUES (message, NOW());\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.log_event",
@@ -47,42 +42,36 @@
         },
         {
           "sql": "COMMENT ON PROCEDURE log_event(text) IS 'Appends a message to event_log';",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.log_event"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE refresh_cache()\nLANGUAGE plpgsql\nSET work_mem = '16MB'\nAS $$\nBEGIN\n    NULL;\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.refresh_cache"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE restricted_job()\nLANGUAGE sql\nSECURITY DEFINER\nAS $$\n    SELECT 2;\n$$;",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.restricted_job"
         },
         {
           "sql": "CREATE OR REPLACE PROCEDURE run_job()\nLANGUAGE plpgsql\nAS $$\nBEGIN\n    NULL;\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "procedure",
           "operation": "alter",
           "path": "public.run_job"
         },
         {
           "sql": "REVOKE EXECUTE ON PROCEDURE log_event(IN message text) FROM PUBLIC;",
-          "can_run_in_transaction": true,
           "type": "revoked_default_privilege",
           "operation": "create",
           "path": "revoked_default.PROCEDURE.log_event(IN message text)"
         },
         {
           "sql": "GRANT EXECUTE ON PROCEDURE log_event(IN message text) TO pg_monitor;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.PROCEDURE.log_event(IN message text).pg_monitor"

@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "COMMENT ON COLUMN public.public.name IS 'Display name';",
-          "can_run_in_transaction": true,
           "type": "view.column.comment",
           "operation": "alter",
           "path": "public.public.name"

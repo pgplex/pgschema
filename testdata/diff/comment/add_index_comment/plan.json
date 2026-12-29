@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "COMMENT ON INDEX idx_users_created_at IS 'Index for chronological user queries';",
-          "can_run_in_transaction": true,
           "type": "table.index.comment",
           "operation": "alter",
           "path": "public.users.idx_users_created_at"
         },
         {
           "sql": "COMMENT ON INDEX idx_users_email IS 'Index for fast user lookup by email';",
-          "can_run_in_transaction": true,
           "type": "table.index.comment",
           "operation": "alter",
           "path": "public.users.idx_users_email"
         },
         {
           "sql": "COMMENT ON INDEX idx_users_summary_email IS 'Index for email search on summary';",
-          "can_run_in_transaction": true,
           "type": "materialized_view.index.comment",
           "operation": "alter",
           "path": "public.users_summary.idx_users_summary_email"

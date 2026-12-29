@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders DROP CONSTRAINT check_amount_positive;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.orders.check_amount_positive"
         },
         {
           "sql": "ALTER TABLE orders\nADD CONSTRAINT check_amount_positive CHECK (amount > 0::numeric) NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.orders.check_amount_positive"
@@ -28,7 +26,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders VALIDATE CONSTRAINT check_amount_positive;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.orders.check_amount_positive",

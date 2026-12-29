@@ -10,28 +10,24 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS accounts (\n    id integer,\n    name text NOT NULL,\n    CONSTRAINT accounts_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.accounts"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS audit_log (\n    id integer,\n    message text,\n    CONSTRAINT audit_log_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.audit_log"
         },
         {
           "sql": "REVOKE SELECT ON TABLE audit_log FROM app_reader;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "drop",
           "path": "privileges.TABLE.audit_log.app_reader"
         },
         {
           "sql": "GRANT SELECT ON TABLE accounts TO app_reader;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.TABLE.accounts.app_reader"

@@ -24,7 +24,6 @@
       "steps": [
         {
           "sql": "ALTER TYPE feature_status ADD VALUE 'deprecated' AFTER 'inactive';",
-          "can_run_in_transaction": true,
           "type": "type",
           "operation": "alter",
           "path": "public.feature_status"
@@ -35,7 +34,6 @@
       "steps": [
         {
           "sql": "INSERT INTO feature (code, status) VALUES ('legacy_api', 'deprecated');",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.feature.legacy_api",
@@ -47,7 +45,6 @@
         },
         {
           "sql": "UPDATE feature SET status = 'deprecated' WHERE code = 'export';",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.feature.export",

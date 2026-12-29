@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "ALTER TABLE code ADD COLUMN a varchar(20);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.code.a"
         },
         {
           "sql": "ALTER TABLE code ADD COLUMN b varchar(20);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.code.b"
         },
         {
           "sql": "ALTER TABLE code\nADD CONSTRAINT code_a_check CHECK (a IS NULL OR a::text LIKE 'p-%' AND b IS NOT NULL) NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.code.code_a_check"
@@ -35,7 +32,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE code VALIDATE CONSTRAINT code_a_check;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.code.code_a_check",
@@ -47,7 +43,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE code\nADD CONSTRAINT code_check CHECK (code > 0 AND code < 255) NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.code.code_check"
@@ -58,7 +53,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE code VALIDATE CONSTRAINT code_check;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.code.code_check",

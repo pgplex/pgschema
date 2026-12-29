@@ -27,7 +27,6 @@
       "steps": [
         {
           "sql": "INSERT INTO tag (id, name, slug) VALUES (3, 'Gamma', 'gamma');",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.tag.3",
@@ -39,7 +38,6 @@
         },
         {
           "sql": "UPDATE tag SET name = 'Beta Two', slug = 'beta two' WHERE id = 2;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.tag.2",
@@ -63,7 +61,6 @@
         },
         {
           "sql": "DELETE FROM tag WHERE id = 4;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.tag.4",

@@ -10,35 +10,30 @@
       "steps": [
         {
           "sql": "ALTER TABLE items ADD COLUMN kind \"char\" DEFAULT 'a'::\"char\" NOT NULL;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.items.kind"
         },
         {
           "sql": "ALTER TABLE items ADD COLUMN flags \"char\"[];",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.items.flags"
         },
         {
           "sql": "ALTER TABLE items ADD COLUMN code character(1);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.items.code"
         },
         {
           "sql": "ALTER TABLE items ADD COLUMN thousands numeric(5,-3);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.items.thousands"
         },
         {
           "sql": "ALTER TABLE items ADD COLUMN ratio numeric(3,5);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.items.ratio"

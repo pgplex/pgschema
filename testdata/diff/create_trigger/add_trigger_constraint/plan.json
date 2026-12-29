@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "CREATE CONSTRAINT TRIGGER prevent_code_update_trigger\n    AFTER UPDATE ON products\n    DEFERRABLE INITIALLY IMMEDIATE\n    FOR EACH ROW\n    EXECUTE FUNCTION prevent_code_update();",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.products.prevent_code_update_trigger"

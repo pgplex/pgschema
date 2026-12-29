@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE projects ADD COLUMN description text;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.projects.description"

@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "COMMENT ON TRIGGER employees_last_modified_trigger ON employees IS 'Updates last_modified timestamp to current time on every row update';",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_last_modified_trigger"
         },
         {
           "sql": "COMMENT ON TRIGGER trg_employee_emails_insert ON employee_emails IS 'Handles inserts into the employee_emails view';",
-          "can_run_in_transaction": true,
           "type": "view.trigger",
           "operation": "alter",
           "path": "public.employee_emails.trg_employee_emails_insert"

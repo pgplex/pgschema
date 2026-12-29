@@ -23,14 +23,12 @@
       "steps": [
         {
           "sql": "ALTER TABLE t_type ALTER COLUMN c TYPE double precision USING c::double precision;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.t_type.c"
         },
         {
           "sql": "UPDATE t_type SET c = 1.1 WHERE id = 1;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.t_type.1",
@@ -49,7 +47,6 @@
         },
         {
           "sql": "UPDATE t_type SET c = NULL WHERE id = 2;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.t_type.2",
@@ -68,7 +65,6 @@
         },
         {
           "sql": "UPDATE t_type SET c = 0.5 WHERE id = 3;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.t_type.3",

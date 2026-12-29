@@ -10,49 +10,42 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS case_files (\n    id integer,\n    case_id integer,\n    CONSTRAINT case_files_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.case_files"
         },
         {
           "sql": "ALTER TABLE case_comments DROP CONSTRAINT case_comments_case_id_fkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.case_comments.case_comments_case_id_fkey"
         },
         {
           "sql": "ALTER TABLE case_notes DROP CONSTRAINT case_notes_case_id_fkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.case_notes.case_notes_case_id_fkey"
         },
         {
           "sql": "ALTER TABLE case_tags DROP CONSTRAINT case_tags_case_id_fkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.case_tags.case_tags_case_id_fkey"
         },
         {
           "sql": "ALTER TABLE cases DROP CONSTRAINT cases_id_key;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.cases.cases_id_key"
         },
         {
           "sql": "ALTER TABLE cases\nADD CONSTRAINT cases_pkey PRIMARY KEY (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.cases.cases_pkey"
         },
         {
           "sql": "ALTER TABLE case_comments\nADD CONSTRAINT case_comments_case_id_fkey FOREIGN KEY (case_id) REFERENCES cases (id) ON DELETE CASCADE NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.case_comments.case_comments_case_id_fkey"
@@ -63,7 +56,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE case_comments VALIDATE CONSTRAINT case_comments_case_id_fkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.case_comments.case_comments_case_id_fkey",
@@ -75,14 +67,12 @@
       "steps": [
         {
           "sql": "ALTER TABLE case_files\nADD CONSTRAINT case_files_case_id_fkey FOREIGN KEY (case_id) REFERENCES cases (id);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.case_files.case_files_case_id_fkey"
         },
         {
           "sql": "ALTER TABLE case_notes\nADD CONSTRAINT case_notes_case_id_fkey FOREIGN KEY (case_id) REFERENCES cases (id) NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.case_notes.case_notes_case_id_fkey"
@@ -93,7 +83,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE case_notes VALIDATE CONSTRAINT case_notes_case_id_fkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.case_notes.case_notes_case_id_fkey",
@@ -105,7 +94,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE case_tags\nADD CONSTRAINT case_tags_case_id_fkey FOREIGN KEY (case_id) REFERENCES cases (id) ON DELETE CASCADE NOT VALID;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.case_tags.case_tags_case_id_fkey"
@@ -116,7 +104,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE case_tags VALIDATE CONSTRAINT case_tags_case_id_fkey;",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.case_tags.case_tags_case_id_fkey",

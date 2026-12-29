@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "DROP DOMAIN IF EXISTS short_code RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "drop",
           "path": "public.short_code"
         },
         {
           "sql": "CREATE DOMAIN short_code AS character varying(8) COLLATE \"C\"\n  DEFAULT 'xx'::character varying\n  NOT NULL\n  CONSTRAINT short_code_check CHECK (length(VALUE::text) > 1);",
-          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "create",
           "path": "public.short_code"
         },
         {
           "sql": "COMMENT ON DOMAIN short_code IS 'Short codes for lookup keys.';",
-          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "create",
           "path": "public.short_code",
@@ -32,14 +29,12 @@
         },
         {
           "sql": "REVOKE USAGE ON TYPE short_code FROM PUBLIC;",
-          "can_run_in_transaction": true,
           "type": "revoked_default_privilege",
           "operation": "create",
           "path": "revoked_default.TYPE.short_code"
         },
         {
           "sql": "GRANT USAGE ON TYPE short_code TO app_role;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.TYPE.short_code.app_role"

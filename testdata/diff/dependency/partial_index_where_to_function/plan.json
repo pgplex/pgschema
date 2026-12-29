@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION is_active(\n    boolean,\n    timestamptz\n)\nRETURNS boolean\nLANGUAGE plpgsql\nIMMUTABLE\nAS $_$\nBEGIN\n    RETURN $1 AND ($2 IS NULL OR $2 > now());\nEND;\n$_$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.is_active"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS accounts (\n    id SERIAL,\n    active boolean DEFAULT true NOT NULL,\n    expires_at timestamptz,\n    CONSTRAINT accounts_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.accounts"
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_accounts_active ON accounts (id) WHERE (is_active(active, expires_at));",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "create",
           "path": "public.accounts.idx_accounts_active"

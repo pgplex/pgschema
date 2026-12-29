@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS documents (\n    id SERIAL,\n    title text NOT NULL,\n    content text,\n    created_at timestamp DEFAULT CURRENT_TIMESTAMP,\n    CONSTRAINT documents_pkey PRIMARY KEY (id)\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.documents"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION get_document_count()\nRETURNS integer\nLANGUAGE plpgsql\nVOLATILE\nAS $$\nBEGIN\n    RETURN (SELECT COUNT(*) FROM public.documents);\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.get_document_count"

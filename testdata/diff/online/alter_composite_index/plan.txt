@@ -12,7 +12,7 @@ SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email_pgschema_new ON users (email, status);
 
 -- Transaction Group #2
@@ -36,7 +36,7 @@ DROP INDEX IF EXISTS idx_users_email;
 ALTER INDEX idx_users_email_pgschema_new RENAME TO idx_users_email;
 
 -- Transaction Group #4
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_status_pgschema_new ON users (status, department);
 
 -- Transaction Group #5

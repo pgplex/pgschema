@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "DROP FUNCTION IF EXISTS somefunction(text);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.somefunction"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION somefunction(\n    param2 uuid\n)\nRETURNS uuid\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT param2;\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.somefunction"

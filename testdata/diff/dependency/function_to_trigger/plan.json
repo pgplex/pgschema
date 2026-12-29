@@ -10,28 +10,24 @@
       "steps": [
         {
           "sql": "DROP TRIGGER IF EXISTS update_users_modified_time ON users;",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "drop",
           "path": "public.users.update_users_modified_time"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS update_modified_time();",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.update_modified_time"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION log_user_changes()\nRETURNS trigger\nLANGUAGE plpgsql\nVOLATILE\nAS $$\nBEGIN\n    RAISE NOTICE 'User record changed: %', NEW.id;\n    RETURN NEW;\nEND;\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.log_user_changes"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER log_users_trigger\n    AFTER INSERT OR UPDATE ON users\n    FOR EACH ROW\n    EXECUTE FUNCTION log_user_changes();",
-          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.users.log_users_trigger"

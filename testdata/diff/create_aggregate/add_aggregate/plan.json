@@ -10,42 +10,36 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION numeric_accum(\n    numeric[],\n    numeric\n)\nRETURNS numeric[]\nLANGUAGE sql\nIMMUTABLE\nAS $_$ SELECT array_append($1, $2)\n$_$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.numeric_accum"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION numeric_first(\n    numeric[]\n)\nRETURNS numeric\nLANGUAGE sql\nIMMUTABLE\nAS $_$ SELECT $1[1]\n$_$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.numeric_first"
         },
         {
           "sql": "CREATE AGGREGATE my_agg(numeric) (\n    SFUNC = numeric_accum,\n    STYPE = numeric[],\n    FINALFUNC = numeric_first,\n    INITCOND = '{}'\n);",
-          "can_run_in_transaction": true,
           "type": "aggregate",
           "operation": "create",
           "path": "public.my_agg"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION b_sfunc(\n    state numeric,\n    x numeric\n)\nRETURNS numeric\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT state + my_agg(v) FROM unnest(ARRAY[x]) AS u(v)\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.b_sfunc"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION first_of(\n    vals numeric[]\n)\nRETURNS numeric\nLANGUAGE sql\nIMMUTABLE\nAS $$ SELECT my_agg(x) FROM unnest(vals) AS u(x)\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.first_of"
         },
         {
           "sql": "CREATE AGGREGATE b_agg(numeric) (\n    SFUNC = b_sfunc,\n    STYPE = numeric,\n    INITCOND = '0'\n);",
-          "can_run_in_transaction": true,
           "type": "aggregate",
           "operation": "create",
           "path": "public.b_agg"

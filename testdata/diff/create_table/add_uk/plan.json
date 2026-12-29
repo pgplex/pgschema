@@ -10,28 +10,24 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders\nADD COLUMN id serial CONSTRAINT orders_id_key UNIQUE;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.orders.id"
         },
         {
           "sql": "ALTER TABLE products\nADD COLUMN id integer GENERATED ALWAYS AS IDENTITY CONSTRAINT products_id_key UNIQUE;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.products.id"
         },
         {
           "sql": "ALTER TABLE user_permissions\nADD CONSTRAINT user_permissions_user_id_resource_id_permission_type_key UNIQUE (user_id, resource_id, permission_type);",
-          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.user_permissions.user_permissions_user_id_resource_id_permission_type_key"
         },
         {
           "sql": "ALTER TABLE users\nADD COLUMN id integer CONSTRAINT users_id_key UNIQUE;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.users.id"

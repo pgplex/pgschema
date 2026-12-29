@@ -10,14 +10,12 @@
       "steps": [
         {
           "sql": "ALTER TABLE users ALTER COLUMN name SET DEFAULT 'Unknown';",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.users.name"
         },
         {
           "sql": "ALTER TABLE users ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.users.created_at"

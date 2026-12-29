@@ -33,7 +33,6 @@
       "steps": [
         {
           "sql": "DELETE FROM city WHERE id = 5;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.city.5",
@@ -45,7 +44,6 @@
         },
         {
           "sql": "DELETE FROM country WHERE id = 2;",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.country.2",
@@ -57,7 +55,6 @@
         },
         {
           "sql": "INSERT INTO country (id, code) VALUES (20, 'US');",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.20",
@@ -69,7 +66,6 @@
         },
         {
           "sql": "INSERT INTO city (id, country_id, name) VALUES (50, 20, 'Austin');",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.city.50",

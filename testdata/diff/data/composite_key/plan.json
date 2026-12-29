@@ -26,7 +26,6 @@
       "steps": [
         {
           "sql": "INSERT INTO tax_rate (country_code, kind, percent) VALUES ('FR', 'reduced', 5.50);",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.tax_rate.FR,reduced",
@@ -38,7 +37,6 @@
         },
         {
           "sql": "UPDATE tax_rate SET percent = 15.00 WHERE country_code = 'NZ' AND kind = 'standard';",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.tax_rate.NZ,standard",
@@ -57,7 +55,6 @@
         },
         {
           "sql": "DELETE FROM tax_rate WHERE country_code = 'NZ' AND kind = 'reduced';",
-          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.tax_rate.NZ,reduced",

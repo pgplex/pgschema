@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION num_add(\n    numeric,\n    numeric\n)\nRETURNS numeric\nLANGUAGE sql\nIMMUTABLE\nPARALLEL SAFE\nAS $_$ SELECT $1 + $2\n$_$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.num_add"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION num_sub(\n    numeric,\n    numeric\n)\nRETURNS numeric\nLANGUAGE sql\nIMMUTABLE\nPARALLEL SAFE\nAS $_$ SELECT $1 - $2\n$_$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.num_sub"
         },
         {
           "sql": "CREATE AGGREGATE my_sum(numeric) (\n    SFUNC = num_add,\n    STYPE = numeric,\n    COMBINEFUNC = num_add,\n    INITCOND = '0',\n    MSFUNC = num_add,\n    MINVFUNC = num_sub,\n    MSTYPE = numeric,\n    MINITCOND = '0',\n    PARALLEL = SAFE\n);",
-          "can_run_in_transaction": true,
           "type": "aggregate",
           "operation": "create",
           "path": "public.my_sum"

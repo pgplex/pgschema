@@ -1,4 +1,4 @@
--- pgschema:can_run_in_transaction=false
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS country_name_idx ON country (name);
 
 -- pgschema:wait

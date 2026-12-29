@@ -10,21 +10,18 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS t (\n\n);",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.t"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION validate_row(\n    val anyelement\n)\nRETURNS boolean\nLANGUAGE plpgsql\nIMMUTABLE\nAS $$\nBEGIN\n  RETURN val IS NOT NULL;\nEND\n$$;",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.validate_row"
         },
         {
           "sql": "CREATE DOMAIN d AS t\n  CONSTRAINT d_check CHECK (validate_row(VALUE));",
-          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "create",
           "path": "public.d"

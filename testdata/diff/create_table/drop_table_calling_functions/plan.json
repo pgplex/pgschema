@@ -10,56 +10,48 @@
       "steps": [
         {
           "sql": "DROP FUNCTION IF EXISTS fold(codes);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.fold"
         },
         {
           "sql": "DROP TABLE IF EXISTS codes CASCADE;",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "drop",
           "path": "public.codes"
         },
         {
           "sql": "DROP TABLE IF EXISTS a_bucket CASCADE;",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "drop",
           "path": "public.a_bucket"
         },
         {
           "sql": "DROP TABLE IF EXISTS buckets CASCADE;",
-          "can_run_in_transaction": true,
           "type": "table",
           "operation": "drop",
           "path": "public.buckets"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS new_code();",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.new_code"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS is_code(text);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.is_code"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS fold(text);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.fold"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS bucket(integer);",
-          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.bucket"

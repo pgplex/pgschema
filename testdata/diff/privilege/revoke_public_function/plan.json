@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "REVOKE EXECUTE ON FUNCTION get_user_data(user_id integer) FROM PUBLIC;",
-          "can_run_in_transaction": true,
           "type": "revoked_default_privilege",
           "operation": "create",
           "path": "revoked_default.FUNCTION.get_user_data(user_id integer)"

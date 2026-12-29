@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "COMMENT ON TABLE users IS 'Stores user account information';",
-          "can_run_in_transaction": true,
           "type": "table.comment",
           "operation": "alter",
           "path": "public.users"

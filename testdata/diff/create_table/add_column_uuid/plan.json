@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "ALTER TABLE sessions ADD COLUMN token uuid;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.sessions.token"

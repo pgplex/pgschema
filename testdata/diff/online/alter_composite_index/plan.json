@@ -10,7 +10,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email_pgschema_new ON users (email, status);",
-          "can_run_in_transaction": false,
+          "non_transactional": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.users.idx_users_email"
@@ -21,7 +21,6 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'idx_users_email_pgschema_new'\n  AND n.nspname = 'public';",
-          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index idx_users_email_pgschema_new"
@@ -37,7 +36,6 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS idx_users_email;",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.users.idx_users_email",
@@ -45,7 +43,6 @@
         },
         {
           "sql": "ALTER INDEX idx_users_email_pgschema_new RENAME TO idx_users_email;",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.users.idx_users_email",
@@ -57,7 +54,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_status_pgschema_new ON users (status, department);",
-          "can_run_in_transaction": false,
+          "non_transactional": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.users.idx_users_status"
@@ -68,7 +65,6 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'idx_users_status_pgschema_new'\n  AND n.nspname = 'public';",
-          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index idx_users_status_pgschema_new"
@@ -84,7 +80,6 @@
       "steps": [
         {
           "sql": "DROP INDEX IF EXISTS idx_users_status;",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.users.idx_users_status",
@@ -92,7 +87,6 @@
         },
         {
           "sql": "ALTER INDEX idx_users_status_pgschema_new RENAME TO idx_users_status;",
-          "can_run_in_transaction": true,
           "type": "table.index",
           "operation": "alter",
           "path": "public.users.idx_users_status",

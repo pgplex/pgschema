@@ -10,7 +10,6 @@
       "steps": [
         {
           "sql": "GRANT EXECUTE ON FUNCTION calculate_total(quantity integer, unit_price numeric) TO api_role;",
-          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.FUNCTION.calculate_total(quantity integer, unit_price numeric).api_role"

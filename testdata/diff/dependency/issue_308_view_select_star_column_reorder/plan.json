@@ -10,28 +10,24 @@
       "steps": [
         {
           "sql": "ALTER TABLE item ADD COLUMN new_col text;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.item.new_col"
         },
         {
           "sql": "DROP MATERIALIZED VIEW IF EXISTS item_summary RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "recreate",
           "path": "public.item_summary"
         },
         {
           "sql": "DROP VIEW IF EXISTS item_extended RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "alter",
           "path": "public.item_extended"
         },
         {
           "sql": "CREATE OR REPLACE VIEW item_extended AS\n SELECT i.id,\n    i.title,\n    i.status,\n    i.new_col,\n    c.name AS category_name\n   FROM item i\n     JOIN category c ON c.id = i.id;",
-          "can_run_in_transaction": true,
           "type": "view",
           "operation": "alter",
           "path": "public.item_extended",
@@ -39,7 +35,6 @@
         },
         {
           "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS item_summary AS\n SELECT id,\n    title\n   FROM item_extended;",
-          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "recreate",
           "path": "public.item_summary"
@@ -50,7 +45,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS item_summary_id_idx ON item_summary (id);",
-          "can_run_in_transaction": false,
+          "non_transactional": true,
           "type": "materialized_view.index",
           "operation": "create",
           "path": "public.item_summary.item_summary_id_idx"
@@ -61,7 +56,6 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'item_summary_id_idx'\n  AND n.nspname = 'public';",
-          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index item_summary_id_idx"

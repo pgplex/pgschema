@@ -10,42 +10,36 @@
       "steps": [
         {
           "sql": "ALTER TABLE tickets DROP COLUMN priority;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.tickets.priority"
         },
         {
           "sql": "ALTER TABLE tickets DROP COLUMN busy;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.tickets.busy"
         },
         {
           "sql": "ALTER TABLE tickets ALTER COLUMN severity TYPE text USING severity::text;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.tickets.severity"
         },
         {
           "sql": "DROP TYPE IF EXISTS severity RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "type",
           "operation": "drop",
           "path": "public.severity"
         },
         {
           "sql": "DROP TYPE IF EXISTS priority RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "type",
           "operation": "drop",
           "path": "public.priority"
         },
         {
           "sql": "DROP TYPE IF EXISTS period RESTRICT;",
-          "can_run_in_transaction": true,
           "type": "type",
           "operation": "drop",
           "path": "public.period"

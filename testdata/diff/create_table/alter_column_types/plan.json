@@ -10,189 +10,162 @@
       "steps": [
         {
           "sql": "CREATE TYPE action_type AS ENUM (\n    'pending',\n    'approved',\n    'rejected'\n);",
-          "can_run_in_transaction": true,
           "type": "type",
           "operation": "create",
           "path": "public.action_type"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ADD COLUMN added_at timestamp(0);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.user_pending_permissions.added_at"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN id TYPE bigint USING id::bigint;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.id"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN user_id TYPE bigint USING user_id::bigint;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.user_id"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN object_ids_ints TYPE bigint[] USING object_ids_ints::bigint[];",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.object_ids_ints"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN action TYPE action_type USING action::action_type;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.action"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN status DROP DEFAULT;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.status"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN status TYPE action_type USING status::action_type;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.status"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN status SET DEFAULT 'pending'::action_type;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.status"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN tags TYPE action_type[] USING tags::action_type[];",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.tags"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN amount TYPE numeric(20,6);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.amount"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN arfcn_dl DROP DEFAULT;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.arfcn_dl"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN arfcn_dl TYPE integer USING arfcn_dl::integer;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.arfcn_dl"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN arfcn_dl SET DEFAULT 0;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.arfcn_dl"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN priority TYPE integer USING priority::integer;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.priority"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN sort_key TYPE text COLLATE \"C\";",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.sort_key"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN label TYPE varchar(50);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.label"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN code TYPE text COLLATE \"POSIX\";",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.code"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN zone TYPE text COLLATE my_coll;",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.zone"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN created_at TYPE timestamp(6);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.created_at"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN event_at TYPE timestamptz(3);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.event_at"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN starts TYPE time(4);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.starts"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN starts_tz TYPE timetz(2);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.starts_tz"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN dur TYPE interval(6);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.dur"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN slot TYPE interval day to second(2) USING slot::interval day to second(2);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.slot"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN flags TYPE bit(5) USING flags::bit(5);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.flags"
         },
         {
           "sql": "ALTER TABLE user_pending_permissions ALTER COLUMN mask TYPE varbit(8);",
-          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.user_pending_permissions.mask"
