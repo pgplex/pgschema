@@ -14,6 +14,9 @@ type diffContext struct {
 type diffCollector struct {
 	diffs []Diff
 
+	// Constraints and unique indexes that must follow managed row repairs.
+	afterData map[DiffSource]bool
+
 	// qualifySchema forces emitted DDL to always schema-qualify entity names, even
 	// for the target schema (set by `dump --qualify-schema`). Default false preserves
 	// the standard "smart qualification" (omit the target-schema prefix).

@@ -8,6 +8,18 @@ import (
 	"github.com/pgplex/pgschema/ir"
 )
 
+func (cd *ColumnDiff) collectSQL(table *ir.Table, targetSchema string, collector *diffCollector) {
+	for _, stmt := range cd.generateColumnSQL(table.Schema, table.Name, targetSchema) {
+		collector.collect(&diffContext{
+			Type:                DiffTypeTableColumn,
+			Operation:           DiffOperationAlter,
+			Path:                Path(table.Schema, table.Name, cd.New.Name),
+			Source:              cd,
+			CanRunInTransaction: true,
+		}, stmt)
+	}
+}
+
 // generateColumnSQL generates SQL statements for column modifications
 func (cd *ColumnDiff) generateColumnSQL(tableSchema, tableName string, targetSchema string) []string {
 	var statements []string

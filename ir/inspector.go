@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/pgplex/pgschema/internal/logger"
 	"github.com/pgplex/pgschema/ir/queries"
@@ -37,6 +36,13 @@ const (
 
 // Inspector builds IR from database queries
 type Inspector struct {
+	// DataConfig is the [data] table of pgschema.toml. BuildIR marks the tables
+	// it lists and loads their rows (see loadDataRows). Nil manages no rows.
+	DataConfig *DataConfig
+
+	pool *sql.DB
+	// pinned is set only when the session needs a temporary encoding change.
+	pinned *sql.Conn
 	// db is the connection wrapped in tracingDB, so every query is attributed
 	// to the BuildIR step that issued it (see trace.go).
 	db           queries.DBTX
@@ -98,6 +104,7 @@ type Inspector struct {
 func NewInspector(db *sql.DB, ignoreConfig *IgnoreConfig) *Inspector {
 	traced := &tracingDB{inner: db}
 	return &Inspector{
+		pool:         db,
 		db:           traced,
 		queries:      queries.New(traced),
 		ignoreConfig: ignoreConfig,
@@ -129,6 +136,15 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 			root.log(logger.Get())
 		}
 	}()
+
+	if i.DataConfig != nil && len(i.DataConfig.Tables) > 0 {
+		inspector, release, err := i.withUTF8(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		i = inspector
+	}
 
 	schema := NewIR()
 
@@ -213,6 +229,9 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 
 	// Execute groups concurrently where possible
 	var eg errgroup.Group
+	if i.pinned != nil {
+		eg.SetLimit(1)
+	}
 
 	// Group 1 & 2 can run in parallel
 	eg.Go(func() error {
@@ -252,6 +271,12 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 	// Needs tables and columns: marks INHERITS children and their inherited columns
 	if err := traced(ctx, "inheritance", func(ctx context.Context) error { return i.buildInheritance(ctx, schema, targetSchema) }); err != nil {
 		return nil, fmt.Errorf("failed to build table inheritance: %w", err)
+	}
+
+	// Needs columns, constraints and inheritance: reads the rows of the tables
+	// listed under [data]
+	if err := i.loadDataRows(ctx, schema, targetSchema); err != nil {
+		return nil, err
 	}
 
 	// Build function dependencies after functions are loaded
@@ -428,34 +453,28 @@ type queryGroup struct {
 // executeConcurrentGroup executes a group's steps concurrently, each in its
 // own trace span under a span for the group
 func (i *Inspector) executeConcurrentGroup(ctx context.Context, schema *IR, targetSchema string, group queryGroup) error {
-	ctx, groupSpan := startSpan(ctx, group.name+" (concurrent)")
-	groupSpan.concurrent = true
+	name := group.name
+	if i.pinned == nil {
+		name += " (concurrent)"
+	}
+	ctx, groupSpan := startSpan(ctx, name)
+	groupSpan.concurrent = i.pinned == nil
 	defer groupSpan.end()
 
-	var wg sync.WaitGroup
-	errChan := make(chan error, len(group.steps))
-
+	var eg errgroup.Group
+	if i.pinned != nil {
+		// A single pgx connection cannot have two active result sets.
+		eg.SetLimit(1)
+	}
 	for _, step := range group.steps {
-		wg.Add(1)
-		go func(step buildStep) {
-			defer wg.Done()
-			err := traced(ctx, step.name, func(ctx context.Context) error {
+		eg.Go(func() error {
+			return traced(ctx, step.name, func(ctx context.Context) error {
 				return step.fn(ctx, schema, targetSchema)
 			})
-			if err != nil {
-				errChan <- err
-			}
-		}(step)
+		})
 	}
-
-	wg.Wait()
-	close(errChan)
-
-	// Collect errors
-	for err := range errChan {
-		if err != nil {
-			return fmt.Errorf("%s: %w", group.name, err)
-		}
+	if err := eg.Wait(); err != nil {
+		return fmt.Errorf("%s: %w", group.name, err)
 	}
 	return nil
 }
@@ -744,6 +763,11 @@ func (i *Inspector) buildConstraints(ctx context.Context, schema *IR, targetSche
 
 		// Skip ignored constraints early; they would be discarded anyway.
 		if i.ignoreConfig != nil && i.ignoreConfig.ShouldIgnoreConstraint(constraintName) {
+			if constraint.ConstraintType.String == "FOREIGN KEY" {
+				if err := i.ignoredForeignKeyError(schemaName, tableName, constraintName, constraint.ForeignTableSchema.String, constraint.ForeignTableName.String); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 

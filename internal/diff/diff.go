@@ -30,6 +30,7 @@ const (
 	DiffTypeTablePersistence
 	DiffTypeTablePartition
 	DiffTypeTableInherit
+	DiffTypeTableData
 	DiffTypeView
 	DiffTypeViewTrigger
 	DiffTypeViewComment
@@ -99,6 +100,8 @@ func (d DiffType) String() string {
 		return "table.partition"
 	case DiffTypeTableInherit:
 		return "table.inherit"
+	case DiffTypeTableData:
+		return "table.data"
 	case DiffTypeView:
 		return "view"
 	case DiffTypeViewTrigger:
@@ -211,6 +214,8 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeTablePartition
 	case "table.inherit":
 		*d = DiffTypeTableInherit
+	case "table.data":
+		*d = DiffTypeTableData
 	case "view":
 		*d = DiffTypeView
 	case "view.trigger":
@@ -405,6 +410,7 @@ type ddlDiff struct {
 	modifiedTables     []*tableDiff
 	allNewTables       map[string]*ir.Table
 	oldTables          map[string]*ir.Table
+	dataDiffs          []Diff // row changes of the tables listed under [data]
 	partitionIndexes   *partitionIndexCreationPlan
 	// inheritanceChildEffects are the DROP COLUMN and DROP CONSTRAINT
 	// statements inheritance descendants need after their parents' drops
@@ -448,7 +454,7 @@ type ddlDiff struct {
 	addedColumnPrivileges    []*ir.ColumnPrivilege
 	droppedColumnPrivileges  []*ir.ColumnPrivilege
 	modifiedColumnPrivileges []*columnPrivilegeDiff
-	// Newly-added views that reference newly-added columns on modified tables.
+	// New views that need added columns or must wait for managed rows.
 	// Created in the modify phase, AFTER generateModifyTablesSQL, so the columns
 	// exist when the view body is parsed (issue #414). New functions whose view
 	// dependency is on those views, or whose SQL-language body reads such a
@@ -705,8 +711,19 @@ type rlsChange struct {
 // GenerateMigration compares two IR schemas and returns the SQL differences,
 // using standard "smart qualification" (the target-schema prefix is omitted on
 // entity names).
+//
+// It panics if managed rows cannot be compared or ordered. Callers that
+// plan rows use GenerateMigrationForTarget to handle these errors.
 func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
-	return generateMigration(oldIR, newIR, targetSchema, false, 0, false)
+	return mustGenerate(generateMigration(oldIR, newIR, targetSchema, false, 0, false))
+}
+
+// mustGenerate is for the entry points that have no error result.
+func mustGenerate(diffs []Diff, err error) []Diff {
+	if err != nil {
+		panic(err)
+	}
+	return diffs
 }
 
 // GenerateMigrationForTarget is GenerateMigration for a target database whose
@@ -714,7 +731,10 @@ func GenerateMigration(oldIR, newIR *ir.IR, targetSchema string) []Diff {
 // server). It uses portable DDL when available and reports unsupported
 // changes such as partition generation-expression overrides before PG17.
 func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, targetMajorVersion int) ([]Diff, error) {
-	diffs := generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+	diffs, err := generateMigration(oldIR, newIR, targetSchema, false, targetMajorVersion, false)
+	if err != nil {
+		return nil, err
+	}
 	if targetMajorVersion > 0 && targetMajorVersion < 17 {
 		for _, d := range diffs {
 			column, ok := d.Source.(*ColumnDiff)
@@ -732,7 +752,10 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 	if err := validatePartitionIndexDependencies(schema, targetSchema); err != nil {
 		return nil, err
 	}
-	diffs := generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true)
+	diffs, err := generateMigration(ir.NewIR(), schema, targetSchema, qualifySchema, 0, true)
+	if err != nil {
+		return nil, err
+	}
 	var defaults []Diff
 	objects := make([]Diff, 0, len(diffs))
 	for _, step := range diffs {
@@ -747,7 +770,7 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 	return append(objects, defaults...), nil
 }
 
-func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) []Diff {
+func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) ([]Diff, error) {
 	diff := &ddlDiff{
 		targetMajorVersion:         targetMajorVersion,
 		addedSchemas:               []*ir.Schema{},
@@ -2150,6 +2173,19 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	// Create a diffCollector and generate SQL
 	collector := newDiffCollector()
+	// Plan rows after table and foreign key changes are known. A dump
+	// writes managed rows separately from the schema.
+	if !dump {
+		dataDiffs, err := diffTableData(oldTables, newTables, dataTypes{old: oldTypes, new: newTypes}, targetSchema)
+		if err != nil {
+			return nil, err
+		}
+		collector.afterData = diff.constraintsAfterData(dataDiffs)
+		diff.dataDiffs, err = generateDataSQL(dataDiffs, targetSchema, qualifySchema)
+		if err != nil {
+			return nil, err
+		}
+	}
 	collector.qualifySchema = qualifySchema
 	collector.shadowedTypes = make(map[string]bool)
 	for _, name := range append(oldIR.Metadata.ShadowedTypes, newIR.Metadata.ShadowedTypes...) {
@@ -2161,13 +2197,14 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	}
 	diff.partitionIndexes = planPartitionIndexCreation(diff.addedTables, newTables, dump)
 	diff.collectMigrationSQL(targetSchema, collector)
+	collector.finishDataConstraints()
 	return addOwnershipSteps(collector.diffs, oldIR, newIR, ownerScope{
 		targetSchema:      targetSchema,
 		qualifySchema:     qualifySchema,
 		majorVersion:      targetMajorVersion,
 		shadowedFunctions: collector.shadowedFunctions,
 		shadowedTypes:     collector.shadowedTypes,
-	})
+	}), nil
 }
 
 // collectMigrationSQL populates the collector with SQL statements for the diff
@@ -3172,12 +3209,15 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 
 	// Create views, deferring any whose body references a newly-added column on a
 	// modified table. Those columns are emitted by generateModifyTablesSQL during
-	// the modify phase, so deferred views are created there (issue #414)
+	// the modify phase, so deferred views are created there (issue #414).
+	// CREATE MATERIALIZED VIEW also reads the rows. Defer it even when the
+	// dependency is indirect, for example through another view or a function.
 	viewsToCreateNow := d.addedViews
-	if len(addedColLookup) > 0 {
+	deferMaterialized := len(d.dataDiffs) > 0 && slices.ContainsFunc(d.addedViews, func(v *ir.View) bool { return v.Materialized })
+	if len(addedColLookup) > 0 || deferMaterialized {
 		viewsToCreateNow = nil
 		for _, v := range d.addedViews {
-			if viewReferencesAddedColumn(v, addedColLookup) {
+			if (deferMaterialized && v.Materialized) || viewReferencesAddedColumn(v, addedColLookup) {
 				d.deferredAddedViews = append(d.deferredAddedViews, v)
 			} else {
 				viewsToCreateNow = append(viewsToCreateNow, v)
@@ -3206,6 +3246,11 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 			if !added {
 				break
 			}
+		}
+		if deferMaterialized {
+			// A regular view moved by the closure can sit between two
+			// materialized views that were both deferred on the first pass.
+			d.deferredAddedViews = topologicallySortViews(d.deferredAddedViews)
 		}
 	}
 	// If any views were deferred to the modify phase, also defer functions whose
@@ -3339,6 +3384,18 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 	// See https://github.com/pgplex/pgschema/issues/324
 }
 
+// populatesMaterializedView includes views rebuilt as dependents. Existing
+// materialized views left in place keep their normal refresh schedule.
+func (d *ddlDiff) populatesMaterializedView() bool {
+	for key, view := range d.allNewViews {
+		_, recreated := d.recreatedViewLookup[strings.ToLower(key)]
+		if view.Materialized && (d.allOldViews[key] == nil || recreated) {
+			return true
+		}
+	}
+	return false
+}
+
 // generateModifySQL generates ALTER statements
 // preDroppedViews contains views that were already dropped in the pre-drop phase
 func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollector, preDroppedViews map[string]bool, typeDropsAfterTables []droppedTypeOrFunction) {
@@ -3355,8 +3412,17 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// constraint drops below succeed; they are recreated right after (issue #439)
 	generateDropRecreatedFKsSQL(d.fkPreDrops, targetSchema, collector)
 
-	// Modify tables
+	// Keep the column changes that require a backfill with the row statements.
+	afterRows, beforeViews := d.splitDataColumnChanges(targetSchema)
+	rows := append(d.dataDiffs, afterRows...)
 	generateModifyTablesSQL(d.modifiedTables, d.droppedTables, d.fkPreDrops, d.suppressedInlineFKs, targetSchema, collector)
+
+	// A view reading the column blocks ALTER TYPE. Finish a narrowing
+	// conversion before recreating dependent views, just like other retypes.
+	if beforeViews {
+		collector.diffs = append(collector.diffs, rows...)
+		rows = nil
+	}
 
 	// Columns inheritance descendants drop once every parent has (see inherit.go)
 	generateInheritanceChildDropsSQL(d.inheritanceChildEffects, targetSchema, collector)
@@ -3391,9 +3457,13 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// copy exists (see partition.go)
 	generatePartitionConstraintCommentsSQL(d.oldTables, d.allNewTables, d.modifiedTables, d.fkPreDrops, d.partitionIndexes, targetSchema, collector)
 
-	// Create views deferred from generateCreateSQL — their bodies reference
-	// columns just added by ALTER TABLE above (issue #414). Likewise, emit
-	// any functions whose view dependency was on those deferred views.
+	// Populate new and recreated materialized views from the final rows.
+	if len(rows) > 0 && d.populatesMaterializedView() {
+		collector.diffs = append(collector.diffs, rows...)
+		rows = nil
+	}
+
+	// Create the deferred views and the routines that depend on them.
 	generateViewsAndDependentRoutinesSQL(d.deferredAddedViews, d.functionsAwaitingDeferredViews, d.aggregatesAwaitingDeferredViews, targetSchema, collector)
 
 	// Find views that depend on views being recreated (issue #268, #308)
@@ -3472,6 +3542,8 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	generateModifyColumnPrivilegesSQL(d.modifiedColumnPrivileges, targetSchema, collector)
 	generateCreatePrivilegesSQL(d.addedPrivileges, targetSchema, collector)
 	generateCreateColumnPrivilegesSQL(d.addedColumnPrivileges, targetSchema, collector)
+
+	collector.diffs = append(collector.diffs, rows...)
 }
 
 // generateDropSQL generates DROP statements in reverse dependency order

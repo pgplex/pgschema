@@ -1457,6 +1457,68 @@ func (q *Queries) GetConstraintsForSchema(ctx context.Context, dollar_1 sql.Null
 	return items, nil
 }
 
+const getDataTableState = `-- name: GetDataTableState :many
+SELECT
+    t.relname AS table_name,
+    t.relkind::pg_catalog.varchar AS kind, t.relispartition,
+    EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = t.oid) AS has_children,
+    ARRAY(
+        SELECT a.attname FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid = t.oid AND NOT a.attisdropped AND a.attgenerated <> ''
+        ORDER BY a.attnum
+    )::pg_catalog.varchar[] AS generated_columns
+FROM pg_catalog.pg_class t
+JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+WHERE n.nspname = $1::pg_catalog.varchar
+  AND t.relname = ANY($2::pg_catalog.varchar[])
+ORDER BY t.relname
+`
+
+type GetDataTableStateParams struct {
+	TableSchema string   `db:"table_schema" json:"table_schema"`
+	TableNames  []string `db:"table_names" json:"table_names"`
+}
+
+type GetDataTableStateRow struct {
+	TableName        string   `db:"table_name" json:"table_name"`
+	Kind             string   `db:"kind" json:"kind"`
+	Relispartition   bool     `db:"relispartition" json:"relispartition"`
+	HasChildren      bool     `db:"has_children" json:"has_children"`
+	GeneratedColumns []string `db:"generated_columns" json:"generated_columns"`
+}
+
+// Recheck the tables under lock. A newly attached partition can be reached
+// through foreign keys on its parent, and an UPDATE can change a generated
+// column that did not exist when the plan was made.
+func (q *Queries) GetDataTableState(ctx context.Context, arg GetDataTableStateParams) ([]GetDataTableStateRow, error) {
+	rows, err := q.db.QueryContext(ctx, getDataTableState, arg.TableSchema, pq.Array(arg.TableNames))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetDataTableStateRow
+	for rows.Next() {
+		var i GetDataTableStateRow
+		if err := rows.Scan(
+			&i.TableName,
+			&i.Kind,
+			&i.Relispartition,
+			&i.HasChildren,
+			pq.Array(&i.GeneratedColumns),
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getDefaultPrivilegesForSchema = `-- name: GetDefaultPrivilegesForSchema :many
 WITH acl_expanded AS (
     SELECT
@@ -2336,6 +2398,92 @@ func (q *Queries) GetFunctionsForSchema(ctx context.Context, dollar_1 sql.NullSt
 			&i.ResultRows,
 			&i.ExecutionCost,
 			pq.Array(&i.SetConfig),
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getIncomingForeignKeyActions = `-- name: GetIncomingForeignKeyActions :many
+SELECT
+    c.conname AS constraint_name,
+    n.nspname AS from_schema,
+    r.relname AS from_table,
+    t.relname AS to_table,
+    c.confdeltype::pg_catalog.varchar AS delete_action,
+    c.confupdtype::pg_catalog.varchar AS update_action,
+    ARRAY(
+        SELECT a.attname
+        FROM pg_catalog.unnest(c.confkey) WITH ORDINALITY k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+    )::pg_catalog.varchar[] AS to_columns
+FROM pg_catalog.pg_class t
+JOIN pg_catalog.pg_namespace tn ON tn.oid = t.relnamespace
+LEFT JOIN LATERAL pg_catalog.pg_partition_ancestors(t.oid) AS ancestor(relid) ON t.relispartition
+JOIN pg_catalog.pg_constraint c ON c.confrelid = COALESCE(ancestor.relid, t.oid)
+JOIN pg_catalog.pg_class r ON r.oid = c.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace
+WHERE c.contype = 'f'
+  AND c.conparentid = 0
+  AND tn.nspname = $1::pg_catalog.varchar
+  AND t.relname = ANY($2::pg_catalog.varchar[])
+  AND (c.confdeltype IN ('c', 'n', 'd') OR c.confupdtype IN ('c', 'n', 'd'))
+ORDER BY t.relname, n.nspname, r.relname, c.conname
+`
+
+type GetIncomingForeignKeyActionsParams struct {
+	ToSchema string   `db:"to_schema" json:"to_schema"`
+	ToTables []string `db:"to_tables" json:"to_tables"`
+}
+
+type GetIncomingForeignKeyActionsRow struct {
+	ConstraintName string   `db:"constraint_name" json:"constraint_name"`
+	FromSchema     string   `db:"from_schema" json:"from_schema"`
+	FromTable      string   `db:"from_table" json:"from_table"`
+	ToTable        string   `db:"to_table" json:"to_table"`
+	DeleteAction   string   `db:"delete_action" json:"delete_action"`
+	UpdateAction   string   `db:"update_action" json:"update_action"`
+	ToColumns      []string `db:"to_columns" json:"to_columns"`
+}
+
+// GetIncomingForeignKeyActions retrieves the foreign keys that reference one of
+// the given tables of a schema with an action that changes rows of the
+// referencing table: CASCADE, SET NULL or SET DEFAULT, on delete or on update.
+// The referencing table can be in any schema. Keep only the declared constraint
+// to avoid counting copies on referencing partitions. On the referenced side,
+// a partition is affected by keys targeting it or any of its ancestors.
+// pg_partition_ancestors includes the partition itself. For an ordinary
+// table the left join falls back to the table's own OID.
+// It runs in the transaction that reads the rows of [data] tables, on the
+// search_path of the user, so every name is qualified: a type called text can
+// come before pg_catalog there. The casts are to varchar, which sqlc knows by
+// its qualified name.
+func (q *Queries) GetIncomingForeignKeyActions(ctx context.Context, arg GetIncomingForeignKeyActionsParams) ([]GetIncomingForeignKeyActionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, getIncomingForeignKeyActions, arg.ToSchema, pq.Array(arg.ToTables))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetIncomingForeignKeyActionsRow
+	for rows.Next() {
+		var i GetIncomingForeignKeyActionsRow
+		if err := rows.Scan(
+			&i.ConstraintName,
+			&i.FromSchema,
+			&i.FromTable,
+			&i.ToTable,
+			&i.DeleteAction,
+			&i.UpdateAction,
+			pq.Array(&i.ToColumns),
 		); err != nil {
 			return nil, err
 		}

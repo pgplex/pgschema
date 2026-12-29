@@ -156,6 +156,23 @@ type Table struct {
 	// parent's DROP CONSTRAINT as local constraints. Inspection metadata,
 	// excluded from serialization and fingerprints.
 	MergedInheritedChecks map[string]bool `json:"-"`
+	// DataManaged marks tables whose rows belong to the desired state.
+	// These fields are inspection metadata and stay out of schema JSON.
+	DataManaged bool `json:"-"`
+	// IgnoredDataColumns names the columns of this table that [data]
+	// ignore_columns says to leave alone, in position order. They are not part
+	// of DataColumns, so their values are never read.
+	IgnoredDataColumns []string `json:"-"`
+	// Rows holds the rows of a DataManaged table, ordered by primary key, with
+	// one value per column of DataColumns. Nil when the rows were not read:
+	// the table is not DataManaged, or it has no primary key to order by.
+	Rows []*Row `json:"-"`
+	// KeyFromSequence records whether a key was supplied by a serial or
+	// identity sequence while loading the desired state.
+	KeyFromSequence bool `json:"-"`
+	// IncomingForeignKeys records actions that can change other rows when
+	// this table is updated or deleted. Only target inspection reads them.
+	IncomingForeignKeys []*IncomingForeignKey `json:"-"`
 }
 
 // TableRef identifies a table within a schema.
