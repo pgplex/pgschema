@@ -32,7 +32,7 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 		t.Run(name, func(t *testing.T) {
 			target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: "pw"}
 			p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}}
-			refusal := checkRolesAndOwners(p, target)
+			refusal := checkRolePermissions(p, target, []string{"new_team", "staff"})
 
 			conn, err := util.Connect(target)
 			require.NoError(t, err)
@@ -67,7 +67,20 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 		return plan.Step{Type: "role.membership", Operation: "create", Path: diff.Path(name, member),
 			SQL: "GRANT " + ir.QuoteIdentifier(name) + " TO " + ir.QuoteIdentifier(member) + ";"}
 	}
+	defaults := func(creator string) plan.Step {
+		return plan.Step{Type: "global_default_privilege", Operation: "drop", Path: diff.Path(creator, "FUNCTIONS", "PUBLIC", "EXECUTE"),
+			SQL: "ALTER DEFAULT PRIVILEGES FOR ROLE " + ir.QuoteIdentifier(creator) + " REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;"}
+	}
 	create := role("create", "new_team", "CREATE ROLE new_team;")
+	t.Run("superuser still checks scope and creation order", func(t *testing.T) {
+		target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: db.User, Password: db.Password}
+		p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{defaults("new_team"), create}}}}
+		require.ErrorContains(t, checkRolePermissions(p, target, nil), "outside the configured")
+		require.ErrorContains(t, checkRolePermissions(p, target, []string{"new_team"}), "require role new_team")
+	})
+	const denied = "cannot change database default privileges for "
+	check("grant before defaults", "deploy", "", create, grant("new_team", "deploy"), defaults("new_team"))
+	check("grant after defaults", "deploy", denied+"new_team", create, defaults("new_team"), grant("new_team", "deploy"))
 	check("create without CREATEROLE", "manager", "CREATEROLE", create)
 	check("grant without CREATEROLE", "manager", "", grant("team", "reader"))
 	check("create then grant", "deploy", "", create, grant("new_team", "reader"))
@@ -113,6 +126,8 @@ GRANT gateway TO manager WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;`)
 
 	db.Exec(t, "GRANT gateway TO manager GRANTED BY manager;")
 	removeAccess := plan.Step{Type: "role.membership", Operation: "drop", Path: "gateway.manager", SQL: "REVOKE gateway FROM manager GRANTED BY manager;"}
+	check("inherit defaults through gateway", "manager", "", defaults("staff"), removeAccess)
+	check("revoke before defaults", "manager", denied+"staff", removeAccess, defaults("staff"))
 	check("earlier revoke removes admin access", "manager", "ADMIN OPTION", removeAccess, grant("staff", "reader"))
 
 	db.Exec(t, `
@@ -128,4 +143,10 @@ GRANT team TO reader GRANTED BY deploy;`)
 	check("second grantor", "deploy", `privileges of grantor "other. GRANTED BY admin"`, revoke, other)
 	db.Exec(t, `GRANT "other. GRANTED BY admin" TO deploy;`)
 	check("inherited grantor", "deploy", "", revoke, other)
+
+	db.Exec(t, "ALTER ROLE deploy SET createrole_self_grant = 'set'")
+	check("creator SET alone", "deploy", denied+"new_team", create, defaults("new_team"))
+	check("repeating creator SET grant", "deploy", denied+"new_team", create, grant("new_team", "deploy"), defaults("new_team"))
+	db.Exec(t, "ALTER ROLE deploy SET createrole_self_grant = 'inherit'")
+	check("creator INHERIT", "deploy", "", create, defaults("new_team"))
 }

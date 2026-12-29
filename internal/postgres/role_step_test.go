@@ -48,13 +48,16 @@ func TestNewOwner(t *testing.T) {
 }
 
 func TestMembershipAccess(t *testing.T) {
-	inherit, set := MembershipAccess(`GRANT "SET FALSE" TO reader; -- INHERIT TRUE`, false)
+	existingInherit, existingSet := MembershipAccess("GRANT team TO reader;", true, false)
+	require.True(t, existingInherit)
+	require.False(t, existingSet)
+	inherit, set := MembershipAccess(`GRANT "SET FALSE" TO reader; -- INHERIT TRUE`, false, true)
 	require.False(t, inherit)
 	require.True(t, set)
-	inherit, set = MembershipAccess("grant team to reader with inherit true, set false;", false)
+	inherit, set = MembershipAccess("grant team to reader with inherit true, set false;", false, true)
 	require.True(t, inherit)
 	require.False(t, set)
-	inherit, set = MembershipAccess("GRANT team TO reader WITH INHERIT FALSE;", true)
+	inherit, set = MembershipAccess("GRANT team TO reader WITH INHERIT FALSE;", true, true)
 	require.False(t, inherit)
 	require.True(t, set)
 }

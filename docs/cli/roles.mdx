@@ -21,6 +21,8 @@ state = "absent"
 
 To manage [database-wide default privileges](/syntax/alter_default_privileges#database-wide-defaults) for objects a role creates, list it in `[database] default_privileges`. You can do this with or without a role section.
 
+If you use an [external plan database](/cli/plan-db#roles) on the target cluster, temporary placeholder roles can be visible on the target during planning. Use the embedded database or a separate cluster for isolation.
+
 ## What Is Managed
 
 **A role section manages every supported attribute and the complete list of direct members.** PostgreSQL defaults apply to omitted attributes on both new and existing roles. Omitting `members` means `members = []`.

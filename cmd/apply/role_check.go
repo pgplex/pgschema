@@ -17,11 +17,13 @@ import (
 // Role revokes and drops generally come last, possibly after a committed
 // concurrent index build. Check the actual applying login before group one.
 // Read the saved steps, not today's desired attributes in pgschema.toml.
-func checkRolesAndOwners(p *plan.Plan, target *util.ConnectionConfig) error {
+func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, defaultCreators []string) error {
 	type checkedStep struct {
 		plan.Step
-		owner string
+		owner            string
+		creator, grantee string // database-wide default privilege
 	}
+	var hasDefaults bool
 	var steps []checkedStep
 	var names, drops []string
 	for _, group := range p.Groups {
@@ -32,6 +34,17 @@ func checkRolesAndOwners(p *plan.Plan, target *util.ConnectionConfig) error {
 				names = append(names, path...)
 				if step.Type == diff.DiffTypeRole.String() && step.Operation == diff.DiffOperationDrop.String() {
 					drops = append(drops, path[0])
+				}
+			} else if step.Type == diff.DiffTypeGlobalDefaultPrivilege.String() {
+				path := diff.SplitPath(step.Path)
+				if len(path) != 4 || path[2] == "" || !slices.Contains(defaultCreators, path[0]) {
+					return fmt.Errorf("database default privilege %s is outside the configured [database] default_privileges", step.Path)
+				}
+				hasDefaults = true
+				steps = append(steps, checkedStep{Step: step, creator: path[0], grantee: path[2]})
+				names = append(names, path[0])
+				if path[2] != "PUBLIC" {
+					names = append(names, path[2])
 				}
 			} else if strings.HasSuffix(step.Type, ".owner") {
 				if owner, ok := postgres.NewOwner(step.SQL); ok {
@@ -72,18 +85,38 @@ func checkRolesAndOwners(p *plan.Plan, target *util.ConnectionConfig) error {
 	if err := checkOtherDatabaseDependencies(conn, drops); err != nil {
 		return err
 	}
-	if super {
+	if super && !hasDefaults {
 		return nil
 	}
 	if err := a.load(conn, names); err != nil {
 		return fmt.Errorf("check authority for role changes: %w", err)
 	}
 
-	// Check each batch of ownership transfers with precisely the grants in
-	// effect at that point. In particular a later revoke cannot remove
-	// authority from an earlier transfer, nor can a later grant enable it.
+	// Check ownership and defaults with the grants in effect at that point.
+	// A later revoke cannot remove authority from an earlier step, nor can
+	// a later grant enable it.
 	var changes []ownerChange
 	for _, step := range steps {
+		if step.Type == diff.DiffTypeGlobalDefaultPrivilege.String() {
+			if err := a.checkGlobalDefault(step.creator, step.grantee, super); err != nil {
+				return err
+			}
+			continue
+		}
+		if super {
+			// Even a superuser needs the creator and grantee to exist.
+			// Track their lifetimes without checking role permissions.
+			if step.Type == diff.DiffTypeRole.String() {
+				name := diff.SplitPath(step.Path)[0]
+				switch step.Operation {
+				case diff.DiffOperationCreate.String():
+					a.roles[name] = &ir.Role{Name: name}
+				case diff.DiffOperationDrop.String():
+					delete(a.roles, name)
+				}
+			}
+			continue
+		}
 		if kind, ok := strings.CutSuffix(step.Type, ".owner"); ok {
 			changes = append(changes, ownerChange{
 				kind: strings.ReplaceAll(kind, "_", " "), path: step.Path,
@@ -233,24 +266,36 @@ func (a *roleAuthority) membership(step plan.Step, role *ir.Role, member string,
 	if role.Superuser {
 		return fmt.Errorf("requires SUPERUSER")
 	}
-	if (a.pg16 || !a.createRole) && !a.has(role.Name, membershipAdmin) {
+	grantor := a.holder(role.Name, membershipAdmin)
+	if (a.pg16 || !a.createRole) && grantor == "" {
 		if a.pg16 {
 			return fmt.Errorf("requires ADMIN OPTION on %s directly or through an inherited role", ir.QuoteIdentifier(role.Name))
 		}
 		return fmt.Errorf("requires CREATEROLE or ADMIN OPTION on %s", ir.QuoteIdentifier(role.Name))
 	}
-	if grant {
-		inherit, set := postgres.MembershipAccess(step.SQL, a.roles[member].Inherit)
-		a.parents[member] = append(a.parents[member], ir.RoleMembership{Role: role.Name, Inherit: inherit, Set: set})
+	if named, explicit := postgres.MembershipGrantor(step.SQL); a.pg16 && explicit {
+		if !a.has(named, inheritedPrivileges) {
+			return fmt.Errorf("requires the privileges of grantor %s", ir.QuoteIdentifier(named))
+		}
+		grantor = named
+	}
+	matches := func(m ir.RoleMembership) bool {
+		return m.Role == role.Name && (!a.pg16 || m.Grantor == grantor)
+	}
+	if !grant {
+		a.parents[member] = slices.DeleteFunc(a.parents[member], matches)
 		return nil
 	}
-	grantor, explicit := postgres.MembershipGrantor(step.SQL)
-	if a.pg16 && explicit && !a.has(grantor, inheritedPrivileges) {
-		return fmt.Errorf("requires the privileges of grantor %s", ir.QuoteIdentifier(grantor))
+	// Repeating a grant from the same grantor keeps unspecified options.
+	// In particular, a plain GRANT after createrole_self_grant = 'set'
+	// does not turn on inheritance.
+	if i := slices.IndexFunc(a.parents[member], matches); i >= 0 {
+		m := &a.parents[member][i]
+		m.Inherit, m.Set = postgres.MembershipAccess(step.SQL, m.Inherit, m.Set)
+	} else {
+		inherit, set := postgres.MembershipAccess(step.SQL, a.roles[member].Inherit, true)
+		a.parents[member] = append(a.parents[member], ir.RoleMembership{Role: role.Name, Grantor: grantor, Inherit: inherit, Set: set})
 	}
-	a.parents[member] = slices.DeleteFunc(a.parents[member], func(m ir.RoleMembership) bool {
-		return m.Role == role.Name && (!explicit || m.Grantor == grantor)
-	})
 	return nil
 }
 
@@ -263,20 +308,28 @@ const (
 	setRole                                    // new owner
 )
 
-// ADMIN is needed on the final edge only. Even a non-inheriting final
-// grant can carry ADMIN. For a named grantor, inherit the whole path.
 func (a *roleAuthority) has(name string, need roleRequirement) bool {
+	return a.holder(name, need) != ""
+}
+
+// holder returns the role supplying the privilege, or "" if unreachable.
+// For ADMIN, the closest administrator supplies the default grantor. Only
+// the final edge needs ADMIN, and that edge need not be inheriting.
+func (a *roleAuthority) holder(name string, need roleRequirement) string {
 	admin := need == roleAdmin || need == membershipAdmin
 	inherit := need == inheritedPrivileges || (a.pg16 && need == membershipAdmin)
 	if name == diff.DatabaseOwnerRole && !admin {
 		// pg_database_owner has a single implicit member.
 		name = a.databaseOwner
 		if !a.pg16 && inherit && (a.roles[name] == nil || !a.roles[name].Inherit) {
-			return false
+			return ""
 		}
 	}
 	if a.user == name {
-		return !admin
+		if admin {
+			return ""
+		}
+		return name
 	}
 	seen := map[string]bool{a.user: true}
 	queue := []string{a.user}
@@ -288,7 +341,7 @@ func (a *roleAuthority) has(name string, need roleRequirement) bool {
 				continue
 			}
 			if m.Role == name && admin && m.Admin {
-				return true
+				return member
 			}
 			// In 15, INHERIT is a live attribute of the member. From 16
 			// onward it only supplies the default for a new grant.
@@ -300,11 +353,11 @@ func (a *roleAuthority) has(name string, need roleRequirement) bool {
 				continue
 			}
 			if m.Role == name && !admin {
-				return true
+				return name
 			}
 			seen[m.Role] = true
 			queue = append(queue, m.Role)
 		}
 	}
-	return false
+	return ""
 }
