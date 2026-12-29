@@ -320,7 +320,7 @@ jq -r '.groups[]?.steps[] | [.type, .operation, .path] | @tsv' plan.json
 | `role.membership` | `drop` | `app_runtime.old_login` | Revoke `app_runtime` from `old_login` |
 | `role` | `drop` | `legacy_reader` | Drop the role |
 
-Changing [membership options](/cli/roles#membership-options) produces a `role.membership` step with operation `alter`, including when PostgreSQL 15 uses `REVOKE ADMIN OPTION FOR`. If several grantors need changes, the additional steps have `continuation: true` and the summary counts the membership once.
+Changing [membership options](/cli/roles#membership-options) produces a `role.membership` step with operation `alter`, including when PostgreSQL 15 uses `REVOKE ADMIN OPTION FOR`. When a change both enables and disables options, pgschema enables access before schema work and disables options after dependent revokes. If either this ordering or multiple grantors require several steps, the additional steps have `continuation: true` and the summary counts the membership once.
 
 Use the [CI/CD example](#cicd-integration) to check these fields before deployment. Keep the complete JSON file for [`pgschema apply --plan plan.json`](/cli/apply#plan-mode-execute-pre-generated-plan).
 

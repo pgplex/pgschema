@@ -319,8 +319,9 @@ type Cluster struct {
 	Existing map[string]bool `json:"-"`
 	// SET ROLE can make CurrentUser differ from SessionUser. Neither is
 	// fingerprinted because another role may apply the plan.
-	CurrentUser string `json:"-"`
-	SessionUser string `json:"-"`
+	CurrentUser          string `json:"-"`
+	CurrentUserSuperuser bool   `json:"-"`
+	SessionUser          string `json:"-"`
 	// BootstrapSuperuser is the role the cluster was initialized with.
 	BootstrapSuperuser string `json:"-"`
 	// MultipleGrantors is true on PostgreSQL 16+, where each grantor
@@ -402,8 +403,11 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 
 	if err := i.db.QueryRowContext(ctx, `
 		SELECT current_user, session_user, COALESCE((SELECT rolname FROM pg_catalog.pg_roles WHERE oid = 10), ''),
-		       current_setting('max_identifier_length')::int, current_setting('server_version_num')::int >= 160000`,
-	).Scan(&cluster.CurrentUser, &cluster.SessionUser, &cluster.BootstrapSuperuser, &cluster.MaxNameLength, &cluster.MultipleGrantors); err != nil {
+		       current_setting('max_identifier_length')::int, current_setting('server_version_num')::int >= 160000,
+		       rolsuper
+		FROM pg_catalog.pg_roles WHERE rolname = current_user`,
+	).Scan(&cluster.CurrentUser, &cluster.SessionUser, &cluster.BootstrapSuperuser,
+		&cluster.MaxNameLength, &cluster.MultipleGrantors, &cluster.CurrentUserSuperuser); err != nil {
 		return fmt.Errorf("failed to read the connected role: %w", err)
 	}
 

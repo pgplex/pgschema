@@ -88,7 +88,7 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			return nil, nil, fmt.Errorf("membership of %s in %s: INHERIT and SET require PostgreSQL 16 or later", ir.QuoteIdentifier(pair.Member), ir.QuoteIdentifier(pair.Role))
 		}
 		if len(existing) == 0 {
-			grants = append(grants, createMembership(pair, want, current.MultipleGrantors))
+			grants = append(grants, createMembership(current, pair, want))
 			continue
 		}
 		if !explicit {
@@ -97,22 +97,18 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			}
 			continue
 		}
-		change, increases, err := alterMembership(current, pair, existing, want)
+		increase, reduction, err := alterMembership(current, pair, existing, want)
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(change.Statements) == 0 {
-			continue
+		if len(increase.Statements) > 0 {
+			grants = append(grants, increase)
 		}
-		if want.Admin != nil && !*want.Admin && slices.ContainsFunc(existing, func(m *ir.RoleMembership) bool { return m.Admin }) {
-			demotions[pair] = true
-		}
-		// Keep ADMIN until any grants that depend on it have been revoked,
-		// even if the same statement also enables SET or INHERIT.
-		if increases && !demotions[pair] {
-			grants = append(grants, change)
-		} else {
-			reductions = append(reductions, change)
+		if len(reduction.Statements) > 0 {
+			reductions = append(reductions, reduction)
+			if want.Admin != nil && !*want.Admin && slices.ContainsFunc(existing, func(m *ir.RoleMembership) bool { return m.Admin }) {
+				demotions[pair] = true
+			}
 		}
 	}
 

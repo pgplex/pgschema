@@ -129,7 +129,74 @@ members = ["options_login", {role = "options.admin", admin = false}]`)
 members = [{role = "options.admin", admin = false, set = true}]`)
 	remove := reload(t, db.plan(t, "public"))
 	require.Contains(t, sqlOf(remove), `REVOKE options_team FROM options_login GRANTED BY "options.admin";`)
-	require.True(t, strings.HasSuffix(strings.TrimSpace(sqlOf(remove)), `GRANT options_team TO "options.admin" WITH ADMIN FALSE, SET TRUE GRANTED BY `+db.User+";"))
+	require.True(t, strings.HasPrefix(strings.TrimSpace(sqlOf(remove)), `GRANT options_team TO "options.admin" WITH SET TRUE GRANTED BY `+db.User+";"))
+	require.True(t, strings.HasSuffix(strings.TrimSpace(sqlOf(remove)), `GRANT options_team TO "options.admin" WITH ADMIN FALSE GRANTED BY `+db.User+";"))
 	db.apply(t, "public", remove)
 	db.requireNoChanges(t, "public")
+}
+
+func TestMembershipOptionsNewRoleCreator(t *testing.T) {
+	db := newTargetDB(t)
+	version, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	db.Exec(t, `CREATE ROLE "creator.login" LOGIN CREATEROLE NOINHERIT PASSWORD 'pw';`)
+	deploy := db.as("creator.login", "pw")
+	writeFile(t, "schema.sql", "")
+	options := "admin = true"
+	if version >= 16 {
+		options += ", inherit = true, set = false"
+	}
+	writeFile(t, "pgschema.toml", `[cluster.roles.creator_team]
+members = [{role = "creator.login", `+options+`}]`)
+	saved := reload(t, deploy.plan(t, "public"))
+	if version >= 16 {
+		require.Contains(t, sqlOf(saved), `GRANT creator_team TO "creator.login" WITH INHERIT TRUE, SET FALSE GRANTED BY "creator.login";`)
+		// Applying as a different creator would leave the requested ADMIN
+		// missing. Reject the saved plan before creating the role.
+		require.ErrorContains(t, db.tryApply("public", saved), "requires ADMIN OPTION")
+		require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'creator_team'"))
+	} else {
+		require.Contains(t, sqlOf(saved), `GRANT creator_team TO "creator.login" WITH ADMIN OPTION;`)
+	}
+	deploy.apply(t, "public", saved)
+	deploy.requireNoChanges(t, "public")
+	if version >= 16 {
+		require.Equal(t, 1, db.Count(t, `SELECT count(*) FROM pg_auth_members
+			WHERE roleid='creator_team'::regrole AND member='"creator.login"'::regrole
+			AND grantor=10 AND admin_option AND NOT inherit_option AND NOT set_option`))
+	}
+}
+
+func TestMembershipOptionsBeforeDefaults(t *testing.T) {
+	db := newTargetDB(t)
+	version, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	if version < 16 {
+		t.Skip("membership inheritance requires PostgreSQL 16")
+	}
+	db.Exec(t, `CREATE ROLE mixed_team;
+CREATE ROLE mixed_issuer;
+CREATE ROLE mixed_deploy LOGIN PASSWORD 'pw';
+CREATE ROLE mixed_old;
+GRANT mixed_team TO mixed_issuer WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+GRANT mixed_issuer TO mixed_deploy WITH INHERIT TRUE;
+GRANT mixed_team TO mixed_deploy WITH ADMIN TRUE, INHERIT FALSE, SET FALSE GRANTED BY mixed_issuer;
+GRANT mixed_team TO mixed_old GRANTED BY mixed_deploy;`)
+	writeFile(t, "pgschema.toml", `[cluster.roles.mixed_team]
+members = [{role = "mixed_deploy", admin = false, inherit = true}]
+[database]
+default_privileges = ["mixed_team"]`)
+	writeFile(t, "schema.sql", "ALTER DEFAULT PRIVILEGES FOR ROLE mixed_team REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;")
+	deploy := db.as("mixed_deploy", "pw")
+	saved := reload(t, deploy.plan(t, "public"))
+	require.Len(t, saved.Groups, 1)
+	steps := saved.Groups[0].Steps
+	require.Len(t, steps, 4)
+	require.Equal(t, "GRANT mixed_team TO mixed_deploy WITH INHERIT TRUE GRANTED BY mixed_issuer;", steps[0].SQL)
+	require.Contains(t, steps[1].SQL, "ALTER DEFAULT PRIVILEGES")
+	require.Equal(t, "REVOKE mixed_team FROM mixed_old GRANTED BY mixed_deploy;", steps[2].SQL)
+	require.Equal(t, "GRANT mixed_team TO mixed_deploy WITH ADMIN FALSE GRANTED BY mixed_issuer;", steps[3].SQL)
+	require.True(t, steps[3].Continuation)
+	deploy.apply(t, "public", saved)
+	deploy.requireNoChanges(t, "public")
 }
