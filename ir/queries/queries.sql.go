@@ -4258,6 +4258,7 @@ WITH objects_with_acl AS (
                      ELSE pg_get_function_identity_arguments(p.oid) END
         END || ')' AS object_name,
         CASE WHEN p.prokind = 'a' THEN 'AGGREGATE' ELSE 'FUNCTION' END AS object_type,
+        p.proowner AS owner_oid,
         p.proacl AS acl
     FROM pg_proc p
     JOIN pg_namespace n ON p.pronamespace = n.oid
@@ -4289,6 +4290,7 @@ WITH objects_with_acl AS (
             CASE WHEN set_config('search_path', quote_ident(n.nspname), true) IS NOT NULL THEN p.oid END
         ) || ')' AS object_name,
         'PROCEDURE' AS object_type,
+        p.proowner AS owner_oid,
         p.proacl AS acl
     FROM pg_proc p
     JOIN pg_namespace n ON p.pronamespace = n.oid
@@ -4318,6 +4320,7 @@ WITH objects_with_acl AS (
     SELECT
         t.typname::text AS object_name,
         'TYPE' AS object_type,
+        t.typowner AS owner_oid,
         t.typacl AS acl
     FROM pg_type t
     JOIN pg_namespace n ON t.typnamespace = n.oid
@@ -4346,6 +4349,7 @@ public_grants AS (
     SELECT
         object_name,
         object_type,
+        owner_oid,
         EXISTS (
             SELECT 1
             FROM unnest(acl) AS acl_entry
@@ -4354,7 +4358,7 @@ public_grants AS (
         acl IS NOT NULL AS has_explicit_acl
     FROM objects_with_acl
 )
-SELECT object_name, object_type
+SELECT object_name, object_type, pg_catalog.pg_get_userbyid(owner_oid)::text AS owner
 FROM public_grants
 WHERE has_explicit_acl = true AND has_public_grant = false
 ORDER BY object_type, object_name
@@ -4363,6 +4367,7 @@ ORDER BY object_type, object_name
 type GetRevokedDefaultPrivilegesForSchemaRow struct {
 	ObjectName sql.NullString `db:"object_name" json:"object_name"`
 	ObjectType sql.NullString `db:"object_type" json:"object_type"`
+	Owner      sql.NullString `db:"owner" json:"owner"`
 }
 
 // GetRevokedDefaultPrivilegesForSchema finds objects where default PUBLIC grants have been explicitly revoked
@@ -4375,7 +4380,7 @@ func (q *Queries) GetRevokedDefaultPrivilegesForSchema(ctx context.Context, doll
 	var items []GetRevokedDefaultPrivilegesForSchemaRow
 	for rows.Next() {
 		var i GetRevokedDefaultPrivilegesForSchemaRow
-		if err := rows.Scan(&i.ObjectName, &i.ObjectType); err != nil {
+		if err := rows.Scan(&i.ObjectName, &i.ObjectType, &i.Owner); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

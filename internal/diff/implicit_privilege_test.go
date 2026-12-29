@@ -9,7 +9,7 @@ import (
 )
 
 func TestGlobalDefaultsAndObjectPrivileges(t *testing.T) {
-	defaults := &ir.Database{DefaultPrivileges: &ir.GlobalDefaults{}}
+	defaults := &ir.Database{DefaultPrivileges: &ir.GlobalDefaults{Creators: map[string]bool{"creator": true}}}
 	defaults.DefaultPrivileges.SetChanges(map[ir.GlobalDefaultKey]ir.DefaultAccess{
 		{Creator: "creator", ObjectType: "TABLES", Grantee: "reader", Privilege: "SELECT"}: ir.DefaultGrant,
 		{Creator: "creator", ObjectType: "FUNCTIONS", Privilege: "EXECUTE"}:                ir.DefaultNone,

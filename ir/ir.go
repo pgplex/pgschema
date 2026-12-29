@@ -775,6 +775,7 @@ func (p *Privilege) GetObjectName() string {
 // RevokedDefaultPrivilege represents an explicit revoke of a default PUBLIC privilege
 // This is used to track when default PUBLIC grants (e.g., EXECUTE on functions) are revoked
 type RevokedDefaultPrivilege struct {
+	Owner      string              `json:"owner,omitempty"`
 	ObjectType PrivilegeObjectType `json:"object_type"`
 	ObjectName string              `json:"object_name"` // function signature or type name
 	Privileges []string            `json:"privileges"`  // [EXECUTE] or [USAGE]

@@ -35,8 +35,11 @@ func globalObjectPrivileges(current, desired *ir.Database, schema *ir.Schema) im
 			continue
 		}
 		owner := c.Creator
-		if c.Access == ir.DefaultNone {
-			owner = "" // Never reopen PUBLIC access after an ownership change.
+		// A declared PUBLIC restriction also covers ownership changes.
+		// An observed default alone must not mask an unrelated owner's ACL.
+		_, managed := desired.DefaultPrivileges.Creators[c.Creator]
+		if c.Access == ir.DefaultNone && managed {
+			owner = ""
 		}
 		key := implicitPrivilege{owner, c.ObjectType, c.GranteeName(), c.Privilege, c.Access}
 		implicit[key] = true
@@ -108,7 +111,15 @@ func (implicit implicitPrivileges) excludeGrants(old map[string]*ir.Privilege, d
 }
 
 func (implicit implicitPrivileges) revokesPublic(r *ir.RevokedDefaultPrivilege) bool {
-	return len(r.Privileges) == 1 && implicit[implicitPrivilege{"", defaultObjectKind(r.ObjectType), "PUBLIC", r.Privileges[0], ir.DefaultNone}]
+	if len(r.Privileges) != 1 {
+		return false
+	}
+	key := implicitPrivilege{r.Owner, defaultObjectKind(r.ObjectType), "PUBLIC", r.Privileges[0], ir.DefaultNone}
+	if implicit[key] {
+		return true
+	}
+	key.owner = ""
+	return implicit[key]
 }
 
 // An explicit exception has to take effect even when its object is created
@@ -193,6 +204,7 @@ func (d *ddlDiff) globalExceptions(database *ir.Database, desired map[string][]*
 				object := string(p.ObjectType) + ":" + p.ObjectName
 				if newPublic[object] == nil && (isNew || oldPublic[object] != nil) {
 					d.addedPrivileges = append(d.addedPrivileges, p)
+					delete(oldPublic, object) // Already restored by this explicit GRANT.
 				}
 				continue
 			}
