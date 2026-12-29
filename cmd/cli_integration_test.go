@@ -89,4 +89,16 @@ func TestDumpSingleFileOutput(t *testing.T) {
 	stdout, err = db.cli(t, "dump")
 	require.NoError(t, err)
 	requireDump(stdout)
+
+	// Managed rows go to the same destination as the schema.
+	db.Exec(t, "CREATE TABLE country (id int PRIMARY KEY); INSERT INTO country VALUES (1)")
+	writeFile(t, "pgschema.toml", "[data]\ntables = ['country']\n")
+	stdout, err = db.cli(t, "dump")
+	require.NoError(t, err)
+	require.Contains(t, stdout, "INSERT INTO country (id) VALUES\n    (1);")
+	_, err = db.cli(t, "dump", "--file", "schema.sql")
+	require.NoError(t, err)
+	written, err = os.ReadFile("schema.sql")
+	require.NoError(t, err)
+	require.Equal(t, stdout, string(written))
 }

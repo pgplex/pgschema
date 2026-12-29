@@ -152,27 +152,7 @@ func TestLoadConfig_Empty(t *testing.T) {
 	}
 }
 
-// enableData accepts [data] for one test, as LoadConfig will once dump can
-// write the rows.
-func enableData(t *testing.T) {
-	t.Helper()
-	DataEnabled = true
-	t.Cleanup(func() { DataEnabled = false })
-}
-
-// Any [data] table is refused, so that no command leaves out rows the user
-// listed.
-func TestLoadConfig_DataNotSupportedYet(t *testing.T) {
-	for _, content := range []string{"[data]\n", "[data]\ntables = ['country']\n", "[data]\ntabels = ['country']\n", "[Data]\ntables = ['country']\n"} {
-		path := writeConfig(t, content)
-		if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "[data] in "+path+" is not supported yet") {
-			t.Errorf("LoadConfig(%q) error = %v, want [data] to be refused", content, err)
-		}
-	}
-}
-
 func TestLoadConfig_Data(t *testing.T) {
-	enableData(t)
 	path := writeConfig(t, `[data]
 tables = ["country", "tax_rate", "feature_flag", "ref_*"]
 ignore_columns = ["updated_at", "feature_flag.enabled"]
@@ -216,7 +196,6 @@ func TestLoadConfig_NoData(t *testing.T) {
 // The syntax of [data] entries is checked when the file is loaded, so a bad
 // entry stops the command instead of silently matching nothing.
 func TestLoadConfig_InvalidData(t *testing.T) {
-	enableData(t)
 	path := writeConfig(t, "[data]\ntables = [\"country\"]\nignore_columns = [\"a.b.c\"]\n")
 
 	config, err := LoadConfig(path)
@@ -237,7 +216,6 @@ func TestLoadConfig_InvalidData(t *testing.T) {
 // It is a contradiction in the file itself, so it is found when the file is
 // loaded, whatever tables a database has.
 func TestLoadConfig_DataTableIgnored(t *testing.T) {
-	enableData(t)
 	rejected := map[string]string{
 		"ignored by name":    "[data]\ntables = ['country']\n\n[ignore]\ntables = ['country']\n",
 		"ignored by pattern": "[data]\ntables = ['ref_*', 'country']\n\n[ignore]\ntables = ['count*']\n",
@@ -301,7 +279,6 @@ tables = ["temp_*"  # Missing closing brackets
 }
 
 func TestLoadConfig_UnknownKeys(t *testing.T) {
-	enableData(t)
 	tests := []struct {
 		name    string
 		content string

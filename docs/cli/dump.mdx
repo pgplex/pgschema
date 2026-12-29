@@ -182,6 +182,10 @@ pgschema apply --host staging-host --db myapp --user postgres --file current.sql
 
 You can exclude specific database objects from dumps using the `[ignore]` table of `pgschema.toml`. See [Ignore](/cli/ignore) for complete documentation.
 
+## Managed Rows
+
+Rows of the tables listed under `[data]` in `pgschema.toml` are written as `INSERT` statements after the schema objects. With `--multi-file` each table gets its own file in `data/`. Without `[data]` the dump holds no rows. See [Config Data](/workflow/config-data).
+
 ## Examples
 
 ### Schema Dump

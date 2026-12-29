@@ -226,7 +226,7 @@ func orderRowOperations(diffs []*tableDataDiff) ([]*rowOperation, error) {
 	}
 
 	var inserts, updates, deletes []*rowOperation
-	ordered := topologicallySortTables(tables)
+	ordered := TopologicallySortTables(tables)
 	for _, table := range ordered {
 		d := byTable[ir.TableRef{Schema: table.Schema, Name: table.Name}]
 		inserts = append(inserts, d.Inserts...)

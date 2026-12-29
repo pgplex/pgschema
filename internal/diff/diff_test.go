@@ -21,8 +21,6 @@ func TestMain(m *testing.M) {
 	sharedTestPostgres = testutil.SetupPostgres(nil)
 	defer sharedTestPostgres.Stop()
 
-	util.DataEnabled = true
-
 	m.Run()
 }
 

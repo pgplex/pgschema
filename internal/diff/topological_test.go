@@ -17,7 +17,7 @@ func TestTopologicallySortTablesHandlesCycles(t *testing.T) {
 		newTestTable("z", "y"), // depends on the cycle
 	}
 
-	sorted := topologicallySortTables(tables)
+	sorted := TopologicallySortTables(tables)
 	if len(sorted) != len(tables) {
 		t.Fatalf("expected %d tables, got %d", len(tables), len(sorted))
 	}

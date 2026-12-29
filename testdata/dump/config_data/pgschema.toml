@@ -1,0 +1,3 @@
+[data]
+tables = ["city", "country", "tax_rate", "empty_table"]
+ignore_columns = ["tax_rate.updated_at"]
