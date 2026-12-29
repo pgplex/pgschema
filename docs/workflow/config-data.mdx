@@ -33,7 +33,7 @@ The schema files hold **all** the rows of a listed table. A row in the database 
         ('XX', 'Neutral Zone', false);
     ```
 
-    With `--multi-file`, each table's rows go to a file in `data/`.
+    With `--multi-file`, each table's rows go to a file in `data/`. `main.sql` includes it with a `\i` line; add one yourself when you create a data file by hand.
   </Step>
 
   <Step title="Edit">
@@ -136,6 +136,8 @@ Some row changes are refused:
 - **Dropping a listed table.** Exclude it with `!` first.
 - **Changing the primary key** of a listed table, or its type. Make that change with the table left out of `[data]`.
 - **Triggering a foreign key action.** A delete or update that would set off `ON DELETE CASCADE`, `SET NULL` or the like changes rows that the plan does not show, so it is refused, whether or not referencing rows exist.
+
+A listed table that has no rows in the schema files, and none in the database, is not refused. `plan` prints a warning, because the usual cause is a data file that is not included.
 
 Use the same `pgschema.toml` for `plan` and `apply`. A plan with row changes does not pass the fingerprint check if `apply` runs without its `[data]` table.
 

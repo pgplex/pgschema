@@ -76,6 +76,24 @@ func warnUnmanagedRows(ctx context.Context, w io.Writer, planDB *util.Connection
 	return nil
 }
 
+// warnListedTablesWithoutRows names the listed tables that the schema files
+// give no rows, which is easy to do by leaving out the file that holds them. It
+// runs after validateDataState, which refuses to empty a table: the table is
+// new or empty in the database, and nothing is lost.
+func warnListedTablesWithoutRows(w io.Writer, desired *ir.IR, schema string) {
+	desiredSchema, ok := desired.GetSchema(schema)
+	if !ok {
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(desiredSchema.Tables)) {
+		table := desiredSchema.Tables[name]
+		if table.IsExternal || !table.DataManaged || len(table.Rows) > 0 {
+			continue
+		}
+		fmt.Fprintf(w, "Warning: table %q is listed under [data], but the schema files have no rows for it\n  If it should have rows, check that the schema files include its INSERT statements (with several files, the \\i line of the file that holds them)\n", name)
+	}
+}
+
 // Check before renaming the temporary schema in the IR. Its generated name in
 // a value can come from rewriting a dollar-quoted literal, current_schema(),
 // or a default or trigger evaluated in the plan database.
