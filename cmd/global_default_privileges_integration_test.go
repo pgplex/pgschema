@@ -251,3 +251,63 @@ REVOKE SELECT ON restricted_item FROM selected_reader;
 	require.Zero(t, db.Count(t, "SELECT has_table_privilege('selected_reader','restricted_item','SELECT')::int"))
 	db.requireNoChanges(t, "public")
 }
+
+func TestGlobalDefaultPrivilegesAfterOwnerTransfer(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE transfer_reader; CREATE ROLE transfer_owner")
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["`+db.User+`"]
+[schema]
+owner = "transfer_owner"`)
+	sql := `
+CREATE TABLE transfer_item (id integer);
+ALTER DEFAULT PRIVILEGES FOR ROLE ` + db.User + ` GRANT SELECT ON TABLES TO transfer_reader;`
+	writeFile(t, "schema.sql", sql)
+	db.apply(t, "public", reload(t, db.plan(t, "public")))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_tables WHERE tablename='transfer_item' AND tableowner='transfer_owner'"))
+	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('transfer_reader','transfer_item','SELECT')::int"))
+	db.requireNoChanges(t, "public")
+	// The explicit revoke must still win after ownership changes.
+	writeFile(t, "schema.sql", sql+"\nREVOKE SELECT ON transfer_item FROM transfer_reader;")
+	db.apply(t, "public", db.plan(t, "public"))
+	require.Zero(t, db.Count(t, "SELECT has_table_privilege('transfer_reader','transfer_item','SELECT')::int"))
+	db.requireNoChanges(t, "public")
+}
+
+func TestGlobalDefaultPrivilegesAdoptOptionRevoke(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE option_reader; CREATE TABLE existing_item (id integer); GRANT SELECT ON existing_item TO option_reader WITH GRANT OPTION")
+	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = [\""+db.User+"\"]")
+	writeFile(t, "schema.sql", `
+ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` GRANT SELECT ON TABLES TO option_reader WITH GRANT OPTION;
+CREATE TABLE existing_item (id integer);
+REVOKE GRANT OPTION FOR SELECT ON existing_item FROM option_reader;
+`)
+	db.apply(t, "public", db.plan(t, "public"))
+	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('option_reader','existing_item','SELECT')::int"))
+	require.Zero(t, db.Count(t, "SELECT has_table_privilege('option_reader','existing_item','SELECT WITH GRANT OPTION')::int"))
+	db.requireNoChanges(t, "public")
+}
+
+// Check the interpretation of database-wide SQL against PostgreSQL itself.
+// Execute the original input only in this isolated test database, then plan
+// the same declarations against its catalogs, without applying a generated plan.
+func TestGlobalDefaultsMatchPostgres(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE parity_creator; CREATE ROLE parity_reader; CREATE ROLE parity_writer")
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["parity_creator"]`)
+	sql := `
+ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator GRANT ALL ON TABLES TO parity_reader, parity_writer WITH GRANT OPTION;
+ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator REVOKE GRANT OPTION FOR SELECT ON TABLES FROM parity_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator REVOKE UPDATE, DELETE ON TABLES FROM parity_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator GRANT USAGE ON SEQUENCES TO parity_writer;
+ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator REVOKE EXECUTE ON ROUTINES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator GRANT EXECUTE ON FUNCTIONS TO parity_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator REVOKE ALL ON TYPES FROM PUBLIC, parity_creator;
+ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator GRANT CREATE ON SCHEMAS TO parity_writer;
+`
+	db.Exec(t, sql)
+	writeFile(t, "schema.sql", sql)
+	db.requireNoChanges(t, "public")
+}

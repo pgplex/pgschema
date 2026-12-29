@@ -57,7 +57,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 ```
 
-When `app_owner` creates a table in any schema, `app_reader` gets `SELECT`. New functions created by `app_owner` no longer grant `EXECUTE` to everyone. [PostgreSQL uses the current role at creation time](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html). Transferring ownership later does not trigger those defaults.
+When `app_owner` creates a table in any schema, `app_reader` gets `SELECT`. New functions created by `app_owner` no longer grant `EXECUTE` to everyone. [PostgreSQL uses the current role at creation time](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html). Transferring ownership later preserves grants made at creation. PostgreSQL does not record the original creator separately. When you set `[schema] owner`, pgschema preserves grants on objects owned by that role if they match an unchanged managed default. Use an explicit object-level `REVOKE` to remove one.
 
 Each listed role must exist or be created in the same plan under [`[cluster.roles]`](/cli/roles). Listing a creator does not manage its attributes or memberships. The [database owner](/cli/owner#the-database-owner) is configured independently.
 

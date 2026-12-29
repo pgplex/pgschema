@@ -136,15 +136,15 @@ PGAPPNAME=pgschema
 
 ### Key Architecture Patterns
 
-**Schema Representation**: Uses an Intermediate Representation (IR) to normalize schema objects from database introspection. Both desired state (from user SQL files) and current state (from target database) are extracted by inspecting PostgreSQL databases.
+**Schema Representation**: Uses an Intermediate Representation (IR) to normalize schema objects from database introspection. For schema objects, inspection of the plan and target databases supplies the desired and current state respectively.
 
-**Embedded Postgres for Desired State**: The `plan` command spins up a temporary embedded PostgreSQL instance (by default) or connects to an external database (if `--plan-host` is provided), applies the user's SQL files to it, then inspects that database to get the desired state IR. This ensures both desired and current states come from the same source (database inspection), eliminating parser/inspector format differences. External database support is useful for environments where embedded postgres has limitations (e.g., ARM architectures, containerized environments).
+**Embedded Postgres for Desired State**: The `plan` command spins up a temporary embedded PostgreSQL instance (by default) or connects to an external database (if `--plan-host` is provided), applies the schema-scoped SQL to it, then inspects that database to get the desired state IR. This ensures both desired and current states come from the same source (database inspection), eliminating parser/inspector format differences. External database support is useful for environments where embedded postgres has limitations (e.g., ARM architectures, containerized environments).
 
 **Migration Planning**: The `diff` package compares IR representations to generate a sequence of migration steps with proper dependency ordering (topological sort).
 
 **Database Integration**: Uses `pgx/v5` for database connections and `embedded-postgres` (v1.34.0) for both the plan command (temporary instances) and integration testing (no Docker required).
 
-**Inspector-Only Approach**: Both desired state (from user SQL files) and current state (from target database) are obtained through database inspection. The plan command spins up an embedded PostgreSQL instance, applies user SQL files, then inspects it to get the desired state IR. This eliminates the need for SQL parsing and ensures consistency.
+**Inspection boundary**: Use PostgreSQL inspection for schema objects. A temporary schema cannot isolate cluster roles, database ownership or database-wide default privileges. Compare these with the target catalogs directly. Executing their declarations on a shared planning host could change privileges outside the temporary schema (#627).
 
 **External Database for Plan Generation**: As an alternative to embedded postgres, users can provide an external PostgreSQL database using `--plan-host` flags or `PGSCHEMA_PLAN_*` environment variables. The external database approach:
 
@@ -163,7 +163,7 @@ PGAPPNAME=pgschema
 4. Add test cases in `testdata/diff/create_[object_type]/` (see **Run Tests** skill)
 5. Validate with live database (see **Validate with Database** skill)
 
-Note: Parser logic is no longer needed - both desired and current states come from database inspection.
+Use inspection for new schema-level objects. Keep the separate handling of database-wide defaults limited to statements that cannot safely run in the temporary schema.
 
 ### Debugging Schema Extraction
 
@@ -247,6 +247,11 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `Config.InspectTarget` reads the database's name and owner into `IR.Database` only when the key is set, and both then join the fingerprint: `ALTER DATABASE` works from a session in any database, so a saved plan must be refused on another one
 - `internal/diff/database.go` (`GenerateDatabaseMigration`) emits `ALTER DATABASE ... OWNER TO` after the role steps and before the schema's
 - A `public` schema owned by `pg_database_owner` follows the database, so `cmd/plan/plan.go` sets `Schema.DatabaseOwner` to the configured owner before the schema diff compares it
+
+**Database-wide defaults (`[database] default_privileges`)**:
+
+- `splitPlanStatements` removes global statements before loading either plan provider. `ParseGlobalDefault` accepts the bounded SQL form with an explicit creator. `GlobalDefaults.Desired` evaluates it from PostgreSQL's built-in ACLs. The target inspector reads `pg_default_acl` with namespace zero. `TestGlobalDefaultsMatchPostgres` compares the interpretation against native execution in a test database.
+- Object-level grants still come from inspection. `MarkDefaultExceptions` lets PostgreSQL resolve individual objects and overloads that would otherwise show no ACL change under the plan database's built-in defaults. `Collect` converts the temporary marker ACLs into exceptions before the diff.
 
 **Roles (`[cluster]`)**:
 

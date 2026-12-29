@@ -16,7 +16,7 @@ type implicitPrivilege struct {
 
 type implicitPrivileges map[implicitPrivilege]bool
 
-func globalObjectPrivileges(current, desired *ir.Database) implicitPrivileges {
+func globalObjectPrivileges(current, desired *ir.Database, schema *ir.Schema) implicitPrivileges {
 	if desired == nil || desired.DefaultPrivileges == nil {
 		return nil
 	}
@@ -38,7 +38,15 @@ func globalObjectPrivileges(current, desired *ir.Database) implicitPrivileges {
 		if c.Access == ir.DefaultNone {
 			owner = "" // Never reopen PUBLIC access after an ownership change.
 		}
-		implicit[implicitPrivilege{owner, c.ObjectType, c.GranteeName(), c.Privilege, c.Access}] = true
+		key := implicitPrivilege{owner, c.ObjectType, c.GranteeName(), c.Privilege, c.Access}
+		implicit[key] = true
+		// A managed transfer follows CREATE. PostgreSQL preserves the
+		// creator's grants but records only the new owner. Limit this
+		// fallback to that configured owner and an unchanged default.
+		if owner != "" && schema != nil && schema.Owner != "" {
+			key.owner = schema.Owner
+			implicit[key] = true
+		}
 	}
 	return implicit
 }
@@ -57,7 +65,10 @@ func defaultObjectKind(kind ir.PrivilegeObjectType) string {
 // but still compare every privilege the schema explicitly grants, including
 // changes of grant option. A single ACL can contain both kinds of grants.
 func (implicit implicitPrivileges) excludeGrants(old map[string]*ir.Privilege, desired map[string][]*ir.Privilege, database *ir.Database, diff *ddlDiff) {
-	if len(implicit) == 0 {
+	// An explicit REVOKE GRANT OPTION FOR can apply to an existing
+	// grant even on the first plan that introduces a global default.
+	if database == nil || database.DefaultPrivileges == nil ||
+		(len(implicit) == 0 && len(database.DefaultPrivileges.Exceptions) == 0) {
 		return
 	}
 	for key, p := range old {

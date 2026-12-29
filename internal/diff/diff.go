@@ -1835,7 +1835,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		key := p.GetObjectKey()
 		newPrivsByObjectKey[key] = append(newPrivsByObjectKey[key], p)
 	}
-	implicit := globalObjectPrivileges(oldIR.Database, newIR.Database)
+	implicit := globalObjectPrivileges(oldIR.Database, newIR.Database, newIR.Schemas[targetSchema])
 	implicit.excludeGrants(oldPrivs, newPrivsByObjectKey, newIR.Database, diff)
 	for _, p := range oldPrivs {
 		key := p.GetObjectKey()
