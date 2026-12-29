@@ -91,7 +91,7 @@ func init() {
 	// Apply behavior flags
 	ApplyCmd.Flags().BoolVar(&applyAutoApprove, "auto-approve", false, "Apply changes without prompting for approval")
 	ApplyCmd.Flags().BoolVar(&applyNoColor, "no-color", false, "Disable colored output")
-	ApplyCmd.Flags().StringVar(&applyLockTimeout, "lock-timeout", "", "Maximum time to wait for database locks (e.g., 30s, 5m, 1h). When set, a group of statements that fails to acquire a lock is automatically retried with exponential backoff (not applied to CREATE INDEX CONCURRENTLY)")
+	ApplyCmd.Flags().StringVar(&applyLockTimeout, "lock-timeout", "", "Maximum time to wait for database locks (e.g., 30s, 5m, 1h). When set, a group of statements that fails to acquire a lock is automatically retried with exponential backoff (not applied to non-transactional steps)")
 	ApplyCmd.Flags().StringVar(&applyApplicationName, "application-name", "pgschema", "Application name for database connection (visible in pg_stat_activity) (env: PGAPPNAME)")
 
 	// Plan database connection flags (optional - for using external database instead of embedded postgres when using --file)
@@ -544,6 +544,12 @@ func fingerprintRowsNote(migrationPlan *plan.Plan, data *ir.DataConfig) string {
 // The planner isolates directives and puts all row steps in one group.
 // ValidateDataGuards checks these properties before the first group runs.
 func executeGroup(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, guards []plan.DataGuard, groupNum int, quiet bool, retry lockRetryConfig) error {
+	// A non-transactional statement can leave partial state, such as an invalid
+	// index that IF NOT EXISTS would silently skip on a second attempt.
+	if retry.MaxRetries > 0 && !canRetryGroup(group) {
+		retry = lockRetryConfig{}
+	}
+
 	for i, step := range group.Steps {
 		if step.Row != nil {
 			if !quiet {
@@ -584,20 +590,7 @@ func executeGroupConcatenated(ctx context.Context, conn *sql.Conn, group plan.Ex
 		fmt.Printf("  Executing %d statements in implicit transaction\n", len(sqlStatements))
 	}
 
-	// Execute all statements in a single call (implicit transaction). Since the
-	// statements run as one implicit transaction, either all of them apply or
-	// none do, so it is safe to retry the whole batch on a lock timeout - unless
-	// the batch contains a CONCURRENTLY statement (e.g. CREATE INDEX CONCURRENTLY).
-	// Such statements build in multiple internal sub-transactions and can leave
-	// partial catalog state (e.g. an invalid index) behind on failure; retrying
-	// the same "IF NOT EXISTS" statement could silently skip over that partial
-	// state instead of surfacing the failure, so those are never retried.
-	effectiveRetry := retry
-	if containsConcurrentStatement(sqlStatements) {
-		effectiveRetry = lockRetryConfig{}
-	}
-
-	err := withLockTimeoutRetry(ctx, effectiveRetry, quiet, func() error {
+	err := withLockTimeoutRetry(ctx, retry, quiet, func() error {
 		_, err := util.ExecContextWithLogging(ctx, conn, concatenatedSQL, fmt.Sprintf("execute %d statements in group %d", len(sqlStatements), groupNum))
 		return err
 	})
@@ -670,16 +663,19 @@ func withLockTimeoutRetry(ctx context.Context, retry lockRetryConfig, quiet bool
 	}
 }
 
-// containsConcurrentStatement reports whether any statement uses CONCURRENTLY
-// (e.g. CREATE INDEX CONCURRENTLY), which builds across multiple internal
-// sub-transactions and is not safe to blindly retry as a whole on failure.
-func containsConcurrentStatement(statements []string) bool {
-	for _, stmt := range statements {
-		if strings.Contains(strings.ToUpper(stmt), "CONCURRENTLY") {
-			return true
+func canRetryGroup(group plan.ExecutionGroup) bool {
+	for _, step := range group.Steps {
+		if step.NonTransactional {
+			return false
+		}
+		// Older saved plans omit the flag. Match only the two forms emitted
+		// by the concurrent index rewrite, never identifiers or literals.
+		if strings.HasPrefix(step.SQL, "CREATE INDEX CONCURRENTLY ") ||
+			strings.HasPrefix(step.SQL, "CREATE UNIQUE INDEX CONCURRENTLY ") {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // isLockNotAvailableError reports whether err is a PostgreSQL error raised

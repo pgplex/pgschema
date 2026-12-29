@@ -15,6 +15,27 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func TestCanRetryGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		step plan.Step
+		want bool
+	}{
+		{"marked without keyword", plan.Step{SQL: "VACUUM items;", NonTransactional: true}, false},
+		{"legacy concurrent index", plan.Step{SQL: "CREATE INDEX CONCURRENTLY idx ON items (id);"}, false},
+		{"legacy concurrent unique index", plan.Step{SQL: "CREATE UNIQUE INDEX CONCURRENTLY idx ON items (id);"}, false},
+		{"identifier", plan.Step{SQL: "ALTER TABLE items ADD COLUMN concurrently_updated boolean;"}, true},
+		{"literal", plan.Step{SQL: "COMMENT ON TABLE items IS 'CREATE INDEX CONCURRENTLY';"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			group := plan.ExecutionGroup{Steps: []plan.Step{{SQL: "SELECT 1;"}, tc.step}}
+			if got := canRetryGroup(group); got != tc.want {
+				t.Errorf("canRetryGroup() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestApplyCommand(t *testing.T) {
 	// Test that the command is properly configured
 	if ApplyCmd.Use != "apply" {
