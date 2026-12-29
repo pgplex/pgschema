@@ -38,10 +38,14 @@ func MarkDefaultExceptions(sql, schema string, defaults *ir.GlobalDefaults, igno
 		}
 		end := len(t) - len(grantees) - 1
 		start := 1
-		option := ""
+		// PostgreSQL combines repeated grants to the same marker, keeping
+		// the stronger one. A full revoke must win over an option-only
+		// revoke regardless of statement order, so give it the stronger
+		// marker and decode the flag in Collect.
+		option := " WITH GRANT OPTION"
 		if t[0].isKeyword("revoke") && t[1].isKeyword("grant") {
-			start = 4                     // GRANT OPTION FOR
-			option = " WITH GRANT OPTION" // distinguish an option-only exception
+			start = 4 // GRANT OPTION FOR
+			option = ""
 		}
 		if start >= end {
 			continue
@@ -159,6 +163,7 @@ func (markers DefaultExceptions) Collect(schema *ir.Schema, defaults *ir.GlobalD
 		name, ok := markers[p.Grantee]
 		if ok {
 			p.Grantee = name
+			p.WithGrantOption = !p.WithGrantOption // true for option-only revokes
 			defaults.Exceptions = append(defaults.Exceptions, p)
 		}
 		return ok

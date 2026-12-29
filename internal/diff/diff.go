@@ -452,6 +452,7 @@ type ddlDiff struct {
 	addedPrivileges                 []*ir.Privilege
 	droppedPrivileges               []*ir.Privilege
 	modifiedPrivileges              []*privilegeDiff
+	revokesAfterRecreation          []*ir.Privilege
 	revokedDefaultGrantsOnNewTables []*ir.Privilege // Privileges to revoke on newly created tables (issue #253)
 	addedRevokedDefaultPrivs        []*ir.RevokedDefaultPrivilege
 	droppedRevokedDefaultPrivs      []*ir.RevokedDefaultPrivilege
@@ -1785,6 +1786,22 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			recreatedProcedurePrivileges[pd.Old.Schema+"."+procedurePrivilegeObjectName(pd.Old)] = true
 		}
 	}
+	// A DROP followed by CREATE loses the object's old ACL and fires the
+	// creator's defaults again. Use the same test for both sides of the diff.
+	recreated := func(schema string, kind ir.PrivilegeObjectType, name string) bool {
+		key := schema + "." + name
+		switch kind {
+		case ir.PrivilegeObjectTypeTable, ir.PrivilegeObjectTypeView:
+			return recreatedViewKeys[key]
+		case ir.PrivilegeObjectTypeFunction:
+			return pinnedFunctionPrivileges[key] || recreatedFunctionPrivileges[key]
+		case ir.PrivilegeObjectTypeProcedure:
+			return recreatedProcedurePrivileges[key]
+		case ir.PrivilegeObjectTypeType:
+			return replacedTypeKeys[key]
+		}
+		return false
+	}
 	oldPrivs := make(map[string]*ir.Privilege)
 	newPrivs := make(map[string]*ir.Privilege)
 
@@ -1793,28 +1810,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			if !includePrivilege(p.ObjectType) {
 				continue
 			}
-			// A grant on a view that is dropped and created again by this
-			// migration does not survive; leaving it out of the old state
-			// makes the desired grant come back as an addition, emitted after
-			// the views are recreated (#591).
-			if (p.ObjectType == ir.PrivilegeObjectTypeTable || p.ObjectType == ir.PrivilegeObjectTypeView) &&
-				recreatedViewKeys[dbSchema.Name+"."+p.ObjectName] {
-				continue
-			}
-			// Likewise for a function dropped and created again around a view
-			// recreation; its grants are re-issued after it (#687).
-			if p.ObjectType == ir.PrivilegeObjectTypeFunction &&
-				(pinnedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName] || recreatedFunctionPrivileges[dbSchema.Name+"."+p.ObjectName]) {
-				continue
-			}
-			if p.ObjectType == ir.PrivilegeObjectTypeProcedure && recreatedProcedurePrivileges[dbSchema.Name+"."+p.ObjectName] {
-				continue
-			}
-			// Likewise for a type dropped and created again because its
-			// definition changed (a domain's collation, a range's subtype):
-			// DROP discards the type's ACL, so an unchanged grant must be
-			// re-issued after the recreation (#731).
-			if p.ObjectType == ir.PrivilegeObjectTypeType && replacedTypeKeys[dbSchema.Name+"."+p.ObjectName] {
+			if recreated(dbSchema.Name, p.ObjectType, p.ObjectName) {
 				continue
 			}
 			key := p.GetFullKey()
@@ -1974,20 +1970,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			if !includePrivilege(r.ObjectType) {
 				continue
 			}
-			// A revoke on a function dropped and created again around a view
-			// recreation is lost with the function; leaving it out of the old
-			// state makes the desired revoke come back as an addition (#687).
-			if r.ObjectType == ir.PrivilegeObjectTypeFunction &&
-				(pinnedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName] || recreatedFunctionPrivileges[dbSchema.Name+"."+r.ObjectName]) {
-				continue
-			}
-			if r.ObjectType == ir.PrivilegeObjectTypeProcedure && recreatedProcedurePrivileges[dbSchema.Name+"."+r.ObjectName] {
-				continue
-			}
-			// Likewise for a replaced type: the revoke is lost with the drop,
-			// so the desired revoke comes back as an addition, emitted right
-			// after the recreation (#731).
-			if r.ObjectType == ir.PrivilegeObjectTypeType && replacedTypeKeys[dbSchema.Name+"."+r.ObjectName] {
+			if recreated(dbSchema.Name, r.ObjectType, r.ObjectName) {
 				continue
 			}
 			key := r.GetObjectKey()
@@ -2005,7 +1988,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		}
 	}
 
-	diff.globalExceptions(newIR.Database, newPrivsByObjectKey, oldRevokedPrivs, newRevokedPrivs, dump)
+	diff.globalExceptions(newIR.Database, newPrivsByObjectKey, oldRevokedPrivs, newRevokedPrivs, dump, func(p *ir.Privilege) bool {
+		return recreated(targetSchema, p.ObjectType, p.ObjectName)
+	})
 
 	// Find added revoked default privileges (new revokes)
 	for key, r := range newRevokedPrivs {
@@ -3551,6 +3536,7 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// New REVOKE ... FROM PUBLIC on the routines created only in this phase
 	// come first (see generateCreateSQL for the rest).
 	generateRevokeDefaultPrivilegesSQL(d.revokedDefaultPrivsAwaitingRoutines, targetSchema, collector)
+	generateDropPrivilegesSQL(d.revokesAfterRecreation, targetSchema, collector)
 	generateModifyPrivilegesSQL(d.modifiedPrivileges, targetSchema, collector)
 	generateModifyColumnPrivilegesSQL(d.modifiedColumnPrivileges, targetSchema, collector)
 	generateCreatePrivilegesSQL(d.addedPrivileges, targetSchema, collector)

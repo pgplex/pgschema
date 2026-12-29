@@ -95,6 +95,7 @@ func TestGlobalDefaultPrivilegesOnCreation(t *testing.T) {
 CREATE TABLE g_item (id integer);
 CREATE TABLE g_secret (id integer);
 REVOKE GRANT OPTION FOR SELECT ON g_item FROM global_object_reader;
+REVOKE GRANT OPTION FOR SELECT ON g_secret FROM global_object_reader;
 REVOKE SELECT ON g_secret FROM global_object_reader;
 CREATE FUNCTION g_open() RETURNS integer LANGUAGE sql AS 'SELECT 1';
 GRANT EXECUTE ON FUNCTION g_open() TO PUBLIC;
@@ -215,4 +216,38 @@ default_privileges = ["validation_creator"]
 default_privileges = ["validation_reader"]`)
 	db.requireNoChanges(t, "public")
 	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 0"))
+}
+
+func TestGlobalDefaultExceptionsAfterRecreation(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE recreation_reader")
+	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = [\""+db.User+"\"]")
+	for _, typ := range []string{"integer", "bigint"} {
+		writeFile(t, "schema.sql", `
+ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` GRANT SELECT ON TABLES TO recreation_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+CREATE VIEW restricted_view AS SELECT 1::`+typ+` AS n;
+REVOKE SELECT ON restricted_view FROM recreation_reader;
+CREATE FUNCTION visible_fn() RETURNS `+typ+` LANGUAGE sql AS 'SELECT 1';
+GRANT EXECUTE ON FUNCTION visible_fn() TO PUBLIC;
+`)
+		db.apply(t, "public", db.plan(t, "public"))
+		require.Zero(t, db.Count(t, "SELECT has_table_privilege('recreation_reader','restricted_view','SELECT')::int"))
+		require.Equal(t, 1, db.Count(t, "SELECT has_function_privilege('recreation_reader','visible_fn()','EXECUTE')::int"))
+		db.requireNoChanges(t, "public")
+	}
+}
+
+func TestGlobalDefaultExceptionsWithIgnore(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE selected_reader")
+	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = [\""+db.User+"\"]\n[ignore]\nprivileges = ['*', '!selected_reader']")
+	writeFile(t, "schema.sql", `
+ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` GRANT SELECT ON TABLES TO selected_reader;
+CREATE TABLE restricted_item (id integer);
+REVOKE SELECT ON restricted_item FROM selected_reader;
+`)
+	db.apply(t, "public", db.plan(t, "public"))
+	require.Zero(t, db.Count(t, "SELECT has_table_privilege('selected_reader','restricted_item','SELECT')::int"))
+	db.requireNoChanges(t, "public")
 }

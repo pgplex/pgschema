@@ -102,7 +102,7 @@ func (implicit implicitPrivileges) revokesPublic(r *ir.RevokedDefaultPrivilege) 
 
 // An explicit exception has to take effect even when its object is created
 // in this plan. On existing objects compare the actual ACL as usual.
-func (d *ddlDiff) globalExceptions(database *ir.Database, desired map[string][]*ir.Privilege, oldPublic, newPublic map[string]*ir.RevokedDefaultPrivilege, dump bool) {
+func (d *ddlDiff) globalExceptions(database *ir.Database, desired map[string][]*ir.Privilege, oldPublic, newPublic map[string]*ir.RevokedDefaultPrivilege, dump bool, recreated func(*ir.Privilege) bool) {
 	if database == nil || database.DefaultPrivileges == nil {
 		return
 	}
@@ -165,7 +165,7 @@ func (d *ddlDiff) globalExceptions(database *ir.Database, desired map[string][]*
 	})
 	seen := make(map[[2]string]bool)
 	for _, p := range exceptions {
-		isNew := created[string(p.ObjectType)+":"+p.ObjectName]
+		isNew := created[string(p.ObjectType)+":"+p.ObjectName] || recreated(p)
 		for _, priv := range p.Privileges {
 			level, managed := access[grant{defaultObjectKind(p.ObjectType), p.Grantee, priv}]
 			key := [2]string{p.GetObjectKey(), priv}
@@ -196,7 +196,11 @@ func (d *ddlDiff) globalExceptions(database *ir.Database, desired map[string][]*
 			}
 			revoke := *p
 			revoke.Privileges = []string{priv}
-			d.revokedDefaultGrantsOnNewTables = append(d.revokedDefaultGrantsOnNewTables, &revoke)
+			if recreated(p) {
+				d.revokesAfterRecreation = append(d.revokesAfterRecreation, &revoke)
+			} else {
+				d.revokedDefaultGrantsOnNewTables = append(d.revokedDefaultGrantsOnNewTables, &revoke)
+			}
 		}
 	}
 }

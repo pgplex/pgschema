@@ -388,7 +388,18 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, err
 	}
-	desiredStateIR, schemaToInspect, err := loadDesiredState(ctx, config, provider, projectConfig, desiredState)
+	// Markers only represent grantees which passed the project's ignore
+	// rules. Keep them visible even with privileges = ["*", "!reader"].
+	inspection := *projectConfig
+	if len(exceptions) > 0 && ignoreConfig != nil {
+		ignore := *ignoreConfig
+		ignore.Privileges = slices.Clone(ignore.Privileges)
+		for marker := range exceptions {
+			ignore.Privileges = append(ignore.Privileges, "!"+marker)
+		}
+		inspection.Ignore = &ignore
+	}
+	desiredStateIR, schemaToInspect, err := loadDesiredState(ctx, config, provider, &inspection, desiredState)
 	if err != nil {
 		return nil, err
 	}
