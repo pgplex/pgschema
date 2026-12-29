@@ -38,6 +38,10 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			return nil, nil, fmt.Errorf("cluster.roles.%s: %s is the superuser the cluster was initialized with and cannot be managed", name, ir.QuoteIdentifier(name))
 		}
 		existing, exists := current.Roles[name]
+		options, err := roleOptions(role, existing)
+		if err != nil {
+			return nil, nil, fmt.Errorf("cluster.roles.%s: %w", name, err)
+		}
 		switch {
 		case role.Absent():
 			if !exists {
@@ -49,12 +53,11 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			last = append(last, roleStep(DiffOperationDrop, existing, fmt.Sprintf("DROP ROLE %s;", ir.QuoteIdentifier(name))))
 		case !exists:
 			statement := "CREATE ROLE " + ir.QuoteIdentifier(name)
-			if options := roleOptions(role, nil); len(options) > 0 {
+			if len(options) > 0 {
 				statement += " WITH " + strings.Join(options, " ")
 			}
 			creates = append(creates, roleStep(DiffOperationCreate, &ir.Role{Name: name}, statement+";"))
 		default:
-			options := roleOptions(role, existing)
 			if len(options) == 0 {
 				continue
 			}
@@ -207,9 +210,9 @@ func roleStep(operation DiffOperation, role *ir.Role, statement string) Diff {
 }
 
 // roleOptions spells out the configured options on CREATE. On ALTER,
-// compare every supported attribute, using CREATE ROLE defaults for
-// omitted keys so a role has the same state however it was provisioned.
-func roleOptions(want ir.RoleConfig, existing *ir.Role) []string {
+// use CREATE ROLE defaults for omitted flags and connection limit.
+// Password expiry is managed only when explicitly configured.
+func roleOptions(want ir.RoleConfig, existing *ir.Role) ([]string, error) {
 	creating := existing == nil
 	if creating {
 		existing = &ir.Role{}
@@ -244,7 +247,14 @@ func roleOptions(want ir.RoleConfig, existing *ir.Role) []string {
 	if (creating && want.ConnectionLimit != nil) || (!creating && existing.ConnectionLimit != limit) {
 		options = append(options, fmt.Sprintf("CONNECTION LIMIT %d", limit))
 	}
-	return options
+	expiry, err := want.PasswordExpiry()
+	if err != nil {
+		return nil, err
+	}
+	if expiry != "" && expiry != existing.ValidUntil {
+		options = append(options, "VALID UNTIL '"+expiry+"'")
+	}
+	return options, nil
 }
 
 // connectedRoleError refuses a plan that would change the role running it.

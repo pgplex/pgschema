@@ -105,6 +105,16 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 			want:  "cannot be managed",
 		},
 		{
+			name:  "invalid deadline supplied directly to planner",
+			roles: map[string]ir.RoleConfig{"team": {ValidUntil: new("infinity' LOGIN")}},
+			want:  "cluster.roles.team: valid_until",
+		},
+		{
+			name:  "changing only the active role password expiry",
+			roles: map[string]ir.RoleConfig{"deployer": {Login: &yes, ValidUntil: new("2030-01-01T00:00:00Z")}},
+			want:  "which is the role running it",
+		},
+		{
 			name:  "a name longer than the target keeps",
 			roles: map[string]ir.RoleConfig{long: {}},
 			want:  "is 64 bytes long, and the target keeps 63",

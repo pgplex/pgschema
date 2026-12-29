@@ -5,9 +5,13 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Role states of a [cluster.roles.<name>] section.
@@ -29,7 +33,7 @@ type ClusterConfig struct {
 }
 
 // RoleConfig is one [cluster.roles.<name>] section. Omitted attributes
-// take PostgreSQL's CREATE ROLE defaults, including on existing roles.
+// take PostgreSQL's CREATE ROLE defaults, except for password expiration.
 type RoleConfig struct {
 	// State is "present" (the default) or "absent". An absent role is dropped
 	// if it exists and can have no other key.
@@ -42,6 +46,8 @@ type RoleConfig struct {
 	Replication     *bool  `toml:"replication,omitempty"`
 	BypassRLS       *bool  `toml:"bypassrls,omitempty"`
 	ConnectionLimit *int   `toml:"connection_limit,omitempty"`
+	// Omission must never reactivate an expired password.
+	ValidUntil *string `toml:"valid_until,omitempty"`
 	// Members is the complete set of direct members. Omitted means empty.
 	Members []MembershipConfig `toml:"members,omitempty"`
 }
@@ -111,7 +117,29 @@ func (role RoleConfig) Absent() bool {
 func (role RoleConfig) hasSettings() bool {
 	return role.Login != nil || role.Superuser != nil || role.CreateDB != nil || role.CreateRole != nil ||
 		role.Inherit != nil || role.Replication != nil || role.BypassRLS != nil || role.ConnectionLimit != nil ||
-		role.Members != nil
+		role.ValidUntil != nil || role.Members != nil
+}
+
+// time.Parse accepts out-of-range offsets and truncates long fractions.
+// Limit the input to the precision PostgreSQL can store.
+var roleExpiryPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
+
+// PasswordExpiry returns the exact value to compare and emit for VALID UNTIL.
+// Only absolute instants round-trip across sessions and repeated plans.
+func (role RoleConfig) PasswordExpiry() (string, error) {
+	if role.ValidUntil == nil {
+		return "", nil
+	}
+	value := *role.ValidUntil
+	switch value {
+	case "infinity", "-infinity":
+		return value, nil
+	}
+	t, err := time.Parse(time.RFC3339, value)
+	if err != nil || !roleExpiryPattern.MatchString(value) || t.Year() < 1 || t.UTC().Year() < 1 || t.UTC().Year() > 9999 {
+		return "", fmt.Errorf("valid_until must be an RFC 3339 timestamp with a time zone and at most six fractional digits, \"infinity\" or \"-infinity\"")
+	}
+	return t.UTC().Format(time.RFC3339Nano), nil
 }
 
 // RoleMembershipPair is a declared membership: Member is granted Role.
@@ -226,6 +254,9 @@ func (cluster *ClusterConfig) Validate() error {
 		}
 		if role.ConnectionLimit != nil && (*role.ConnectionLimit < -1 || *role.ConnectionLimit > math.MaxInt32) {
 			return fmt.Errorf("%s: connection_limit is %d, want -1 (no limit) or 0 to %d", section, *role.ConnectionLimit, math.MaxInt32)
+		}
+		if _, err := role.PasswordExpiry(); err != nil {
+			return fmt.Errorf("%s: %w", section, err)
 		}
 		seen := make(map[string]MembershipConfig)
 		for _, entry := range role.Members {
@@ -342,6 +373,7 @@ type Role struct {
 	Replication     bool   `json:"replication"`
 	BypassRLS       bool   `json:"bypassrls"`
 	ConnectionLimit int    `json:"connection_limit"`
+	ValidUntil      string `json:"valid_until,omitempty"`
 }
 
 // GetObjectName returns the role name.
@@ -414,7 +446,7 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 	referenced := config.ReferencedRoles()
 	roles, err := i.db.QueryContext(ctx, `
 		SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolinherit,
-		       rolreplication, rolbypassrls, rolconnlimit
+		       rolreplication, rolbypassrls, rolconnlimit, rolvaliduntil
 		FROM pg_catalog.pg_roles
 		WHERE rolname = ANY($1::text[])`, referenced)
 	if err != nil {
@@ -423,12 +455,25 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 	defer roles.Close()
 	for roles.Next() {
 		role := &Role{}
+		var expiry pgtype.Timestamptz
 		if err := roles.Scan(&role.Name, &role.Login, &role.Superuser, &role.CreateDB, &role.CreateRole, &role.Inherit,
-			&role.Replication, &role.BypassRLS, &role.ConnectionLimit); err != nil {
+			&role.Replication, &role.BypassRLS, &role.ConnectionLimit, &expiry); err != nil {
 			return fmt.Errorf("failed to scan a role: %w", err)
 		}
 		cluster.Existing[role.Name] = true
-		if _, managed := config.Roles[role.Name]; managed {
+		if desired, managed := config.Roles[role.Name]; managed {
+			// Fingerprint expiration only when managed. PostgreSQL represents
+			// a password with no expiry as either NULL or positive infinity.
+			if desired.ValidUntil != nil {
+				switch {
+				case !expiry.Valid || expiry.InfinityModifier == pgtype.Infinity:
+					role.ValidUntil = "infinity"
+				case expiry.InfinityModifier == pgtype.NegativeInfinity:
+					role.ValidUntil = "-infinity"
+				default:
+					role.ValidUntil = expiry.Time.UTC().Format(time.RFC3339Nano)
+				}
+			}
 			cluster.Roles[role.Name] = role
 		}
 	}

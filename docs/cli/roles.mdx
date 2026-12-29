@@ -25,13 +25,13 @@ With `[cluster]` enabled, pgschema never creates placeholder roles on an [extern
 
 ## What Is Managed
 
-**A role section manages every supported attribute and all direct memberships except [protected administrative grants](#memberships).** PostgreSQL defaults apply to omitted attributes on both new and existing roles. Omitting `members` means `members = []`.
+**A role section manages role attributes and all direct memberships except [protected administrative grants](#memberships).** PostgreSQL defaults apply to omitted flags and connection limits on both new and existing roles. Omitting `members` means `members = []`. Password expiration is managed only when you specify [`valid_until`](#password-expiration).
 
 | Section | Result |
 | --- | --- |
 | No section | Leave the role and its list of members alone. |
-| `[cluster.roles.app]` with no keys | Ensure the role exists with default attributes and only protected grants. |
-| `[cluster.roles.app]` with keys | Enforce the supplied values and defaults for everything else in the table below. |
+| `[cluster.roles.app]` with no keys | Ensure the role exists with default flags, no connection limit and only protected grants. Preserve any password expiration. |
+| `[cluster.roles.app]` with keys | Enforce the supplied values and the defaults shown below. |
 | `state = "absent"` | Drop the role if it exists. |
 
 To stop managing a role, remove its section. To drop it, set `state = "absent"`. A role can still be a member of a managed role without having a section of its own.
@@ -55,11 +55,34 @@ To stop managing a role, remove its section. To drop it, set `state = "absent"`.
 | `replication` | `false` | `REPLICATION` / `NOREPLICATION` |
 | `bypassrls` | `false` | `BYPASSRLS` / `NOBYPASSRLS` |
 | `connection_limit` | `-1` | Integer connection limit, `-1` for no limit |
+| `valid_until` | Leave unchanged | [Password expiration](#password-expiration) for password authentication |
 | `members` | `[]` | Direct members as role names or [tables with options](#membership-options) |
 
 There is no password key. `pgschema` never reads or writes passwords: set them with `ALTER ROLE ... PASSWORD`, `\password` or your secret manager.
 
 An absent role cannot have other keys, and cannot be named in `members`, `[schema] owner` or `[database] owner`.
+
+## Password expiration
+
+Set `valid_until` to a quoted RFC 3339 timestamp with a time zone and up to six fractional digits. PostgreSQL checks this deadline only for [password authentication](https://www.postgresql.org/docs/current/sql-createrole.html). Other authentication methods and existing sessions are unaffected.
+
+```toml
+[cluster.roles.app_login]
+login = true
+valid_until = "2030-01-01T08:00:00+08:00"
+```
+
+The plan uses UTC. For an existing login with a different deadline, this example produces the following change.
+
+```sql
+ALTER ROLE app_login WITH VALID UNTIL '2030-01-01T00:00:00Z';
+```
+
+- Omit `valid_until` to leave an existing deadline alone. New roles have no expiration by default.
+- Set `valid_until = "infinity"` to clear the deadline.
+- Set `valid_until = "-infinity"` to expire the password immediately.
+
+Equivalent timestamps with different offsets compare equal. A change to a managed deadline between planning and applying invalidates the saved plan.
 
 ## Memberships
 
@@ -217,6 +240,6 @@ When you apply a saved plan with `--plan`, use the same `pgschema.toml` the plan
 
 ## What It Does Not Do
 
-- Passwords, `VALID UNTIL` and per-role settings (`ALTER ROLE ... SET`) are not managed.
+- Passwords and per-role settings (`ALTER ROLE ... SET`) are not managed.
 - You cannot choose the grantor of a new membership or move a grant between grantors.
 - `dump` does not write roles. Write the sections for the roles you want managed by hand.

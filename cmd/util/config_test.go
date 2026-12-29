@@ -733,3 +733,38 @@ default_privileges = ["reporting", "app_owner", "reporting"]`))
 		t.Fatalf("unexpected database configuration: %+v", config.Database)
 	}
 }
+
+func TestLoadConfig_RoleValidity(t *testing.T) {
+	const prefix = "[cluster.roles.app]\nvalid_until = "
+	for _, tt := range []struct{ value, want string }{
+		{"2030-01-01T00:00:00Z", "2030-01-01T00:00:00Z"},
+		{"2030-01-01T01:00:00.120000+02:00", "2029-12-31T23:00:00.12Z"},
+		{"infinity", "infinity"},
+		{"-infinity", "-infinity"},
+	} {
+		config, err := LoadConfig(writeConfig(t, prefix+"'"+tt.value+"'"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := config.Cluster.Roles["app"].PasswordExpiry(); err != nil || got != tt.want {
+			t.Errorf("valid_until %q got %q, %v, want %q", tt.value, got, err, tt.want)
+		}
+	}
+
+	for _, value := range []string{
+		"''", "true", "'now'", "'tomorrow'", "'2030-01-01'", "'2030-01-01T00:00:00'",
+		"'2030-02-29T00:00:00Z'", "'2030-01-01T00:00:00.1234567Z'",
+		"'2030-01-01T00:00:00+24:00'", "'2030-01-01T00:00:00-01:60'",
+		"'0001-01-01T00:00:00+01:00'", "'9999-12-31T23:59:59-01:00'",
+		`"infinity' LOGIN"`,
+	} {
+		_, err := LoadConfig(writeConfig(t, prefix+value))
+		if err == nil || !strings.Contains(err.Error(), "valid_until") {
+			t.Errorf("valid_until = %s, want a validation error, got %v", value, err)
+		}
+	}
+	_, err := LoadConfig(writeConfig(t, prefix+"'infinity'\nstate = 'absent'"))
+	if err == nil || !strings.Contains(err.Error(), "cannot have other keys") {
+		t.Errorf("expected to reject valid_until on an absent role, got %v", err)
+	}
+}
