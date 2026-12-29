@@ -146,7 +146,7 @@ Rows are written with their primary key, which on its own does not advance the s
 ```sql
 INSERT INTO color (id, name) OVERRIDING SYSTEM VALUE VALUES (4, 'yellow');
 
-SELECT setval(pg_get_serial_sequence('color', 'id'), greatest(nextval(pg_get_serial_sequence('color', 'id')) - 1, 4)) WHERE coalesce(pg_sequence_last_value(pg_get_serial_sequence('color', 'id')), 0) < 4;
+SELECT setval(pg_get_serial_sequence('color', 'id'), greatest(n, 4), n <= 4) FROM (SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('color', 'id')), nextval(pg_get_serial_sequence('color', 'id'))) AS n WHERE coalesce(pg_sequence_last_value(pg_get_serial_sequence('color', 'id')) < 4, true)) AS s;
 ```
 
 A sequence that is already further is left alone. The role running `apply` needs the privilege to update the sequence, which its owner has. Sequences that `[ignore]` excludes or that are in another schema are not moved.

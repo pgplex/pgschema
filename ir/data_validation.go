@@ -202,26 +202,12 @@ func withoutCastTo(value, dataType string) string {
 // column draws from, or nil. A sequence of another schema, or one that
 // [ignore] leaves out, is not in the IR. An identity column has no default.
 func (s *Schema) DefaultSequence(column *Column) *Sequence {
-	if column.DefaultValue == nil {
+	if column.DefaultValue == nil || column.DefaultFromOtherSchema {
 		return nil
 	}
-	value := withoutCastTo(*column.DefaultValue, column.DataType)
 	// The name is in a string literal, which doubles a quote in it.
-	sequence, ok := s.Sequences[strings.ReplaceAll(nextvalSequenceName(value), "''", "'")]
-	if !ok {
-		return nil
-	}
-	// The name alone could be that of a sequence in another schema.
-	for _, name := range []string{
-		QuoteIdentifier(sequence.Name),
-		s.Name + "." + QuoteIdentifier(sequence.Name),
-		QuoteIdentifier(s.Name) + "." + QuoteIdentifier(sequence.Name),
-	} {
-		if strings.TrimSpace(value) == "nextval('"+strings.ReplaceAll(name, "'", "''")+"'::regclass)" {
-			return sequence
-		}
-	}
-	return nil
+	name := nextvalSequenceName(withoutCastTo(*column.DefaultValue, column.DataType))
+	return s.Sequences[strings.ReplaceAll(name, "''", "'")]
 }
 
 // CanOmitDataColumn reports whether an INSERT can omit this column or an

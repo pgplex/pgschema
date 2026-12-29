@@ -2,7 +2,6 @@ package diff
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 
@@ -31,10 +30,11 @@ func (d *tableDataDiff) advanceSequences(schema *ir.Schema, ordered []*rowOperat
 		}
 
 		var sequence string // SQL expression that names the sequence
-		var start, low, high, increment int64
+		var low, high int64
+		var ascending bool
 		if column.Identity != nil {
 			spec := ResolveIdentitySequenceSpec(column)
-			start, low, high, increment = spec.EffectiveStart, spec.EffectiveMin, spec.EffectiveMax, spec.Increment
+			low, high, ascending = spec.EffectiveMin, spec.EffectiveMax, spec.Ascending
 			sequence = fmt.Sprintf("pg_get_serial_sequence(%s, %s)", quoteString(tableName), quoteString(column.Name))
 		} else {
 			if schema == nil {
@@ -44,7 +44,9 @@ func (d *tableDataDiff) advanceSequences(schema *ir.Schema, ordered []*rowOperat
 			if seq == nil {
 				continue
 			}
-			start, low, high, increment = seq.StartValue, math.MinInt64, math.MaxInt64, seq.Increment
+			// The inspector leaves out a minimum of 1 and the maximum of the type.
+			low, ascending = 1, seq.Increment > 0
+			_, high = identityTypeBounds(seq.DataType)
 			if seq.MinValue != nil {
 				low = *seq.MinValue
 			}
@@ -54,31 +56,22 @@ func (d *tableDataDiff) advanceSequences(schema *ir.Schema, ordered []*rowOperat
 			sequence = quoteString(getTableNameWithSchemaMode(schema.Name, seq.Name, targetSchema, qualifySchema))
 		}
 
-		ascending := increment > 0
 		value, ok := furthestValue(d.Table.Rows, i, low, high, ascending)
-		// Before its first use a sequence stands at its start, which it has
-		// not given out yet.
-		if !ok || (ascending && value < start) || (!ascending && value > start) {
+		if !ok {
 			continue
 		}
-		unused, behind := start-1, "<"
+		further, behind, notPast := "greatest", "<", "<="
 		if !ascending {
-			unused, behind = start+1, ">"
+			further, behind, notPast = "least", ">", ">="
 		}
-		if (ascending && start == math.MinInt64) || (!ascending && start == math.MaxInt64) {
-			continue
-		}
-		// A sequence that was restarted and not used since has no last value,
-		// so where it stands is read with nextval() and taken back by one step.
-		// Near its bound nextval() could fail, and the value is set as it is.
-		target := strconv.FormatInt(value, 10)
-		if ascending && value <= high-increment {
-			target = fmt.Sprintf("greatest(nextval(%s) - %d, %d)", sequence, increment, value)
-		} else if !ascending && value >= low-increment {
-			target = fmt.Sprintf("least(nextval(%s) + %d, %d)", sequence, -increment, value)
-		}
-		statements[last] = append(statements[last], fmt.Sprintf("SELECT setval(%s, %s) WHERE coalesce(pg_sequence_last_value(%s), %d) %s %d;",
-			sequence, target, sequence, unused, behind, value))
+		// n is the last value the sequence gave. One that was created or
+		// restarted and not used since has none, and nextval() then returns the
+		// value it stands at. If that is past the rows, it is put back as not
+		// used, which leaves the sequence as it was.
+		lastValue := fmt.Sprintf("pg_sequence_last_value(%s)", sequence)
+		statements[last] = append(statements[last], fmt.Sprintf(
+			"SELECT setval(%s, %s(n, %d), n %s %d) FROM (SELECT coalesce(%s, nextval(%s)) AS n WHERE coalesce(%s %s %d, true)) AS s;",
+			sequence, further, value, notPast, value, lastValue, sequence, lastValue, behind, value))
 	}
 	return statements
 }

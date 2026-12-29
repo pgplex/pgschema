@@ -61,7 +61,7 @@
           }
         },
         {
-          "sql": "SELECT setval(pg_get_serial_sequence('setting', 'id'), greatest(nextval(pg_get_serial_sequence('setting', 'id')) - 1, 3)) WHERE coalesce(pg_sequence_last_value(pg_get_serial_sequence('setting', 'id')), 0) < 3;",
+          "sql": "SELECT setval(pg_get_serial_sequence('setting', 'id'), greatest(n, 3), n <= 3) FROM (SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('setting', 'id')), nextval(pg_get_serial_sequence('setting', 'id'))) AS n WHERE coalesce(pg_sequence_last_value(pg_get_serial_sequence('setting', 'id')) < 3, true)) AS s;",
           "type": "table.data",
           "operation": "create",
           "path": "public.setting.3",
