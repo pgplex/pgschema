@@ -82,9 +82,7 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			continue
 		}
 		if !explicit {
-			if !slices.ContainsFunc(existing, (*ir.RoleMembership).Usable) {
-				return nil, nil, unusableMembershipError(pair, existing)
-			}
+			// A name alone requires membership and leaves all options intact.
 			continue
 		}
 		increase, reduction, err := alterMembership(current, pair, existing, want)
@@ -139,11 +137,11 @@ func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*i
 				continue
 			}
 			grants := extra[grantor]
-			losesAdmin := demotions[grantor] || (len(grants) > 0 && !slices.ContainsFunc(grants, current.ProtectedAdmin))
+			losesAdmin := demotions[grantor] || (len(grants) > 0 && !slices.ContainsFunc(grants, current.CreatorAdmin))
 			if !losesAdmin {
 				continue
 			}
-			if extra[row.Pair()] == nil || current.ProtectedAdmin(row) {
+			if extra[row.Pair()] == nil || current.CreatorAdmin(row) {
 				return nil, fmt.Errorf("cannot revoke %s from %s: the grant to %s depends on that administrator. Move the grant to another administrator before removing %s",
 					ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Grantor), ir.QuoteIdentifier(row.Member), ir.QuoteIdentifier(row.Grantor))
 			}
@@ -167,7 +165,7 @@ func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*i
 			Path: Path(pair.Role, pair.Member), Source: rows[0],
 		}
 		for _, row := range rows {
-			if current.ProtectedAdmin(row) {
+			if current.CreatorAdmin(row) {
 				continue
 			}
 			sql := fmt.Sprintf("REVOKE %s FROM %s", ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Member))
@@ -249,26 +247,4 @@ func IsConnectedRoleChange(stepType, operation, path, role string) bool {
 	}
 	names := SplitPath(path)
 	return len(names) == 1 && names[0] == role
-}
-
-// unusableMembershipError reports a declared membership whose rows give the
-// member neither the role's privileges nor SET ROLE. A plain GRANT cannot be
-// relied on to repair it: recorded under the grantor of an existing row it
-// succeeds with a notice and changes nothing, so every plan would propose it
-// again, and which grantor it lands under depends on who applies.
-func unusableMembershipError(pair ir.RoleMembershipPair, rows []*ir.RoleMembership) error {
-	var grantors []string
-	for _, row := range rows {
-		if row.Grantor != "" {
-			grantors = append(grantors, ir.QuoteIdentifier(row.Grantor))
-		}
-	}
-	grantedBy := ""
-	if len(grantors) > 0 {
-		grantedBy = ", granted by " + strings.Join(grantors, ", ")
-	}
-	role, member := ir.QuoteIdentifier(pair.Role), ir.QuoteIdentifier(pair.Member)
-	return fmt.Errorf("[cluster] declares %s a member of %s, and the target has that membership%s, but without INHERIT or SET, so %s cannot use the role. "+
-		"A name alone leaves existing options unchanged. To make it usable, run: GRANT %s TO %s WITH INHERIT TRUE, SET TRUE;",
-		member, role, grantedBy, member, role, member)
 }

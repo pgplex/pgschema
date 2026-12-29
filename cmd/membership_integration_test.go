@@ -67,8 +67,7 @@ members = ["option_plain", {role = "member.one", `+options+`}]`)
 		return
 	}
 
-	// Only explicitly configured flags change. An intentionally disabled
-	// membership is also valid, although a bare name would need usable access.
+	// Only explicitly configured flags change.
 	db.Exec(t, `GRANT "option.team" TO "member.one" WITH INHERIT FALSE, SET TRUE`)
 	configure("set = false")
 	db.apply(t, "public", reload(t, db.plan(t, "public")))
@@ -98,7 +97,7 @@ GRANT options_team TO options_login WITH INHERIT FALSE, SET TRUE;
 GRANT options_team TO options_login WITH INHERIT TRUE, SET TRUE GRANTED BY "options.admin";`)
 	writeFile(t, "schema.sql", "")
 	writeFile(t, "pgschema.toml", `[cluster.roles.options_team]
-members = [{role = "options_login", set = false, inherit = true}]`)
+members = ["options.admin", {role = "options_login", set = false, inherit = true}]`)
 	saved := reload(t, db.plan(t, "public"))
 	require.Equal(t, saved.Groups, db.plan(t, "public").Groups)
 	require.Len(t, saved.Groups, 1)
@@ -116,7 +115,7 @@ members = [{role = "options_login", set = false, inherit = true}]`)
 	// Re-enabling SET takes just one grant, even though a different
 	// grantor supplies INHERIT.
 	writeFile(t, "pgschema.toml", `[cluster.roles.options_team]
-members = [{role = "options_login", set = true, inherit = true}]`)
+members = ["options.admin", {role = "options_login", set = true, inherit = true}]`)
 	enable := reload(t, db.plan(t, "public"))
 	require.Equal(t, "GRANT options_team TO options_login WITH SET TRUE GRANTED BY "+db.User+";", strings.TrimSpace(sqlOf(enable)))
 	db.apply(t, "public", enable)

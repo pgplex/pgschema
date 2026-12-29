@@ -35,11 +35,28 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *
 				if step.Type == diff.DiffTypeRole.String() && step.Operation == diff.DiffOperationDrop.String() {
 					return fmt.Errorf("saved plan contains DROP ROLE for %s, which is no longer supported. Regenerate the plan and drop the role separately if needed. Nothing was applied", step.Path)
 				}
-				steps = append(steps, checkedStep{Step: step})
-				names = append(names, diff.SplitPath(step.Path)...)
-				if step.Type == diff.DiffTypeRoleMembership.String() {
+				// A missing role leaves no catalog row in the fingerprint.
+				// Check scope even for superusers applying a saved plan.
+				path := diff.SplitPath(step.Path)
+				membership := step.Type == diff.DiffTypeRoleMembership.String()
+				if (membership && len(path) != 2) || (!membership && len(path) != 1) {
+					return fmt.Errorf("invalid %s path %s", step.Type, step.Path)
+				}
+				if !project.Cluster.Creates(path[0]) {
+					return fmt.Errorf("saved plan changes role %s outside the configured [cluster.roles]. Regenerate the plan. Nothing was applied", ir.QuoteIdentifier(path[0]))
+				}
+				if membership {
+					listed := slices.ContainsFunc(project.Cluster.Roles[path[0]].Members, func(m ir.MembershipConfig) bool {
+						return m.Role == path[1]
+					})
+					wantListed := step.Operation != diff.DiffOperationDrop.String()
+					if listed != wantListed {
+						return fmt.Errorf("saved plan conflicts with the configured members for %s. Regenerate the plan. Nothing was applied", step.Path)
+					}
 					hasMemberships = true
 				}
+				steps = append(steps, checkedStep{Step: step})
+				names = append(names, path...)
 			} else if step.Type == diff.DiffTypeGlobalDefaultPrivilege.String() {
 				path := diff.SplitPath(step.Path)
 				if len(path) != 4 || path[2] == "" || !slices.Contains(project.DefaultPrivilegeCreators(), path[0]) {
@@ -83,9 +100,6 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *
 	for i, step := range steps {
 		if step.Type == diff.DiffTypeRoleMembership.String() {
 			path := diff.SplitPath(step.Path)
-			if len(path) != 2 {
-				return fmt.Errorf("invalid membership path %s", step.Path)
-			}
 			change, err := postgres.ParseMembershipStep(step.SQL, step.Operation, path[0], path[1], a.pg16)
 			if err != nil {
 				return fmt.Errorf("invalid membership change %s: %w. Nothing was applied", step.Path, err)
@@ -356,17 +370,12 @@ func (a *roleAuthority) membership(step plan.Step, change postgres.MembershipCha
 }
 
 func (a *roleAuthority) checkAdminRemoval(role, member, grantor string, config *ir.ClusterConfig, drop bool) error {
-	// A saved plan may still match the fingerprint after an external
-	// administrator has been removed from the config.
-	if !config.Creates(member) {
-		if drop {
-			return fmt.Errorf("cannot revoke protected administrator membership")
-		}
-		if config == nil || !slices.ContainsFunc(config.Roles[role].Members, func(entry ir.MembershipConfig) bool {
-			return entry.Role == member && entry.Admin != nil && !*entry.Admin
-		}) {
-			return fmt.Errorf("cannot demote an external administrator without an explicit admin = false in the project configuration")
-		}
+	// Removing ADMIN while retaining the member requires an explicit
+	// option. An omitted member instead loses the entire membership.
+	if !drop && !slices.ContainsFunc(config.Roles[role].Members, func(entry ir.MembershipConfig) bool {
+		return entry.Role == member && entry.Admin != nil && !*entry.Admin
+	}) {
+		return fmt.Errorf("cannot demote an administrator without an explicit admin = false in the project configuration")
 	}
 	// An earlier GRANT may have used this administrator as its implicit
 	// grantor. Keep at least one ADMIN grant while dependents remain.

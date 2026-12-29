@@ -12,6 +12,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// These authority tests build steps directly. Declare their matching
+// scope so the saved-plan checks can proceed to the PostgreSQL checks.
+func declaredRoles(steps []plan.Step) *ir.ClusterConfig {
+	roles := make(map[string]ir.RoleConfig)
+	for _, step := range steps {
+		if step.Type != "role" && step.Type != "role.membership" {
+			continue
+		}
+		names := diff.SplitPath(step.Path)
+		role := roles[names[0]]
+		if step.Type == "role.membership" && step.Operation != "drop" {
+			role.Members = append(role.Members, ir.MembershipConfig{Role: names[1]})
+		}
+		roles[names[0]] = role
+	}
+	return &ir.ClusterConfig{Roles: roles}
+}
+
 // Compare preflight with PostgreSQL's own decision for the same login and
 // sequence of statements. Only the test actually issues the DDL.
 func TestRoleAuthority(t *testing.T) {
@@ -32,7 +50,9 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 		return &util.Config{
 			Database: &util.DatabaseConfig{DefaultPrivileges: creators},
 			Cluster: &ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
-				"team": {Members: []ir.MembershipConfig{{Role: "manager", Admin: new(false)}}},
+				"new_team": {Members: []ir.MembershipConfig{{Role: "deploy"}}},
+				"gateway":  {Members: []ir.MembershipConfig{{Role: "manager"}}},
+				"team":     {Members: []ir.MembershipConfig{{Role: "manager", Admin: new(false)}}},
 			}},
 		}
 	}
@@ -40,7 +60,14 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 		t.Run(name, func(t *testing.T) {
 			target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: "pw"}
 			p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}}
-			refusal := checkRolePermissions(p, target, project("new_team", "staff", "team"))
+			cfg := project("new_team", "staff", "team")
+			cfg.Cluster = declaredRoles(steps)
+			for i, member := range cfg.Cluster.Roles["team"].Members {
+				if member.Role == "manager" {
+					cfg.Cluster.Roles["team"].Members[i].Admin = new(false)
+				}
+			}
+			refusal := checkRolePermissions(p, target, cfg)
 
 			conn, err := util.Connect(target)
 			require.NoError(t, err)
@@ -126,7 +153,7 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 		cfg.Cluster.Roles["team"].Members[0].Admin = nil
 		require.ErrorContains(t, checkRolePermissions(p, target, cfg), "explicit admin = false")
 		cfg.Cluster = nil
-		require.ErrorContains(t, checkRolePermissions(p, target, cfg), "explicit admin = false")
+		require.ErrorContains(t, checkRolePermissions(p, target, cfg), "outside the configured")
 	})
 	if version < 16 {
 		check("demotion retains membership", "manager", "", demote, defaults("team"))

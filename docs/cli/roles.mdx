@@ -22,18 +22,18 @@ With `[cluster]` enabled, pgschema never creates placeholder roles on an [extern
 
 ## What Is Managed
 
-**A role section manages every supported attribute and all direct memberships except [protected administrative grants](#memberships).** PostgreSQL defaults apply to omitted attributes on both new and existing roles. Omitting `members` means `members = []`.
+**A role section manages every supported attribute and all direct memberships except [automatic creator grants](#memberships).** PostgreSQL defaults apply to omitted attributes on both new and existing roles. Omitting `members` means `members = []`.
 
 | Section | Result |
 | --- | --- |
 | No section | Leave the role and its list of members alone. |
-| `[cluster.roles.app]` with no keys | Ensure the role exists with default attributes and only protected grants. |
+| `[cluster.roles.app]` with no keys | Ensure the role exists with default attributes and only protected creator grants. |
 | `[cluster.roles.app]` with keys | Enforce the supplied values and defaults for everything else in the table below. |
 
 Remove the entire section to stop managing a role and its direct members. The role stays in PostgreSQL. Other sections can still list it as a member, and schema files can still grant it privileges.
 
 <Warning>
-  **Upgrading from additive memberships?** Review every role section before applying. An omitted `login` can disable logins, and unlisted members can lose access. List every non-default attribute and member you want to keep. Run `pgschema plan` and check all `ALTER ROLE` and `REVOKE` statements.
+  **Upgrading an existing project?** Review every role section before applying. An omitted `login` can disable logins. Earlier versions preserved external administrators. Unlisted members now lose their membership even if they have `ADMIN OPTION`. List every non-default attribute and every member you want to keep, including provider administrators. Run `pgschema plan` and check all `ALTER ROLE` and `REVOKE` statements.
 
   The `member_of` key has been removed. For example, replace `member_of = ["app_runtime"]` under `app_login` by including `app_login` in the complete `members` list under `app_runtime`. Manage grants of external or predefined roles such as `pg_read_all_data` outside pgschema.
 </Warning>
@@ -65,7 +65,7 @@ members = ["alice", "charlie"]
 
 A login without its own section must already exist on the target. Changing its membership leaves the login itself untouched. Only direct grants count. Bob may still inherit access through another role.
 
-Omitting a member without its own role section preserves its `ADMIN OPTION` grants, including those of provider administrators. PostgreSQL does not distinguish a provider administrator from any other external administrator. To remove such a grant entirely, revoke it explicitly outside pgschema. Separate ordinary grants to the same member still follow the list. A saved plan that revokes a protected grant must be regenerated.
+Removing a name revokes the direct membership, including `ADMIN OPTION`, even if the member has no role section. To keep the membership and remove only administrative rights, list the member with `admin = false`. PostgreSQL 16 and later also have a protected creator grant, described below.
 
 If another tool issues temporary memberships in `app_runtime`, omit the entire `app_runtime` section. You can still grant object privileges to it in your schema files.
 
@@ -73,11 +73,7 @@ On PostgreSQL 16 and later, different grantors can grant the same membership. To
 
 On PostgreSQL 16 and later, a non-superuser who creates a role gets an administrative grant on it. pgschema protects every grant from the bootstrap superuser that carries only `ADMIN` with both `INHERIT` and `SET` disabled. PostgreSQL cannot distinguish a manually issued grant with these options from the automatic one. A separate grant giving the creator access follows the regular membership list. If your deployment role uses `createrole_self_grant`, include that role in `members` to keep the access PostgreSQL grants at creation.
 
-On PostgreSQL 16 and later, a membership can exist without letting the member use the role: one granted `WITH INHERIT FALSE, SET FALSE`, or the row a role's creator gets automatically, which carries `ADMIN` only. If you list only a name and the membership exists only in that form, `plan` fails and prints the statement that repairs it:
-
-```sql
-GRANT app_owner TO deploy_bot WITH INHERIT TRUE, SET TRUE;
-```
+A name alone requires a direct membership and preserves all existing options. This includes a grant with both `INHERIT FALSE` and `SET FALSE`, which lets the member neither inherit privileges nor switch to the role. Specify the [options](#membership-options) you need.
 
 ### Membership options
 
@@ -105,7 +101,7 @@ On PostgreSQL 16 and later, each option counts as enabled if any direct grant su
 
 If a PostgreSQL 16+ non-superuser creates a role and lists itself with `admin = true`, pgschema relies on the automatic creator grant for `ADMIN`. It names the creator as the grantor of the separate access grant. Generate and apply this plan as the same creator.
 
-Writing `admin = false` explicitly removes administrative rights even from a named external member. On PostgreSQL 15 this uses `REVOKE ADMIN OPTION FOR` and keeps the membership. A saved plan can demote an external administrator only if the current config still specifies `admin = false` for that member. On PostgreSQL 16 and later, pgschema refuses to change a protected creator grant or remove an administrator's authority while retaining grants that depend on it.
+Writing `admin = false` explicitly removes administrative rights even from a named external member. On PostgreSQL 15 this uses `REVOKE ADMIN OPTION FOR` and keeps the membership. A saved plan can demote an administrator only if the current config still specifies `admin = false` for that member. On PostgreSQL 16 and later, pgschema refuses to change a protected creator grant or remove an administrator's authority while retaining grants that depend on it.
 
 ## Plan Output
 
@@ -216,7 +212,7 @@ Roles belong to the cluster, but `pgschema` runs per schema. When several runs t
 
 With a `[cluster]` table, the attributes and all direct membership grants of the managed roles are part of the [schema fingerprint](/cli/apply#schema-fingerprint-validation). If one changes between `plan` and `apply`, `apply` stops and asks for a new plan. This also happens if an external role named in a membership disappears before the grant.
 
-When you apply a saved plan with `--plan`, use the same `pgschema.toml` the plan was generated with.
+Regenerate saved plans after editing `pgschema.toml`. Before running any group, `apply` checks that each role being created or altered still has a section. It also checks that the granted role still lists members receiving grants or option changes and omits members losing their membership. The saved SQL still determines the attribute values to apply.
 
 ## What It Does Not Do
 
