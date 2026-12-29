@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/pgplex/pgschema/ir"
@@ -14,8 +15,8 @@ import (
 //
 // first goes before the schema's steps (CREATE ROLE, ALTER ROLE, GRANT), so
 // the schema can grant to and be owned by a role the same plan creates. last
-// goes after them (DROP ROLE), once the schema's steps have removed what
-// they can of the role's privileges.
+// goes after them (REVOKE, DROP ROLE), once the schema's steps have
+// finished using the old privileges.
 func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (first, last []Diff, err error) {
 	if config == nil || current == nil {
 		return nil, nil, nil
@@ -67,17 +68,19 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 
 	rows := make(map[ir.RoleMembershipPair][]*ir.RoleMembership)
 	for _, membership := range current.Memberships {
-		pair := ir.RoleMembershipPair{Role: membership.Role, Member: membership.Member}
+		if !config.Creates(membership.Role) {
+			continue
+		}
+		pair := membership.Pair()
 		rows[pair] = append(rows[pair], membership)
 	}
 	var grants []Diff
 	for _, pair := range config.Memberships() {
-		for _, name := range []string{pair.Role, pair.Member} {
-			if !current.Existing[name] && !config.Creates(name) {
-				return nil, nil, fmt.Errorf("role %s is named in a membership of [cluster] but does not exist on the target database and has no cluster.roles.%s section to create it", ir.QuoteIdentifier(name), name)
-			}
+		if !current.Existing[pair.Member] && !config.Creates(pair.Member) {
+			return nil, nil, fmt.Errorf("role %s is named in a membership of [cluster] but does not exist on the target database and has no cluster.roles.%s section to create it", ir.QuoteIdentifier(pair.Member), pair.Member)
 		}
 		existing := rows[pair]
+		delete(rows, pair)
 		if len(existing) == 0 {
 			grants = append(grants, Diff{
 				Statements: []SQLStatement{{
@@ -102,8 +105,81 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 
 	first = append(first, creates...)
 	first = append(first, alters...)
+	revokes, err := revokeMemberships(current, rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	// When reversing memberships, PostgreSQL would reject a new grant
+	// before the old link is removed. Otherwise retain access through DDL.
+	revokeFirst, err := config.RevokeBeforeGrant(current)
+	if err != nil {
+		return nil, nil, err
+	}
+	if revokeFirst {
+		first = append(first, revokes...)
+	} else {
+		last = slices.Concat(revokes, last)
+	}
 	first = append(first, grants...)
 	return first, last, nil
+}
+
+// revokeMemberships removes each unlisted pair, in catalog order except
+// where a grant depends on another member's ADMIN option. Revoke those
+// grants first. Never CASCADE into a membership the user wants to keep.
+func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*ir.RoleMembership) ([]Diff, error) {
+	if len(extra) == 0 {
+		return nil, nil
+	}
+	dependents := make(map[ir.RoleMembershipPair][]ir.RoleMembershipPair)
+	if current.MultipleGrantors {
+		for _, row := range current.Memberships {
+			grantor := ir.RoleMembershipPair{Role: row.Role, Member: row.Grantor}
+			grants := extra[grantor]
+			if len(grants) == 0 || row.Grantor == current.BootstrapSuperuser || slices.ContainsFunc(grants, current.CreatorAdmin) {
+				continue
+			}
+			if extra[row.Pair()] == nil {
+				return nil, fmt.Errorf("cannot revoke %s from %s: the grant to %s depends on that administrator. Move the grant to another administrator before removing %s",
+					ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Grantor), ir.QuoteIdentifier(row.Member), ir.QuoteIdentifier(row.Grantor))
+			}
+			dependents[grantor] = append(dependents[grantor], row.Pair())
+		}
+	}
+
+	var revokes []Diff
+	var visit func(ir.RoleMembershipPair)
+	visit = func(pair ir.RoleMembershipPair) {
+		rows := extra[pair]
+		if len(rows) == 0 {
+			return
+		}
+		delete(extra, pair)
+		for _, dependent := range dependents[pair] {
+			visit(dependent)
+		}
+		step := Diff{
+			Type: DiffTypeRoleMembership, Operation: DiffOperationDrop,
+			Path: Path(pair.Role, pair.Member), Source: rows[0],
+		}
+		for _, row := range rows {
+			if current.CreatorAdmin(row) {
+				continue
+			}
+			sql := fmt.Sprintf("REVOKE %s FROM %s", ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Member))
+			if current.MultipleGrantors {
+				sql += " GRANTED BY " + ir.QuoteIdentifier(row.Grantor)
+			}
+			step.Statements = append(step.Statements, SQLStatement{SQL: sql + ";", CanRunInTransaction: true})
+		}
+		if len(step.Statements) > 0 {
+			revokes = append(revokes, step)
+		}
+	}
+	for _, row := range current.Memberships {
+		visit(row.Pair())
+	}
+	return revokes, nil
 }
 
 func roleStep(operation DiffOperation, role *ir.Role, statement string) Diff {
@@ -116,31 +192,43 @@ func roleStep(operation DiffOperation, role *ir.Role, statement string) Diff {
 	}
 }
 
-// roleOptions returns the role options that put the written keys of want into
-// effect. With existing nil the role is being created and every written key
-// is spelled out; otherwise only the ones whose value differs. A key that is
-// not written is never an option: PostgreSQL's default applies to a new role,
-// and an existing one keeps what it has.
+// roleOptions spells out the configured options on CREATE. On ALTER,
+// compare every supported attribute, using CREATE ROLE defaults for
+// omitted keys so a role has the same state however it was provisioned.
 func roleOptions(want ir.RoleConfig, existing *ir.Role) []string {
+	creating := existing == nil
+	if creating {
+		existing = &ir.Role{}
+	}
 	var options []string
-	flag := func(want *bool, has func(*ir.Role) bool, keyword string) {
-		if want == nil || (existing != nil && has(existing) == *want) {
+	flag := func(value *bool, current, defaultValue bool, keyword string) {
+		if value == nil {
+			if creating {
+				return
+			}
+			value = &defaultValue
+		}
+		if !creating && current == *value {
 			return
 		}
-		if !*want {
+		if !*value {
 			keyword = "NO" + keyword
 		}
 		options = append(options, keyword)
 	}
-	flag(want.Superuser, func(role *ir.Role) bool { return role.Superuser }, "SUPERUSER")
-	flag(want.CreateDB, func(role *ir.Role) bool { return role.CreateDB }, "CREATEDB")
-	flag(want.CreateRole, func(role *ir.Role) bool { return role.CreateRole }, "CREATEROLE")
-	flag(want.Inherit, func(role *ir.Role) bool { return role.Inherit }, "INHERIT")
-	flag(want.Login, func(role *ir.Role) bool { return role.Login }, "LOGIN")
-	flag(want.Replication, func(role *ir.Role) bool { return role.Replication }, "REPLICATION")
-	flag(want.BypassRLS, func(role *ir.Role) bool { return role.BypassRLS }, "BYPASSRLS")
-	if want.ConnectionLimit != nil && (existing == nil || existing.ConnectionLimit != *want.ConnectionLimit) {
-		options = append(options, fmt.Sprintf("CONNECTION LIMIT %d", *want.ConnectionLimit))
+	flag(want.Superuser, existing.Superuser, false, "SUPERUSER")
+	flag(want.CreateDB, existing.CreateDB, false, "CREATEDB")
+	flag(want.CreateRole, existing.CreateRole, false, "CREATEROLE")
+	flag(want.Inherit, existing.Inherit, true, "INHERIT")
+	flag(want.Login, existing.Login, false, "LOGIN")
+	flag(want.Replication, existing.Replication, false, "REPLICATION")
+	flag(want.BypassRLS, existing.BypassRLS, false, "BYPASSRLS")
+	limit := -1
+	if want.ConnectionLimit != nil {
+		limit = *want.ConnectionLimit
+	}
+	if (creating && want.ConnectionLimit != nil) || (!creating && existing.ConnectionLimit != limit) {
+		options = append(options, fmt.Sprintf("CONNECTION LIMIT %d", limit))
 	}
 	return options
 }

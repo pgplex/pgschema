@@ -21,10 +21,10 @@ func TestGenerateClusterMigration(t *testing.T) {
 	yes, no, limit := true, false, 5
 	config := &ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
 		// Created, with only the written keys spelled out
-		"app_reporting": {Login: &yes, Inherit: &no, ConnectionLimit: &limit, MemberOf: []string{"pg_read_all_data"}},
+		"app_reporting": {Login: &yes, Inherit: &no, ConnectionLimit: &limit},
 		// Created with nothing written
 		"App Owner": {Members: []string{"deploy_bot", "app_admin"}},
-		// Exists: one written key differs, one matches, the rest are not written
+		// Existing role with drift in both explicit and defaulted attributes
 		"app_runtime": {Login: &no, CreateDB: &no, Members: []string{"app_login"}},
 		// Exists and matches
 		"app_admin": {CreateRole: &yes},
@@ -41,8 +41,12 @@ func TestGenerateClusterMigration(t *testing.T) {
 		Memberships: []*ir.RoleMembership{
 			// Usable, from another grantor: left as it is
 			{Role: "app_runtime", Member: "app_login", Grantor: "dba", Inherit: true},
+			// Remove the old member after schema changes, before retiring it.
+			{Role: "app_runtime", Member: "app_legacy", Grantor: "dba", Inherit: true},
+			// A role without a section keeps its grants to managed roles.
+			{Role: "external", Member: "app_admin", Grantor: "dba", Inherit: true},
 		},
-		Existing:           map[string]bool{"app_runtime": true, "app_admin": true, "app_legacy": true, "deploy_bot": true, "app_login": true, "pg_read_all_data": true},
+		Existing:           map[string]bool{"app_runtime": true, "app_admin": true, "app_legacy": true, "deploy_bot": true, "app_login": true},
 		CurrentUser:        "app_admin",
 		BootstrapSuperuser: "postgres",
 	}
@@ -53,15 +57,17 @@ func TestGenerateClusterMigration(t *testing.T) {
 	wantFirst := []string{
 		`role/create App Owner: CREATE ROLE "App Owner";`,
 		`role/create app_reporting: CREATE ROLE app_reporting WITH NOINHERIT LOGIN CONNECTION LIMIT 5;`,
-		`role/alter app_runtime: ALTER ROLE app_runtime WITH NOLOGIN;`,
+		`role/alter app_runtime: ALTER ROLE app_runtime WITH NOSUPERUSER NOLOGIN CONNECTION LIMIT -1;`,
 		`role.membership/create App Owner.app_admin: GRANT "App Owner" TO app_admin;`,
 		`role.membership/create App Owner.deploy_bot: GRANT "App Owner" TO deploy_bot;`,
-		`role.membership/create pg_read_all_data.app_reporting: GRANT pg_read_all_data TO app_reporting;`,
 	}
 	if got := roleTestSQL(first); strings.Join(got, "\n") != strings.Join(wantFirst, "\n") {
 		t.Errorf("first:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantFirst, "\n"))
 	}
-	wantLast := []string{`role/drop app_legacy: DROP ROLE app_legacy;`}
+	wantLast := []string{
+		`role.membership/drop app_runtime.app_legacy: REVOKE app_runtime FROM app_legacy;`,
+		`role/drop app_legacy: DROP ROLE app_legacy;`,
+	}
 	if got := roleTestSQL(last); strings.Join(got, "\n") != strings.Join(wantLast, "\n") {
 		t.Errorf("last:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantLast, "\n"))
 	}
@@ -77,8 +83,8 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 	target := func() *ir.Cluster {
 		return &ir.Cluster{
 			Roles: map[string]*ir.Role{
-				"deployer": {Name: "deployer", Login: true, Inherit: true},
-				"team":     {Name: "team", Inherit: true},
+				"deployer": {Name: "deployer", Login: true, Inherit: true, ConnectionLimit: -1},
+				"team":     {Name: "team", Inherit: true, ConnectionLimit: -1},
 			},
 			Existing:           map[string]bool{"deployer": true, "team": true, "bob": true, "postgres": true},
 			CurrentUser:        "deployer",
@@ -152,7 +158,8 @@ func TestGenerateClusterMigrationErrors(t *testing.T) {
 	// The connected role may be declared and granted a membership, as long
 	// as the role itself is left as it is.
 	first, _, err := GenerateClusterMigration(&ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
-		"deployer": {Login: &yes, MemberOf: []string{"team"}},
+		"deployer": {Login: &yes},
+		"team":     {Members: []string{"deployer"}},
 	}}, target())
 	if err != nil {
 		t.Fatalf("GenerateClusterMigration() error = %v", err)

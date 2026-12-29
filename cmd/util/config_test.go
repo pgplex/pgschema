@@ -529,12 +529,11 @@ func TestLoadConfig_Cluster(t *testing.T) {
 members = ["deploy_bot"]
 
 [cluster.roles.app_runtime]
-members = ["app_login"]
+members = ["app_reporting", "app_login"]
 
 [cluster.roles.app_reporting]
 login = true
 connection_limit = 5
-member_of = ["pg_read_all_data", "app_runtime"]
 
 [cluster.roles.app_legacy]
 state = "absent"
@@ -573,7 +572,7 @@ owner = "app_owner"
 	for _, pair := range cluster.Memberships() {
 		pairs = append(pairs, pair.Member+"->"+pair.Role)
 	}
-	want := "deploy_bot->app_owner,app_login->app_runtime,app_reporting->app_runtime,app_reporting->pg_read_all_data"
+	want := "deploy_bot->app_owner,app_login->app_runtime,app_reporting->app_runtime"
 	if got := strings.Join(pairs, ","); got != want {
 		t.Errorf("Memberships() = %s, want %s", got, want)
 	}
@@ -588,14 +587,12 @@ owner = "app_owner"
 	}
 }
 
-// A membership declared from both sides is one membership.
+// Duplicate names declare a single membership.
 func TestLoadConfig_ClusterMembershipDeclaredTwice(t *testing.T) {
 	config, err := LoadConfig(writeConfig(t, `
 [cluster.roles.team]
 members = ["bob", "bob"]
 
-[cluster.roles.bob]
-member_of = ["team"]
 `))
 	if err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
@@ -617,16 +614,16 @@ func TestLoadConfig_ClusterInvalid(t *testing.T) {
 		{name: "reserved name", content: "[cluster.roles.pg_monitor]\n", want: `"pg_"`},
 		{name: "public grantee", content: "[cluster.roles.public]\n", want: "reserved by PostgreSQL"},
 		{name: "reserved none", content: "[cluster.roles.none]\n", want: "reserved by PostgreSQL"},
-		{name: "implicit membership", content: "[cluster.roles.app]\nmember_of = [\"pg_database_owner\"]\n", want: "membership is implicit"},
-		{name: "indirect membership cycle", content: "[cluster.roles.a]\nmembers = [\"b\"]\nmember_of = [\"c\"]\n[cluster.roles.b]\nmembers = [\"c\"]\n", want: "membership cycle"},
+		{name: "implicit membership", content: "[cluster.roles.app]\nmembers = [\"pg_database_owner\"]\n", want: "membership is implicit"},
+		{name: "indirect membership cycle", content: "[cluster.roles.a]\nmembers = [\"b\"]\n[cluster.roles.b]\nmembers = [\"c\"]\n[cluster.roles.c]\nmembers = [\"a\"]\n", want: "membership cycle"},
 		{name: "connection limit overflow", content: "[cluster.roles.app]\nconnection_limit = 2147483648\n", want: "connection_limit is 2147483648"},
 		{name: "reserved name declared absent", content: "[cluster.roles.pg_monitor]\nstate = \"absent\"\n", want: `"pg_"`},
 		{name: "member being retired", content: "[cluster.roles.app]\nmembers = [\"old\"]\n[cluster.roles.old]\nstate = \"absent\"\n", want: "cluster.roles.old declares absent"},
-		{name: "member of a role being retired", content: "[cluster.roles.app]\nmember_of = [\"old\"]\n[cluster.roles.old]\nstate = \"absent\"\n", want: "cluster.roles.old declares absent"},
+		{name: "removed member_of", content: "[cluster.roles.app]\nmember_of = [\"old\"]\n", want: "use members on the granted role"},
 		{name: "database owner being retired", content: "[database]\nowner = \"old\"\n[cluster.roles.old]\nstate = \"absent\"\n", want: "database.owner names old"},
 		{name: "owner being retired", content: "[schema]\nowner = \"old\"\n[cluster.roles.old]\nstate = \"absent\"\n", want: "schema.owner names old"},
 		{name: "member of itself", content: "[cluster.roles.app]\nmembers = [\"app\"]\n", want: "names the role itself"},
-		{name: "empty member", content: "[cluster.roles.app]\nmember_of = [\"\"]\n", want: "empty role name"},
+		{name: "empty member", content: "[cluster.roles.app]\nmembers = [\"\"]\n", want: "empty role name"},
 		{name: "connection limit below -1", content: "[cluster.roles.app]\nconnection_limit = -2\n", want: "connection_limit is -2"},
 		{name: "password", content: "[cluster.roles.app]\npassword = \"secret\"\n", want: "cluster.roles.app.password"},
 		{name: "misspelt key", content: "[cluster.roles.app]\nlogn = true\n", want: "cluster.roles.app.logn"},

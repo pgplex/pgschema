@@ -9,70 +9,70 @@ By default `pgschema` does not manage roles: they belong to the whole PostgreSQL
 members = ["deploy_bot"]
 
 [cluster.roles.app_runtime]
-members = ["app_login"]
+members = ["app_login", "app_reporting"]
 
 [cluster.roles.app_reporting]
 login = true
 connection_limit = 5
-member_of = ["pg_read_all_data", "app_runtime"]
 
 [cluster.roles.app_legacy]
 state = "absent"
 ```
 
-The sections are state, like the rest of the schema: `plan` compares them with the target's catalogs and `apply` makes the target match. Roles are never created on the plan database from this file. Without a `[cluster]` table nothing changes, so existing projects are not affected.
-
 ## What Is Managed
 
-`pgschema` manages a role only when it has a section, named by its exact name. Every other role on the server is external: it is never created, altered or dropped, whatever its name. This includes the roles of your cloud provider and of other applications.
+**A role section manages every supported attribute and the complete list of direct members.** PostgreSQL defaults apply to omitted attributes on both new and existing roles. Omitting `members` means `members = []`.
 
 | Section | Result |
 | --- | --- |
-| `[cluster.roles.app]` with no keys | The role exists. Its attributes are left as they are. |
-| `[cluster.roles.app]` with keys | The role exists, and each written key is enforced. |
-| `state = "absent"` | The role is dropped if it exists. |
-| No section | The role is not managed. |
+| No section | Leave the role and its list of members alone. |
+| `[cluster.roles.app]` with no keys | Ensure the role exists with default attributes and no direct members. |
+| `[cluster.roles.app]` with keys | Enforce the supplied values and defaults for everything else in the table below. |
+| `state = "absent"` | Drop the role if it exists. |
 
-Removing a section stops managing the role. It does not drop it, and its memberships stay.
+To stop managing a role, remove its section. To drop it, set `state = "absent"`. A role can still be a member of a managed role without having a section of its own.
+
+<Warning>
+  **Upgrading from additive memberships?** Review every role section before applying. An omitted `login` can disable logins, and unlisted members can lose access. List every non-default attribute and member you want to keep. Run `pgschema plan` and check all `ALTER ROLE` and `REVOKE` statements.
+
+  The `member_of` key has been removed. For example, replace `member_of = ["app_runtime"]` under `app_login` by including `app_login` in the complete `members` list under `app_runtime`. Manage grants of external or predefined roles such as `pg_read_all_data` outside pgschema.
+</Warning>
 
 ## Keys
 
-| Key | Type | Meaning |
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `state` | string | `"present"` (default) or `"absent"` |
-| `login` | boolean | `LOGIN` / `NOLOGIN` |
-| `superuser` | boolean | `SUPERUSER` / `NOSUPERUSER` |
-| `createdb` | boolean | `CREATEDB` / `NOCREATEDB` |
-| `createrole` | boolean | `CREATEROLE` / `NOCREATEROLE` |
-| `inherit` | boolean | `INHERIT` / `NOINHERIT` |
-| `replication` | boolean | `REPLICATION` / `NOREPLICATION` |
-| `bypassrls` | boolean | `BYPASSRLS` / `NOBYPASSRLS` |
-| `connection_limit` | integer | `CONNECTION LIMIT`, `-1` for no limit |
-| `members` | list of role names | Roles that are members of this role |
-| `member_of` | list of role names | Roles this role is a member of |
-
-Only the keys you write are compared. A key you leave out is not reset on an existing role, and takes PostgreSQL's default when `pgschema` creates the role. A role created from an empty section cannot log in, because `CREATE ROLE` defaults to `NOLOGIN`.
+| `state` | `"present"` | `"present"` or `"absent"` |
+| `login` | `false` | `LOGIN` / `NOLOGIN` |
+| `superuser` | `false` | `SUPERUSER` / `NOSUPERUSER` |
+| `createdb` | `false` | `CREATEDB` / `NOCREATEDB` |
+| `createrole` | `false` | `CREATEROLE` / `NOCREATEROLE` |
+| `inherit` | `true` | `INHERIT` / `NOINHERIT` |
+| `replication` | `false` | `REPLICATION` / `NOREPLICATION` |
+| `bypassrls` | `false` | `BYPASSRLS` / `NOBYPASSRLS` |
+| `connection_limit` | `-1` | Integer connection limit, `-1` for no limit |
+| `members` | `[]` | All direct members of this role |
 
 There is no password key. `pgschema` never reads or writes passwords: set them with `ALTER ROLE ... PASSWORD`, `\password` or your secret manager.
 
-An absent role cannot have other keys, and cannot be named in `members`, `member_of`, `[schema] owner` or `[database] owner`.
+An absent role cannot have other keys, and cannot be named in `members`, `[schema] owner` or `[database] owner`.
 
 ## Memberships
 
-`members` and `member_of` declare the same thing from either side. Use whichever reads better; declaring a membership twice is fine.
+Suppose Alice and Bob are members of `app_runtime`. The following section keeps Alice, adds Charlie and revokes Bob's membership.
 
 ```toml
 [cluster.roles.app_runtime]
-members = ["app_login"]          # GRANT app_runtime TO app_login
+members = ["alice", "charlie"]
 ```
 
-A name in these lists may be a role without a section, such as an existing login or a predefined role like `pg_read_all_data`. It must exist on the target, and naming it never lets `pgschema` create, alter or drop it.
+A login without its own section must already exist on the target. Changing its membership leaves the login itself untouched. Only direct grants count. Bob may still inherit access through another role.
 
-Memberships are additive:
+If another tool issues temporary memberships in `app_runtime`, omit the entire `app_runtime` section. You can still grant object privileges to it in your schema files.
 
-- a declared membership that is missing is granted with a plain `GRANT role TO member`
-- a membership you remove from the file is **not** revoked
-- the options (`ADMIN`, `INHERIT`, `SET`) and the grantor of an existing membership are left alone
+On PostgreSQL 16 and later, different grantors can grant the same membership. To remove a member, pgschema issues a `REVOKE ... GRANTED BY` for each grantor. The applying role needs authority to act for those grantors. If removing an administrator would invalidate a grant you want to keep, planning stops. Move the grant to another administrator before retrying. pgschema never uses `CASCADE` to revoke memberships.
+
+On PostgreSQL 16 and later, a non-superuser who creates a role gets an administrative grant on it. pgschema preserves grants from the bootstrap superuser that carry only `ADMIN` with both `INHERIT` and `SET` disabled. A separate grant giving the creator access follows the regular membership list. If your deployment role uses `createrole_self_grant`, include that role in `members` to keep the access PostgreSQL grants at creation.
 
 On PostgreSQL 16 and later, a membership can exist without letting the member use the role: one granted `WITH INHERIT FALSE, SET FALSE`, or the row a role's creator gets automatically, which carries `ADMIN` only. If a declared membership exists only in that form, `plan` fails and prints the statement that repairs it:
 
@@ -99,7 +99,7 @@ Roles:
 
 Memberships:
   + app_login in app_runtime
-  + app_reporting in pg_read_all_data
+  + app_reporting in app_runtime
 ```
 
 ```sql
@@ -109,7 +109,7 @@ CREATE ROLE app_runtime;
 
 GRANT app_runtime TO app_login;
 
-GRANT pg_read_all_data TO app_reporting;
+GRANT app_runtime TO app_reporting;
 
 CREATE TABLE IF NOT EXISTS item (
     id integer,
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS item (
 GRANT SELECT ON TABLE item TO app_runtime;
 ```
 
-A role whose written keys differ from the target gets one `ALTER ROLE` with only the differing options.
+A role whose attributes differ from the target gets one `ALTER ROLE` with only the differing options.
 
 ## Dropping a Role
 
@@ -172,12 +172,12 @@ Roles belong to the cluster, but `pgschema` runs per schema. When several runs t
 
 ## Concurrent Change Detection
 
-With a `[cluster]` table, the attributes of the managed roles and the declared memberships are part of the [schema fingerprint](/cli/apply#schema-fingerprint-validation). If one changes between `plan` and `apply`, `apply` stops and asks for a new plan. This also happens if an external role named in a membership disappears before the grant.
+With a `[cluster]` table, the attributes and all direct membership grants of the managed roles are part of the [schema fingerprint](/cli/apply#schema-fingerprint-validation). If one changes between `plan` and `apply`, `apply` stops and asks for a new plan. This also happens if an external role named in a membership disappears before the grant.
 
 When you apply a saved plan with `--plan`, use the same `pgschema.toml` the plan was generated with.
 
 ## What It Does Not Do
 
 - Passwords, `VALID UNTIL` and per-role settings (`ALTER ROLE ... SET`) are not managed.
-- Memberships are never revoked, and their options are never changed.
-- `dump` does not write roles. Write the sections for the roles you want managed by hand; an empty section adopts an existing role without changing it.
+- The options and grantors of retained memberships are left unchanged.
+- `dump` does not write roles. Write the sections for the roles you want managed by hand.

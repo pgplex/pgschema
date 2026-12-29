@@ -204,7 +204,8 @@ func TestRefuseForbiddenOwnerChange_LeavesToPostgreSQL(t *testing.T) {
 	// Unrelated role steps cannot make it possible to SET ROLE to ocl_owner.
 	alter := plan.Step{Type: "role", Operation: "alter", Path: "ocl_other", SQL: "ALTER ROLE ocl_other LOGIN;"}
 	otherGrant := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_owner.ocl_other", SQL: "GRANT ocl_owner TO ocl_other;"}
-	for _, unrelated := range []plan.Step{created, alter, otherGrant} {
+	revoke := plan.Step{Type: "role.membership", Operation: "drop", Path: "ocl_other.ocl_user", SQL: "REVOKE ocl_other FROM ocl_user;"}
+	for _, unrelated := range []plan.Step{created, alter, otherGrant, revoke} {
 		require.ErrorContains(t, check("ocl_user", "pw", unrelated, change), "cannot SET ROLE to ocl_owner")
 	}
 	db.Exec(t, "CREATE ROLE ocl_other; GRANT ocl_other TO ocl_user")

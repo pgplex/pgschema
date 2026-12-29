@@ -156,6 +156,9 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 		keys := make([]string, len(undecoded))
 		for i, key := range undecoded {
 			keys[i] = key.String()
+			if len(key) == 4 && key[0] == "cluster" && key[1] == "roles" && key[3] == "member_of" {
+				return nil, fmt.Errorf("%s in %s is no longer supported: use members on the granted role and list every member to keep, or manage the grant outside pgschema (see %s)", keys[i], filePath, clusterDocsURL)
+			}
 			// Not skipped silently: with the key set to false, the next plan
 			// starts to RESET settings the schema files do not declare.
 			if keys[i] == removedStorageParametersKey {

@@ -23,13 +23,12 @@ const reservedRolePrefix = "pg_"
 // compared with the target's catalogs and never run on the plan database.
 type ClusterConfig struct {
 	// Roles maps a role's exact name to its section. A role named only in
-	// another role's members or member_of is not managed.
+	// another role's members list is not itself managed.
 	Roles map[string]RoleConfig `toml:"roles,omitempty"`
 }
 
-// RoleConfig is one [cluster.roles.<name>] section. Only the attributes that
-// are written are enforced: a nil one is not compared on an existing role and
-// takes PostgreSQL's default when the role is created.
+// RoleConfig is one [cluster.roles.<name>] section. Omitted attributes
+// take PostgreSQL's CREATE ROLE defaults, including on existing roles.
 type RoleConfig struct {
 	// State is "present" (the default) or "absent". An absent role is dropped
 	// if it exists and can have no other key.
@@ -42,10 +41,8 @@ type RoleConfig struct {
 	Replication     *bool  `toml:"replication,omitempty"`
 	BypassRLS       *bool  `toml:"bypassrls,omitempty"`
 	ConnectionLimit *int   `toml:"connection_limit,omitempty"`
-	// Members are the roles granted this role; MemberOf the roles this role
-	// is granted. Either may name a role that is not managed.
-	Members  []string `toml:"members,omitempty"`
-	MemberOf []string `toml:"member_of,omitempty"`
+	// Members is the complete set of direct members. Omitted means empty.
+	Members []string `toml:"members,omitempty"`
 }
 
 // Absent reports whether the section retires the role.
@@ -57,7 +54,7 @@ func (role RoleConfig) Absent() bool {
 func (role RoleConfig) hasSettings() bool {
 	return role.Login != nil || role.Superuser != nil || role.CreateDB != nil || role.CreateRole != nil ||
 		role.Inherit != nil || role.Replication != nil || role.BypassRLS != nil || role.ConnectionLimit != nil ||
-		role.Members != nil || role.MemberOf != nil
+		role.Members != nil
 }
 
 // RoleMembershipPair is a declared membership: Member is granted Role.
@@ -99,34 +96,16 @@ func (cluster *ClusterConfig) Retires(name string) bool {
 }
 
 // Memberships returns the declared memberships, each pair once, sorted by
-// role and then member. A pair can be declared from both sides.
+// role and then member.
 func (cluster *ClusterConfig) Memberships() []RoleMembershipPair {
-	if cluster == nil {
-		return nil
-	}
-	seen := make(map[RoleMembershipPair]bool)
 	var pairs []RoleMembershipPair
-	add := func(pair RoleMembershipPair) {
-		if !seen[pair] {
-			seen[pair] = true
-			pairs = append(pairs, pair)
-		}
-	}
 	for _, name := range cluster.RoleNames() {
-		role := cluster.Roles[name]
-		for _, member := range role.Members {
-			add(RoleMembershipPair{Role: name, Member: member})
-		}
-		for _, group := range role.MemberOf {
-			add(RoleMembershipPair{Role: group, Member: name})
+		members := slices.Clone(cluster.Roles[name].Members)
+		slices.Sort(members)
+		for _, member := range slices.Compact(members) {
+			pairs = append(pairs, RoleMembershipPair{Role: name, Member: member})
 		}
 	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].Role != pairs[j].Role {
-			return pairs[i].Role < pairs[j].Role
-		}
-		return pairs[i].Member < pairs[j].Member
-	})
 	return pairs
 }
 
@@ -134,7 +113,7 @@ func (cluster *ClusterConfig) Memberships() []RoleMembershipPair {
 func (cluster *ClusterConfig) ReferencedRoles() []string {
 	names := cluster.RoleNames()
 	for _, pair := range cluster.Memberships() {
-		names = append(names, pair.Role, pair.Member)
+		names = append(names, pair.Member)
 	}
 	sort.Strings(names)
 	return slices.Compact(names)
@@ -170,26 +149,43 @@ func (cluster *ClusterConfig) Validate() error {
 		if role.ConnectionLimit != nil && (*role.ConnectionLimit < -1 || *role.ConnectionLimit > math.MaxInt32) {
 			return fmt.Errorf("%s: connection_limit is %d, want -1 (no limit) or 0 to %d", section, *role.ConnectionLimit, math.MaxInt32)
 		}
-		for key, list := range map[string][]string{"members": role.Members, "member_of": role.MemberOf} {
-			for _, other := range list {
-				switch {
-				case strings.TrimSpace(other) == "":
-					return fmt.Errorf("%s: %s has an empty role name", section, key)
-				case other == "pg_database_owner":
-					return fmt.Errorf("%s: %s names pg_database_owner, whose membership is implicit", section, key)
-				case other == name:
-					return fmt.Errorf("%s: %s names the role itself", section, key)
-				case cluster.Retires(other):
-					return fmt.Errorf("%s: %s names %s, which cluster.roles.%s declares absent", section, key, other, other)
-				}
+		for _, member := range role.Members {
+			switch {
+			case strings.TrimSpace(member) == "":
+				return fmt.Errorf("%s: members has an empty role name", section)
+			case member == "pg_database_owner":
+				return fmt.Errorf("%s: members names pg_database_owner, whose membership is implicit", section)
+			case member == name:
+				return fmt.Errorf("%s: members names the role itself", section)
+			case cluster.Retires(member):
+				return fmt.Errorf("%s: members names %s, which cluster.roles.%s declares absent", section, member, member)
 			}
 		}
 	}
 	return validateMemberships(cluster.Memberships())
 }
 
+// RevokeBeforeGrant checks the final graph first, including paths that
+// cannot be removed by this plan. A cycle only in the combined graph is
+// temporary and can be avoided by revoking the old grants first.
+func (cluster *ClusterConfig) RevokeBeforeGrant(current *Cluster) (bool, error) {
+	pairs := append(cluster.Memberships(), current.ExternalPaths...)
+	for _, row := range current.Memberships {
+		if current.CreatorAdmin(row) {
+			pairs = append(pairs, row.Pair())
+		}
+	}
+	if err := validateMemberships(pairs); err != nil {
+		return false, err
+	}
+	for _, row := range current.Memberships {
+		pairs = append(pairs, row.Pair())
+	}
+	return validateMemberships(pairs) != nil, nil
+}
+
 // PostgreSQL rejects even indirect membership in oneself. Check the declared
-// graph in a stable order, including links declared from opposite sides.
+// graph in a stable order.
 func validateMemberships(pairs []RoleMembershipPair) error {
 	members := make(map[string][]string)
 	for _, pair := range pairs {
@@ -225,8 +221,11 @@ func validateMemberships(pairs []RoleMembershipPair) error {
 type Cluster struct {
 	// Roles holds the managed roles the target has, by name.
 	Roles map[string]*Role `json:"roles,omitempty"`
-	// Memberships holds the target's rows for the declared memberships.
+	// Memberships includes every direct grant of each managed role.
 	Memberships []*RoleMembership `json:"memberships,omitempty"`
+	// ExternalPaths links external members to managed roles reachable
+	// through external grants. They affect ordering, never reconciliation.
+	ExternalPaths []RoleMembershipPair `json:"external_paths,omitempty"`
 	// A plan requires all external roles in a membership to exist. If one
 	// disappears before apply, even a membership yet to be granted must
 	// change the fingerprint. Valid plans keep their original fingerprint.
@@ -240,6 +239,9 @@ type Cluster struct {
 	SessionUser string `json:"-"`
 	// BootstrapSuperuser is the role the cluster was initialized with.
 	BootstrapSuperuser string `json:"-"`
+	// MultipleGrantors is true on PostgreSQL 16+, where each grantor
+	// records its own membership and REVOKE must identify the grantor.
+	MultipleGrantors bool `json:"-"`
 	// MaxNameLength is the longest name the target keeps, in bytes.
 	MaxNameLength int `json:"-"`
 }
@@ -272,6 +274,17 @@ type RoleMembership struct {
 	Set     bool   `json:"set"`
 }
 
+// CreatorAdmin identifies the ADMIN-only grant PostgreSQL 16+ makes
+// from the bootstrap role to a non-superuser creator.
+func (cluster *Cluster) CreatorAdmin(row *RoleMembership) bool {
+	return row.Admin && !row.Usable() && row.Grantor == cluster.BootstrapSuperuser
+}
+
+// Pair identifies a membership across grantors.
+func (membership *RoleMembership) Pair() RoleMembershipPair {
+	return RoleMembershipPair{Role: membership.Role, Member: membership.Member}
+}
+
 // GetObjectName returns "role.member".
 func (membership *RoleMembership) GetObjectName() string {
 	return membership.Role + "." + membership.Member
@@ -291,16 +304,15 @@ func (i *Inspector) SetManagedCluster(config *ClusterConfig) {
 	i.clusterConfig = config
 }
 
-// buildCluster reads the managed roles and the rows of the declared
-// memberships.
+// buildCluster reads the managed roles and their managed membership lists.
 func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 	config := i.clusterConfig
 	cluster := &Cluster{Roles: make(map[string]*Role), Existing: make(map[string]bool)}
 
 	if err := i.db.QueryRowContext(ctx, `
 		SELECT current_user, session_user, COALESCE((SELECT rolname FROM pg_catalog.pg_roles WHERE oid = 10), ''),
-		       current_setting('max_identifier_length')::int`,
-	).Scan(&cluster.CurrentUser, &cluster.SessionUser, &cluster.BootstrapSuperuser, &cluster.MaxNameLength); err != nil {
+		       current_setting('max_identifier_length')::int, current_setting('server_version_num')::int >= 160000`,
+	).Scan(&cluster.CurrentUser, &cluster.SessionUser, &cluster.BootstrapSuperuser, &cluster.MaxNameLength, &cluster.MultipleGrantors); err != nil {
 		return fmt.Errorf("failed to read the connected role: %w", err)
 	}
 
@@ -334,10 +346,6 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 		}
 	}
 
-	declared := make(map[RoleMembershipPair]bool)
-	for _, pair := range config.Memberships() {
-		declared[pair] = true
-	}
 	// inherit_option and set_option arrived in PostgreSQL 16; read through
 	// to_jsonb they are null before it.
 	memberships, err := i.db.QueryContext(ctx, `
@@ -348,8 +356,8 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 		JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
 		JOIN pg_catalog.pg_roles m ON m.oid = am.member
 		LEFT JOIN pg_catalog.pg_roles g ON g.oid = am.grantor
-		WHERE r.rolname = ANY($1::text[]) AND m.rolname = ANY($1::text[])
-		ORDER BY r.rolname, m.rolname, g.rolname`, referenced)
+		WHERE r.rolname = ANY($1::text[])
+		ORDER BY r.rolname, m.rolname, g.rolname`, config.RoleNames())
 	if err != nil {
 		return fmt.Errorf("failed to read role memberships: %w", err)
 	}
@@ -360,14 +368,63 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 			&membership.Admin, &membership.Inherit, &membership.Set); err != nil {
 			return fmt.Errorf("failed to scan a role membership: %w", err)
 		}
-		if declared[RoleMembershipPair{Role: membership.Role, Member: membership.Member}] {
-			cluster.Memberships = append(cluster.Memberships, membership)
-		}
+		cluster.Memberships = append(cluster.Memberships, membership)
 	}
 	if err := memberships.Err(); err != nil {
 		return fmt.Errorf("failed to read role memberships: %w", err)
 	}
 
+	if err := i.readExternalPaths(ctx, config, cluster); err != nil {
+		return fmt.Errorf("failed to read external membership paths: %w", err)
+	}
 	schema.Cluster = cluster
 	return nil
+}
+
+// A grant can close a cycle through one or more unmanaged roles. Walk
+// upward from managed roles through external grants only, stopping at
+// managed boundaries. Keep just the paths that start at a current or
+// desired member, so unrelated grants do not invalidate saved plans.
+func (i *Inspector) readExternalPaths(ctx context.Context, config *ClusterConfig, cluster *Cluster) error {
+	var external []string
+	for _, pair := range config.Memberships() {
+		if _, managed := config.Roles[pair.Member]; !managed {
+			external = append(external, pair.Member)
+		}
+	}
+	for _, row := range cluster.Memberships {
+		if _, managed := config.Roles[row.Member]; !managed {
+			external = append(external, row.Member)
+		}
+	}
+	if len(external) == 0 {
+		return nil
+	}
+	rows, err := i.db.QueryContext(ctx, `
+		WITH RECURSIVE managed AS (
+			SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ANY($1::text[])
+		), paths(roleid, member) AS (
+			SELECT oid, oid FROM managed
+			UNION
+			SELECT am.roleid, p.member
+			FROM paths p JOIN pg_catalog.pg_auth_members am ON am.member = p.roleid
+			WHERE am.roleid NOT IN (SELECT oid FROM managed)
+		)
+		SELECT r.rolname, m.rolname FROM paths p
+		JOIN pg_catalog.pg_roles r ON r.oid = p.roleid
+		JOIN pg_catalog.pg_roles m ON m.oid = p.member
+		WHERE r.rolname = ANY($2::text[])
+		ORDER BY r.rolname, m.rolname`, config.RoleNames(), external)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pair RoleMembershipPair
+		if err := rows.Scan(&pair.Role, &pair.Member); err != nil {
+			return err
+		}
+		cluster.ExternalPaths = append(cluster.ExternalPaths, pair)
+	}
+	return rows.Err()
 }
