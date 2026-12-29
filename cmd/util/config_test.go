@@ -163,7 +163,7 @@ func enableData(t *testing.T) {
 // Any [data] table is refused, so that no plan leaves out rows the user
 // listed and none has row changes that apply cannot check.
 func TestLoadConfig_DataNotSupportedYet(t *testing.T) {
-	for _, content := range []string{"[data]\n", "[data]\ntables = ['country']\n", "[data]\ntabels = ['country']\n"} {
+	for _, content := range []string{"[data]\n", "[data]\ntables = ['country']\n", "[data]\ntabels = ['country']\n", "[Data]\ntables = ['country']\n"} {
 		path := writeConfig(t, content)
 		if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "[data] in "+path+" is not supported yet") {
 			t.Errorf("LoadConfig(%q) error = %v, want [data] to be refused", content, err)

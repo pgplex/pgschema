@@ -155,7 +155,8 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 		return nil, fmt.Errorf("failed to load %s: %w (see %s)", filePath, err, configDocsURL)
 	}
 
-	if md.IsDefined("data") && !DataEnabled {
+	// Not md.IsDefined, which is case-sensitive: [Data] fills the field as well.
+	if config.Data != nil && !DataEnabled {
 		return nil, fmt.Errorf("[data] in %s is not supported yet: this version of pgschema cannot apply row changes, delete the table", filePath)
 	}
 
