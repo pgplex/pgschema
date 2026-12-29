@@ -14,10 +14,10 @@ import (
 	"github.com/pgplex/pgschema/ir"
 )
 
-// Role revokes and drops generally come last, possibly after a committed
+// Membership revokes generally come last, possibly after a committed
 // concurrent index build. Check the actual applying login before group one.
 // Read the saved steps, not today's desired attributes in pgschema.toml.
-func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema string, project *util.Config) error {
+func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *util.Config) error {
 	type checkedStep struct {
 		plan.Step
 		owner            string
@@ -26,16 +26,18 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 	}
 	var hasDefaults, hasMemberships bool
 	var steps []checkedStep
-	var names, drops []string
+	var names []string
 	for _, group := range p.Groups {
 		for _, step := range group.Steps {
 			if step.Type == diff.DiffTypeRole.String() || step.Type == diff.DiffTypeRoleMembership.String() {
-				steps = append(steps, checkedStep{Step: step})
-				path := diff.SplitPath(step.Path)
-				names = append(names, path...)
+				// Older plans could retire roles even if the current config
+				// no longer manages them. Refuse before any group runs.
 				if step.Type == diff.DiffTypeRole.String() && step.Operation == diff.DiffOperationDrop.String() {
-					drops = append(drops, path[0])
-				} else if step.Type == diff.DiffTypeRoleMembership.String() {
+					return fmt.Errorf("saved plan contains DROP ROLE for %s, which is no longer supported. Regenerate the plan and drop the role separately if needed. Nothing was applied", step.Path)
+				}
+				steps = append(steps, checkedStep{Step: step})
+				names = append(names, diff.SplitPath(step.Path)...)
+				if step.Type == diff.DiffTypeRoleMembership.String() {
 					hasMemberships = true
 				}
 			} else if step.Type == diff.DiffTypeGlobalDefaultPrivilege.String() {
@@ -99,9 +101,6 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 			}
 		}
 	}
-	if err := checkDropDependencies(conn, drops, schema, p); err != nil {
-		return err
-	}
 	if super && !hasDefaults && !hasMemberships {
 		return nil
 	}
@@ -122,15 +121,9 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 		}
 		if super && step.Type != diff.DiffTypeRoleMembership.String() {
 			// Even a superuser needs the creator and grantee to exist.
-			// Track their lifetimes without checking role permissions.
-			if step.Type == diff.DiffTypeRole.String() {
+			if step.Type == diff.DiffTypeRole.String() && step.Operation == diff.DiffOperationCreate.String() {
 				name := diff.SplitPath(step.Path)[0]
-				switch step.Operation {
-				case diff.DiffOperationCreate.String():
-					a.roles[name] = &ir.Role{Name: name}
-				case diff.DiffOperationDrop.String():
-					delete(a.roles, name)
-				}
+				a.roles[name] = &ir.Role{Name: name}
 			}
 			continue
 		}
@@ -175,7 +168,7 @@ type roleAuthority struct {
 
 // Start with named roles too: a planned grant can connect the applying
 // role to an existing chain of memberships it cannot reach today. Walk
-// even non-inheriting links: ALTER/DROP ROLE check ADMIN via any membership,
+// even non-inheriting links: ALTER ROLE checks ADMIN via any membership,
 // whereas GRANT/REVOKE require an administrator whose privileges we inherit.
 func (a *roleAuthority) load(conn *sql.DB, names []string) error {
 	rows, err := conn.Query(`
@@ -235,10 +228,6 @@ func (a *roleAuthority) check(step plan.Step) error {
 	}
 	if !create && a.pg16 && !a.has(name, roleAdmin) {
 		return fmt.Errorf("requires ADMIN OPTION on %s", ir.QuoteIdentifier(name))
-	}
-	if step.Operation == diff.DiffOperationDrop.String() {
-		delete(a.roles, name)
-		return nil
 	}
 
 	flags, ok := postgres.RoleOptionKeywords(step.SQL, step.Operation, name)
@@ -369,7 +358,7 @@ func (a *roleAuthority) membership(step plan.Step, change postgres.MembershipCha
 func (a *roleAuthority) checkAdminRemoval(role, member, grantor string, config *ir.ClusterConfig, drop bool) error {
 	// A saved plan may still match the fingerprint after an external
 	// administrator has been removed from the config.
-	if !config.Creates(member) && !config.Retires(member) {
+	if !config.Creates(member) {
 		if drop {
 			return fmt.Errorf("cannot revoke protected administrator membership")
 		}
@@ -399,7 +388,7 @@ func (a *roleAuthority) checkAdminRemoval(role, member, grantor string, config *
 type roleRequirement int
 
 const (
-	roleAdmin           roleRequirement = iota // ALTER or DROP ROLE
+	roleAdmin           roleRequirement = iota // ALTER ROLE
 	membershipAdmin                            // GRANT or REVOKE
 	inheritedPrivileges                        // current owner or GRANTED BY
 	setRole                                    // new owner

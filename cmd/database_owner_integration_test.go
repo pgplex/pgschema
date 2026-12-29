@@ -63,13 +63,14 @@ func TestDatabaseOwner(t *testing.T) {
 	exec(`ALTER DATABASE "` + firstName + `" OWNER TO dbo_other`)
 	require.ErrorContains(t, first.tryApply("public", saved), "schema fingerprint mismatch")
 
-	// Different owners: public would follow the database to the wrong one. The
-	// database's old owner can be retired by the same plan.
+	// With different owners, public needs its own transfer. The previous
+	// database owner remains on the cluster.
 	exec("CREATE ROLE dbo_schema")
-	configure("[cluster.roles.dbo_other]\nstate = \"absent\"\n[database]\nowner = \"dbo_owner\"\n[schema]\nowner = \"dbo_schema\"\n")
+	configure("[database]\nowner = \"dbo_owner\"\n[schema]\nowner = \"dbo_schema\"\n")
 	p = first.plan(t, "public")
-	require.Equal(t, "ALTER DATABASE \"Dbo-first\" OWNER TO dbo_owner;\n\nALTER SCHEMA public OWNER TO dbo_schema;\n\nDROP ROLE dbo_other;", planSQL(p))
+	require.Equal(t, "ALTER DATABASE \"Dbo-first\" OWNER TO dbo_owner;\n\nALTER SCHEMA public OWNER TO dbo_schema;", planSQL(p))
 	first.apply(t, "public", p)
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'dbo_other'"))
 	require.Empty(t, planSQL(first.plan(t, "public")))
 
 	// The schema owner owns the database now and public with it, but not once

@@ -215,7 +215,7 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 	}
 
 	// A saved plan can be applied by another role than the one that made it
-	if err := checkRolePermissions(migrationPlan, &target, targetSchema, projectConfig); err != nil {
+	if err := checkRolePermissions(migrationPlan, &target, projectConfig); err != nil {
 		return err
 	}
 

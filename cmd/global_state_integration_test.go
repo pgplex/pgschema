@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -105,37 +106,30 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner REVOKE EXECUTE ON FUNCTIONS FROM PUB
 }
 
 func TestRoleAuthorityBeforeConcurrentIndex(t *testing.T) {
-	for _, tt := range []struct{ name, config, statement, want string }{
-		{"drop", "[cluster.roles.to_retire]\nstate = \"absent\"", "DROP ROLE to_retire", "CREATEROLE"},
-		{"revoke", "[cluster.roles.to_retire]", "REVOKE to_retire FROM old_member", "ADMIN OPTION"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			db := newTargetDB(t)
-			db.Exec(t, `CREATE ROLE to_retire;
+	db := newTargetDB(t)
+	db.Exec(t, `CREATE ROLE team;
 CREATE ROLE old_member;
-GRANT to_retire TO old_member;
+GRANT team TO old_member;
 CREATE ROLE limited_deploy LOGIN PASSWORD 'pw';
 GRANT CREATE ON SCHEMA public TO limited_deploy;
 CREATE TABLE documents(id bigint PRIMARY KEY, label text);
 ALTER TABLE documents OWNER TO limited_deploy;`)
-			writeFile(t, "pgschema.toml", tt.config)
-			writeFile(t, "schema.sql", `CREATE TABLE documents(id bigint PRIMARY KEY, label text);
+	writeFile(t, "pgschema.toml", "[cluster.roles.team]")
+	writeFile(t, "schema.sql", `CREATE TABLE documents(id bigint PRIMARY KEY, label text);
 CREATE INDEX search_by_label ON documents (label);`)
-			saved := reload(t, db.plan(t, "public"))
-			require.Greater(t, len(saved.Groups), 1)
-			sql := sqlOf(saved)
-			require.Contains(t, sql, "CREATE INDEX CONCURRENTLY")
-			require.Greater(t, strings.Index(sql, tt.statement), strings.Index(sql, "CREATE INDEX CONCURRENTLY"))
+	saved := reload(t, db.plan(t, "public"))
+	require.Greater(t, len(saved.Groups), 1)
+	sql := sqlOf(saved)
+	require.Contains(t, sql, "CREATE INDEX CONCURRENTLY")
+	require.Greater(t, strings.Index(sql, "REVOKE team FROM old_member"), strings.Index(sql, "CREATE INDEX CONCURRENTLY"))
 
-			err := db.as("limited_deploy", "pw").tryApply("public", saved)
-			require.ErrorContains(t, err, tt.want)
-			require.ErrorContains(t, err, "Nothing was applied")
-			require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='search_by_label'"))
-			// An authorized user can retry the original saved plan.
-			db.apply(t, "public", saved)
-			db.requireNoChanges(t, "public")
-		})
-	}
+	err := db.as("limited_deploy", "pw").tryApply("public", saved)
+	require.ErrorContains(t, err, "ADMIN OPTION")
+	require.ErrorContains(t, err, "Nothing was applied")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='search_by_label'"))
+	// An authorized user can retry the original saved plan.
+	db.apply(t, "public", saved)
+	db.requireNoChanges(t, "public")
 }
 
 // An unrelated grant cannot confer SET on the intended owner. Without the
@@ -176,51 +170,25 @@ CREATE TABLE documents(id bigint PRIMARY KEY, state status DEFAULT 'published');
 	db.requireNoChanges(t, "public")
 }
 
-// Dependencies can appear outside the target after planning, without
-// invalidating the target fingerprint. Check again even for a superuser.
-func TestDropRoleBeforeConcurrentIndex(t *testing.T) {
+// A legacy role drop in a later group must block even a superuser before
+// an earlier CREATE INDEX CONCURRENTLY can commit.
+func TestLegacyDropRoleBeforeConcurrentIndex(t *testing.T) {
 	db := newTargetDB(t)
 	db.Exec(t, `CREATE ROLE "retire.me"; CREATE TABLE documents(id bigint PRIMARY KEY, label text);`)
-	db.Exec(t, `CREATE DATABASE "Other.DB"`)
-	other := db.named("Other.DB").Connect(t)
-	writeFile(t, "pgschema.toml", `[cluster.roles."retire.me"]
-state = "absent"`)
 	writeFile(t, "schema.sql", `CREATE TABLE documents(id bigint PRIMARY KEY, label text);
 CREATE INDEX search_by_label ON documents (label);`)
-	saved := reload(t, db.plan(t, "public"))
-	require.Greater(t, len(saved.Groups), 1)
-	require.Contains(t, sqlOf(saved), "CREATE INDEX CONCURRENTLY")
-	require.Contains(t, sqlOf(saved), `DROP ROLE "retire.me";`)
-
-	execOther := func(sql string) {
-		t.Helper()
-		_, err := other.Exec(sql)
-		require.NoError(t, err)
-	}
-	check := func(blocker string) {
-		t.Helper()
-		err := db.tryApply("public", saved)
-		require.ErrorContains(t, err, `cannot drop role "retire.me"`)
-		require.ErrorContains(t, err, blocker)
-		require.ErrorContains(t, err, "Nothing was applied")
-		require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='search_by_label'"))
-	}
-	execOther(`CREATE TABLE other_data(id int); ALTER TABLE other_data OWNER TO "retire.me"`)
-	check(`database "Other.DB"`)
-	execOther(`DROP TABLE other_data; GRANT CONNECT ON DATABASE "Other.DB" TO "retire.me"`)
-	check(`database "Other.DB"`)
-	execOther(`REVOKE CONNECT ON DATABASE "Other.DB" FROM "retire.me"; ALTER DATABASE "Other.DB" OWNER TO "retire.me"`)
-	check(`database "Other.DB"`)
-	execOther(`ALTER DATABASE "Other.DB" OWNER TO ` + db.User)
-	db.Exec(t, `CREATE SCHEMA "Other.Schema" AUTHORIZATION "retire.me"`)
-	check(`Other.Schema`)
-	db.Exec(t, `ALTER SCHEMA "Other.Schema" OWNER TO `+db.User+`;
-		CREATE TABLE "Other.Schema".documents(id int);
-		GRANT SELECT ON "Other.Schema".documents TO "retire.me"`)
-	check(`documents`)
-	db.Exec(t, `DROP SCHEMA "Other.Schema" CASCADE`)
-	db.apply(t, "public", saved)
-	db.requireNoChanges(t, "public")
+	p := db.plan(t, "public")
+	require.Contains(t, sqlOf(p), "CREATE INDEX CONCURRENTLY")
+	p.Groups = append(p.Groups, plan.ExecutionGroup{Steps: []plan.Step{{
+		Type: "role", Operation: "drop", Path: `"retire.me"`, SQL: `DROP ROLE "retire.me";`,
+	}}})
+	saved := reload(t, p)
+	err := db.tryApply("public", saved)
+	require.ErrorContains(t, err, `DROP ROLE for "retire.me"`)
+	require.ErrorContains(t, err, "Regenerate the plan")
+	require.ErrorContains(t, err, "Nothing was applied")
+	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='search_by_label'"))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname='retire.me'"))
 }
 
 // An external administrator of a managed role can also be its grantor.
@@ -260,48 +228,25 @@ members = ["ext_login"]`)
 	db.requireNoChanges(t, "public")
 }
 
-func TestDropRoleWithOwnedTable(t *testing.T) {
+func TestOwnershipTransferLeavesFormerOwner(t *testing.T) {
 	db := newTargetDB(t)
-	db.Exec(t, `CREATE ROLE local_retired;
-CREATE TABLE documents(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, label text);
-ALTER TABLE documents OWNER TO local_retired;`)
-	const config = `[cluster.roles.local_retired]
-state = "absent"
-`
-	writeFile(t, "pgschema.toml", config)
-	writeFile(t, "schema.sql", `CREATE TABLE documents(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, label text);
-CREATE INDEX search_by_label ON documents (label);`)
-	saved := reload(t, db.plan(t, "public"))
-	require.Contains(t, sqlOf(saved), "CREATE INDEX CONCURRENTLY")
-	require.ErrorContains(t, db.tryApply("public", saved), "cannot drop role local_retired")
-	require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='search_by_label'"))
-
-	// Handing off the table releases the role's ownership of its sequence too.
-	writeFile(t, "pgschema.toml", config+"[schema]\nowner = \""+db.User+"\"")
-	db.apply(t, "public", reload(t, db.plan(t, "public")))
-	db.requireNoChanges(t, "public")
-}
-
-func TestDropRoleAfterLocalRepairs(t *testing.T) {
-	db := newTargetDB(t)
-	db.Exec(t, `CREATE ROLE retire_local;
+	db.Exec(t, `CREATE ROLE former_owner;
 CREATE ROLE next_owner;
-ALTER DATABASE `+db.Name+` OWNER TO retire_local;
-ALTER SCHEMA public OWNER TO retire_local;
+ALTER DATABASE `+db.Name+` OWNER TO former_owner;
+ALTER SCHEMA public OWNER TO former_owner;
 CREATE TABLE docs (id int, obsolete int GENERATED BY DEFAULT AS IDENTITY);
-CREATE POLICY readers ON docs TO retire_local;
-GRANT SELECT (id, obsolete) ON docs TO retire_local;
-ALTER DEFAULT PRIVILEGES FOR ROLE next_owner GRANT SELECT ON TABLES TO retire_local;`)
-	writeFile(t, "pgschema.toml", `[cluster.roles.retire_local]
-state = "absent"
-[schema]
+CREATE POLICY readers ON docs TO former_owner;
+GRANT SELECT (id, obsolete) ON docs TO former_owner;
+ALTER DEFAULT PRIVILEGES FOR ROLE next_owner GRANT SELECT ON TABLES TO former_owner;`)
+	writeFile(t, "pgschema.toml", `[schema]
 owner = "next_owner"
 [database]
 owner = "next_owner"
 default_privileges = ["next_owner"]`)
 	writeFile(t, "schema.sql", "CREATE TABLE docs (id int);")
 	saved := reload(t, db.plan(t, "public"))
-	require.Contains(t, sqlOf(saved), "DROP ROLE retire_local")
+	require.NotContains(t, sqlOf(saved), "DROP ROLE")
 	db.apply(t, "public", saved)
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname='former_owner'"))
 	db.requireNoChanges(t, "public")
 }

@@ -463,9 +463,8 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate migration: %w", err)
 	}
-	// Roles are created, altered and granted before the schema's steps, which
-	// may grant to them or hand objects to them, and dropped after. The
-	// database changes hands in between: its owner can be one of those roles.
+	// Create roles and grant access before changing ownership or privileges.
+	// Keep access through the schema steps before reducing memberships.
 	databaseSteps := diff.GenerateDatabaseMigration(databaseOwner, currentStateIR.Database)
 	diffs = slices.Concat(rolesFirst, databaseSteps, globalSteps, diffs, rolesLast)
 

@@ -122,7 +122,7 @@ func TestRefuseForbiddenOwnerChange(t *testing.T) {
 			user := squeeze(fill("U"))
 			connection := &util.ConnectionConfig{Host: host, Port: port, Database: database, User: user, Password: "pw"}
 
-			refusal := checkRolePermissions(migrationPlan, connection, "app", &util.Config{})
+			refusal := checkRolePermissions(migrationPlan, connection, &util.Config{})
 
 			limited, err := util.Connect(connection)
 			require.NoError(t, err)
@@ -212,7 +212,7 @@ ALTER TABLE t OWNER TO ocl_user;`)
 	}
 	check := func(user, password string, steps ...plan.Step) error {
 		return checkRolePermissions(&plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}},
-			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password}, "public", &util.Config{})
+			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password}, &util.Config{})
 	}
 	limited := func(steps ...plan.Step) error { return check("ocl_user", "pw", steps...) }
 	change := plan.Step{Type: "table.owner", Operation: "alter", Path: "public.t", SQL: "ALTER TABLE t OWNER TO ocl_owner;"}
@@ -272,5 +272,5 @@ ALTER TABLE t OWNER TO ocl_user;`)
 	require.ErrorContains(t, limited(grant, change), "does not have the privileges of ocl_other")
 
 	// A plan without ownership or role changes needs no connection.
-	require.NoError(t, checkRolePermissions(&plan.Plan{}, &util.ConnectionConfig{Host: "invalid.invalid"}, "public", &util.Config{}))
+	require.NoError(t, checkRolePermissions(&plan.Plan{}, &util.ConnectionConfig{Host: "invalid.invalid"}, &util.Config{}))
 }

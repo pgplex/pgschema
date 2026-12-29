@@ -15,8 +15,7 @@ import (
 //
 // first goes before the schema's steps (CREATE ROLE, ALTER ROLE, GRANT), so
 // the schema can grant to and be owned by a role the same plan creates. last
-// goes after them (REVOKE, DROP ROLE), once the schema's steps have
-// finished using the old privileges.
+// reduces memberships after the schema has finished using the old privileges.
 func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (first, last []Diff, err error) {
 	if config == nil || current == nil {
 		return nil, nil, nil
@@ -38,32 +37,23 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			return nil, nil, fmt.Errorf("cluster.roles.%s: %s is the superuser the cluster was initialized with and cannot be managed", name, ir.QuoteIdentifier(name))
 		}
 		existing, exists := current.Roles[name]
-		switch {
-		case role.Absent():
-			if !exists {
-				continue
-			}
-			if name == current.CurrentUser || name == current.SessionUser {
-				return nil, nil, connectedRoleError("drop", name)
-			}
-			last = append(last, roleStep(DiffOperationDrop, existing, fmt.Sprintf("DROP ROLE %s;", ir.QuoteIdentifier(name))))
-		case !exists:
+		if !exists {
 			statement := "CREATE ROLE " + ir.QuoteIdentifier(name)
 			if options := roleOptions(role, nil); len(options) > 0 {
 				statement += " WITH " + strings.Join(options, " ")
 			}
 			creates = append(creates, roleStep(DiffOperationCreate, &ir.Role{Name: name}, statement+";"))
-		default:
-			options := roleOptions(role, existing)
-			if len(options) == 0 {
-				continue
-			}
-			if name == current.CurrentUser || name == current.SessionUser {
-				return nil, nil, connectedRoleError("alter", name)
-			}
-			alters = append(alters, roleStep(DiffOperationAlter, existing,
-				fmt.Sprintf("ALTER ROLE %s WITH %s;", ir.QuoteIdentifier(name), strings.Join(options, " "))))
+			continue
 		}
+		options := roleOptions(role, existing)
+		if len(options) == 0 {
+			continue
+		}
+		if name == current.CurrentUser || name == current.SessionUser {
+			return nil, nil, fmt.Errorf("the plan would alter role %s, which is the role running it; connect as another role to alter it", ir.QuoteIdentifier(name))
+		}
+		alters = append(alters, roleStep(DiffOperationAlter, existing,
+			fmt.Sprintf("ALTER ROLE %s WITH %s;", ir.QuoteIdentifier(name), strings.Join(options, " "))))
 	}
 
 	rows := make(map[ir.RoleMembershipPair][]*ir.RoleMembership)
@@ -124,7 +114,7 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 	if err != nil {
 		return nil, nil, err
 	}
-	last = slices.Concat(reductions, last)
+	last = reductions
 	if revokeFirst {
 		first = append(first, revokes...)
 	} else {
@@ -247,21 +237,14 @@ func roleOptions(want ir.RoleConfig, existing *ir.Role) []string {
 	return options
 }
 
-// connectedRoleError refuses a plan that would change the role running it.
-// PostgreSQL refuses to drop the current user, and a role that alters itself
-// can end up unable to finish the plan.
-func connectedRoleError(action, name string) error {
-	return fmt.Errorf("the plan would %s role %s, which is the role running it; connect as another role to %s it", action, ir.QuoteIdentifier(name), action)
-}
-
 // IsConnectedRoleChange reports whether a plan step of the given type,
-// operation and path alters or drops role. Apply checks a saved plan with it:
+// operation and path alters role. Apply checks a saved plan with it:
 // the role applying a plan can differ from the one that made it.
 func IsConnectedRoleChange(stepType, operation, path, role string) bool {
 	if stepType != DiffTypeRole.String() {
 		return false
 	}
-	if operation != DiffOperationAlter.String() && operation != DiffOperationDrop.String() {
+	if operation != DiffOperationAlter.String() {
 		return false
 	}
 	names := SplitPath(path)
