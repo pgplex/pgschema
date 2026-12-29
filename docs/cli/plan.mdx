@@ -381,7 +381,9 @@ pgschema apply \
 
 ### CI/CD Integration
 
-This GitHub Actions step fails the job for any `drop` operation, role attribute change, membership option change, or ownership assignment. In particular, revoking a membership or a global default privilege counts as a `drop`. Transferring ownership of an existing table is an `alter`. The check reads every group, including steps after a concurrent index build.
+This GitHub Actions step fails the job for any `drop` operation, ownership assignment, or change to a role or membership. It checks every group, including steps after a concurrent index build.
+
+The example flags **all** role and membership creations for review. A `create` step can give a new role `BYPASSRLS` or grant a member `ADMIN TRUE`. The [human summary](/cli/roles#plan-output) shows these options. The JSON fields `type` and `operation` alone cannot distinguish those grants from ordinary ones.
 
 Run this step after checkout with `pgschema` and `jq` installed. Set the four repository secrets to the connection details of the database to compare against.
 
@@ -403,7 +405,8 @@ Run this step after checkout with `pgschema` and `jq` installed. Set the four re
       end
       | [.[].steps[]
          | select(.operation == "drop"
-                  or ((.type == "role" or .type == "role.membership") and .operation == "alter")
+                  or .type == "role"
+                  or .type == "role.membership"
                   or (.type | endswith(".owner")))
          | {type, operation, path}]
       | if length == 0 then true

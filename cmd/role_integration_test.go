@@ -82,7 +82,7 @@ owner = "role_it_owner"
 	for _, summary := range []string{first.HumanColored(false), loaded.HumanColored(false)} {
 		require.Contains(t, summary, "roles: 3 to add\n")
 		require.Contains(t, summary, "memberships: 3 to add\n")
-		require.Contains(t, summary, "  + role_it_report\n")
+		require.Contains(t, summary, "  + role_it_report (LOGIN)\n")
 		require.Contains(t, summary, "  + role_it_login in role_it_runtime\n")
 	}
 	db.apply(t, "public", loaded)
@@ -98,6 +98,7 @@ owner = "role_it_owner"
 	second := db.plan(t, "public")
 	require.Equal(t, "ALTER ROLE role_it_report WITH NOCREATEDB CONNECTION LIMIT 5;", strings.TrimSpace(sqlOf(second)))
 	require.Contains(t, second.HumanColored(false), "roles: 1 to modify\n")
+	require.Contains(t, second.HumanColored(false), "  ~ role_it_report (NOCREATEDB)\n")
 	db.apply(t, "public", second)
 	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_report' AND NOT rolcreatedb AND rolconnlimit = 5"))
 	db.requireNoChanges(t, "public")
