@@ -629,6 +629,8 @@ func TestLoadConfig_ClusterInvalid(t *testing.T) {
 		{name: "misspelt key", content: "[cluster.roles.app]\nlogn = true\n", want: "cluster.roles.app.logn"},
 		{name: "attribute of the wrong type", content: "[cluster.roles.app]\nlogin = \"yes\"\n", want: "login"},
 		{name: "role outside roles", content: "[cluster.app]\nlogin = true\n", want: "cluster.app"},
+		{name: "blank creator", content: "[database]\ndefault_privileges = [' ']", want: "creator role name"},
+		{name: "retiring creator", content: "[database]\ndefault_privileges = ['old']\n[cluster.roles.old]\nstate = 'absent'", want: "database.default_privileges names old"},
 		{name: "database default privileges", content: "[database.default_privileges]\n", want: "database.default_privileges"},
 	}
 	for _, tt := range tests {
@@ -661,5 +663,16 @@ func TestLoadConfig_DatabaseOwner(t *testing.T) {
 				t.Errorf("owners = %q, %q, want %q, %q", config.DatabaseOwner(), config.SchemaOwner(), tt.database, tt.schema)
 			}
 		})
+	}
+}
+
+func TestLoadConfig_DatabaseDefaultPrivileges(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, `[database]
+default_privileges = ["reporting", "app_owner", "reporting"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.DatabaseOwner() != "" || !reflect.DeepEqual(config.DefaultPrivilegeCreators(), []string{"app_owner", "reporting"}) {
+		t.Fatalf("unexpected database configuration: %+v", config.Database)
 	}
 }

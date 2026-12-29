@@ -133,6 +133,7 @@ const (
 	TypePolicy                  Type = "policies"
 	TypeColumn                  Type = "columns"
 	TypeRLS                     Type = "rls"
+	TypeGlobalDefaultPrivilege  Type = "global default privileges"
 	TypeDefaultPrivilege        Type = "default privileges"
 	TypePrivilege               Type = "privileges"
 	TypeColumnPrivilege         Type = "column privileges"
@@ -156,6 +157,7 @@ func getObjectOrder() []Type {
 		TypeMembership,
 		TypeDatabase,
 		TypeSchema,
+		TypeGlobalDefaultPrivilege,
 		TypeDefaultPrivilege,
 		TypeType,
 		TypeFunction,
@@ -1470,6 +1472,11 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 		name := nonTableDisplayName(change.path)
 		if objType == string(TypeMembership) {
 			name = membershipDisplayName(change.path)
+		}
+		if objType == string(TypeGlobalDefaultPrivilege) {
+			if parts := diff.SplitPath(change.path); len(parts) == 4 {
+				name = fmt.Sprintf("%s on %s for %s by %s", parts[3], parts[1], parts[2], parts[0])
+			}
 		}
 		fmt.Fprintf(summary, "  %s %s\n", symbol, name)
 	}

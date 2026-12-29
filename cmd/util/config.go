@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -57,6 +58,8 @@ type Config struct {
 
 // DatabaseConfig is the [database] table.
 type DatabaseConfig struct {
+	// DefaultPrivileges lists the creators whose database-wide defaults are managed.
+	DefaultPrivileges []string `toml:"default_privileges,omitempty"`
 	// Owner is the role that owns the database. Empty means the database's
 	// owner is not managed.
 	Owner string `toml:"owner,omitempty"`
@@ -85,6 +88,14 @@ func (project Config) DatabaseOwner() string {
 		return ""
 	}
 	return project.Database.Owner
+}
+
+// DefaultPrivilegeCreators returns the creators opted into global defaults.
+func (project Config) DefaultPrivilegeCreators() []string {
+	if project.Database == nil {
+		return nil
+	}
+	return project.Database.DefaultPrivileges
 }
 
 // AddConfigFlag registers --config on a command.
@@ -203,6 +214,19 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 		if config.Cluster.Retires(owner.name) {
 			return nil, fmt.Errorf("%s: %s.owner names %s, which cluster.roles.%s declares absent", filePath, owner.table, owner.name, owner.name)
 		}
+	}
+
+	if creators := config.DefaultPrivilegeCreators(); len(creators) > 0 {
+		for _, name := range creators {
+			if strings.TrimSpace(name) == "" || name == "public" || name == "none" {
+				return nil, fmt.Errorf("%s: database.default_privileges requires a creator role name, got %q", filePath, name)
+			}
+			if config.Cluster.Retires(name) {
+				return nil, fmt.Errorf("%s: database.default_privileges names %s, which cluster.roles.%s declares absent", filePath, name, name)
+			}
+		}
+		slices.Sort(creators)
+		config.Database.DefaultPrivileges = slices.Compact(creators)
 	}
 
 	logger.Get().Debug("loaded config file", "file", filePath)

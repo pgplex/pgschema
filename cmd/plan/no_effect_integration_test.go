@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -191,5 +192,31 @@ func TestPlan_ExternalDefaultPrivilegesOutsideSchema(t *testing.T) {
 		require.NoError(t, provider.Stop())
 		require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 'other'::regnamespace"), statement)
 		require.ErrorContains(t, err, "outside the managed schema", statement)
+	}
+}
+
+func TestPlan_ExternalGlobalDefaultPrivileges(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedPlanDB.NewDatabase(t)
+	for _, db := range []*testutil.Database{target, planDB} {
+		db.Exec(t, "CREATE ROLE external_creator; CREATE ROLE external_grantee")
+	}
+	config := externalConfig(target, planDB, writeSchemaFile(t, `
+CREATE TABLE private_item (id int);
+REVOKE SELECT ON private_item FROM external_grantee;
+ALTER DEFAULT PRIVILEGES FOR ROLE external_creator GRANT SELECT ON TABLES TO external_grantee;
+ALTER DEFAULT PRIVILEGES FOR ROLE external_creator REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+`))
+	config.ConfigFile = filepath.Join(t.TempDir(), "pgschema.toml")
+	require.NoError(t, os.WriteFile(config.ConfigFile, []byte("[database]\ndefault_privileges = [\"external_creator\"]"), 0644))
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+	require.Contains(t, p.HumanColored(false), "global default privileges:")
+	require.NotContains(t, p.HumanColored(false), "acl_pgschema_tmp_")
+	require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_roles WHERE starts_with(rolname, 'acl_pgschema_tmp_')"))
+	for _, db := range []*testutil.Database{target, planDB} {
+		require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 0"))
 	}
 }

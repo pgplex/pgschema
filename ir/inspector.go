@@ -94,7 +94,8 @@ type Inspector struct {
 	inspectOwners bool
 	// inspectDatabaseOwner makes BuildIR read the owner of the database (see
 	// SetInspectDatabaseOwner).
-	inspectDatabaseOwner bool
+	inspectDatabaseOwner     bool
+	defaultPrivilegeCreators []string
 	// clusterConfig is the [cluster] table whose roles and memberships are
 	// read; nil reads none (see SetManagedCluster).
 	clusterConfig *ClusterConfig
@@ -305,8 +306,8 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 		}
 	}
 
-	if i.inspectDatabaseOwner {
-		if err := traced(ctx, "database owner", func(ctx context.Context) error { return i.buildDatabase(ctx, schema) }); err != nil {
+	if i.inspectDatabaseOwner || len(i.defaultPrivilegeCreators) > 0 {
+		if err := traced(ctx, "database", func(ctx context.Context) error { return i.buildDatabase(ctx, schema) }); err != nil {
 			return nil, err
 		}
 	}
@@ -2924,6 +2925,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 
 	// Group privileges by (object_type, object_name, grantee, is_grantable)
 	type privKey struct {
+		Owner           string
 		ObjectType      string
 		ObjectName      string
 		Grantee         string
@@ -2996,6 +2998,9 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 			WithGrantOption: isGrantable,
 		}
 
+		if len(i.defaultPrivilegeCreators) > 0 {
+			key.Owner = owner
+		}
 		grouped[key] = append(grouped[key], privilegeType)
 	}
 
@@ -3026,6 +3031,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 		}
 
 		p := &Privilege{
+			Owner:           key.Owner,
 			ObjectType:      objType,
 			ObjectName:      key.ObjectName,
 			Grantee:         key.Grantee,

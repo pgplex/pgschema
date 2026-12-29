@@ -139,8 +139,10 @@ CREATE TABLE "role" ("user" text);`,
 ALTER DEFAULT PRIVILEGES FOR ROLE eval_owner IN SCHEMA public GRANT SELECT ON TABLES TO eval_reader;
 alter default privileges revoke execute on functions from public;`,
 			want: []NoEffectStatement{
-				{Kind: NoEffectGlobalDefaultPrivileges, SQL: `ALTER DEFAULT PRIVILEGES FOR ROLE eval_owner GRANT SELECT ON TABLES TO eval_reader`},
-				{Kind: NoEffectGlobalDefaultPrivileges, SQL: `alter default privileges revoke execute on functions from public`},
+				{Kind: NoEffectGlobalDefaultPrivileges, SQL: `ALTER DEFAULT PRIVILEGES FOR ROLE eval_owner GRANT SELECT ON TABLES TO eval_reader`,
+					RawSQL: "ALTER DEFAULT PRIVILEGES FOR ROLE eval_owner\n  GRANT SELECT ON TABLES TO eval_reader"},
+				{Kind: NoEffectGlobalDefaultPrivileges, SQL: `alter default privileges revoke execute on functions from public`,
+					RawSQL: "\nalter default privileges revoke execute on functions from public"},
 			},
 			kept: []string{"IN SCHEMA public GRANT SELECT ON TABLES TO eval_reader;"},
 			gone: []string{"eval_owner\n", "revoke execute"},

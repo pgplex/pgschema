@@ -117,7 +117,7 @@ privileges = [
 default_privileges = ["deploy_bot"]  # Ignore ALTER DEFAULT PRIVILEGES for deploy_bot
 ```
 
-The `privileges` key filters explicit grants (`GRANT ... TO role`), including column-level privileges. The `default_privileges` key filters `ALTER DEFAULT PRIVILEGES` statements.
+The `privileges` key filters explicit grants (`GRANT ... TO role`), including column-level privileges. The `[ignore] default_privileges` key filters both schema-specific and [database-wide defaults](/syntax/alter_default_privileges#database-wide-defaults) by **grantee**. The `[database] default_privileges` key selects **creators**.
 
 ## Partitioned indexes
 

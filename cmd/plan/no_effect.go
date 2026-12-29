@@ -4,32 +4,53 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/pgplex/pgschema/internal/postgres"
+	"github.com/pgplex/pgschema/ir"
 )
 
 // noEffectReasons explains, per kind, why the statement cannot change the plan.
 var noEffectReasons = map[postgres.NoEffectKind]string{
 	postgres.NoEffectOwner:                   "ownership is not read from schema files; set [schema] owner in pgschema.toml to manage the owner of the schema and its objects, and [database] owner for the database, see https://www.pgschema.com/syntax/unsupported#object-ownership",
 	postgres.NoEffectRole:                    "roles and memberships are not read from schema files; declare them under [cluster] in pgschema.toml, see https://www.pgschema.com/cli/roles",
-	postgres.NoEffectGlobalDefaultPrivileges: "pgschema manages default privileges only with IN SCHEMA; apply global ones outside pgschema, see https://www.pgschema.com/syntax/unsupported#global-default-privileges",
+	postgres.NoEffectGlobalDefaultPrivileges: "list the creator in [database] default_privileges in pgschema.toml to manage database-wide defaults, see https://www.pgschema.com/syntax/unsupported#global-default-privileges",
 }
 
 // warningWriter receives user-facing plan warnings; tests replace it.
 var warningWriter io.Writer = os.Stderr
 
-// stripNoEffectStatements removes desired-state statements that cannot change
-// the plan and warns about each on w. Without the warning such a statement
-// yields a successful empty plan, indistinguishable from convergence
-// (issues #602, #603).
-func stripNoEffectStatements(w io.Writer, desiredSQL string) string {
+// splitPlanStatements keeps database-wide ACLs out of the temporary
+// database. Only explicitly selected creators participate in the diff.
+// Warn about statements that would otherwise silently do nothing.
+func splitPlanStatements(w io.Writer, desiredSQL string, creators []string) (string, []ir.GlobalDefaultRule, error) {
+	var rules []ir.GlobalDefaultRule
 	stripped, found := postgres.StripNoEffectStatements(desiredSQL)
 	for _, stmt := range found {
+		if stmt.Kind == postgres.NoEffectGlobalDefaultPrivileges && len(creators) > 0 {
+			rule, err := postgres.ParseGlobalDefault(stmt.RawSQL)
+			if err != nil {
+				return "", nil, fmt.Errorf("%s: %w", stmt.SQL, err)
+			}
+			var selected []string
+			for _, creator := range rule.Creators {
+				if slices.Contains(creators, creator) {
+					selected = append(selected, creator)
+				} else {
+					fmt.Fprintf(w, "Warning: ignoring database-wide defaults for %s because it is not listed in [database] default_privileges\n", ir.QuoteIdentifier(creator))
+				}
+			}
+			if len(selected) > 0 {
+				rule.Creators = selected
+				rules = append(rules, rule)
+			}
+			continue
+		}
 		subject := "statement has"
 		if stmt.Partial {
 			subject = "OWNER TO action has"
 		}
 		fmt.Fprintf(w, "Warning: %s no effect: %s\n  %s\n", subject, stmt.SQL, noEffectReasons[stmt.Kind])
 	}
-	return stripped
+	return stripped, rules, nil
 }
