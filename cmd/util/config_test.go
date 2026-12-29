@@ -152,16 +152,16 @@ func TestLoadConfig_Empty(t *testing.T) {
 	}
 }
 
-// enableData accepts [data] for one test, as LoadConfig will once apply can
-// run row changes.
+// enableData accepts [data] for one test, as LoadConfig will once dump can
+// write the rows.
 func enableData(t *testing.T) {
 	t.Helper()
 	DataEnabled = true
 	t.Cleanup(func() { DataEnabled = false })
 }
 
-// Any [data] table is refused, so that no plan leaves out rows the user
-// listed and none has row changes that apply cannot check.
+// Any [data] table is refused, so that no command leaves out rows the user
+// listed.
 func TestLoadConfig_DataNotSupportedYet(t *testing.T) {
 	for _, content := range []string{"[data]\n", "[data]\ntables = ['country']\n", "[data]\ntabels = ['country']\n", "[Data]\ntables = ['country']\n"} {
 		path := writeConfig(t, content)

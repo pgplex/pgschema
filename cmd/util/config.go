@@ -32,8 +32,8 @@ const (
 )
 
 // DataEnabled makes LoadConfig accept the [data] table. Only tests set it: plan
-// can make row changes, but apply cannot check and run them yet. Remove it once
-// apply does.
+// and apply handle row changes, but dump cannot write the rows yet. Remove it
+// once dump does.
 var DataEnabled = false
 
 // Config represents the structure of pgschema.toml. Each top-level TOML table
@@ -157,7 +157,7 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 
 	// Not md.IsDefined, which is case-sensitive: [Data] fills the field as well.
 	if config.Data != nil && !DataEnabled {
-		return nil, fmt.Errorf("[data] in %s is not supported yet: this version of pgschema cannot apply row changes, delete the table", filePath)
+		return nil, fmt.Errorf("[data] in %s is not supported yet: delete the table", filePath)
 	}
 
 	// Reject unknown tables/keys. A typo such as "tabels" would otherwise be

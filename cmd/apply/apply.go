@@ -193,10 +193,12 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		return fmt.Errorf("either config.Plan or config.File must be provided")
 	}
 
-	// The row checks a plan carries must run in the transaction that changes
-	// the rows (see lockAndCheckRows). Until they do, no such plan may run.
-	if len(migrationPlan.DataGuards) > 0 {
-		return fmt.Errorf("the plan changes rows of tables listed under [data], which this version of pgschema cannot apply")
+	targetSchema := config.Schema
+	if targetSchema == "" {
+		targetSchema = "public"
+	}
+	if err := migrationPlan.ValidateDataGuards(targetSchema); err != nil {
+		return err
 	}
 
 	// Load project configuration for fingerprint validation
@@ -290,10 +292,6 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 	// from that schema by name. This is set for public too: the session starts
 	// with the search_path of the role or the database, and with another
 	// schema ahead of public there the statements would run in that schema.
-	targetSchema := config.Schema
-	if targetSchema == "" {
-		targetSchema = "public"
-	}
 	searchPath := "public"
 	if targetSchema != "public" {
 		searchPath = ir.QuoteIdentifier(targetSchema) + ", public"
@@ -334,7 +332,7 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 			fmt.Printf("\nExecuting group %d/%d...\n", i+1, len(migrationPlan.Groups))
 		}
 
-		err = executeGroup(ctx, conn, group, i+1, config.Quiet, retry)
+		err = executeGroup(ctx, conn, group, migrationPlan.DataGuards, i+1, config.Quiet, retry)
 		if err != nil {
 			return err
 		}
@@ -424,7 +422,7 @@ func RunApply(cmd *cobra.Command, args []string) error {
 		}
 
 		// Validate that the plan format version is supported (forward compatibility)
-		supportedPlanVersion := version.PlanFormat()
+		supportedPlanVersion := migrationPlan.FormatVersion()
 		if migrationPlan.Version != supportedPlanVersion {
 			return fmt.Errorf("unsupported plan format version: plan uses format version %s, but this pgschema version only supports format version %s. Please upgrade pgschema to apply this plan", migrationPlan.Version, supportedPlanVersion)
 		}
@@ -508,44 +506,76 @@ func validateSchemaFingerprint(migrationPlan *plan.Plan, target *util.Connection
 
 	// Compare with expected fingerprint
 	if err := fingerprint.Compare(migrationPlan.SourceFingerprint, currentFingerprint); err != nil {
-		return fmt.Errorf("%w\n\nTo resolve this issue:\n1. Regenerate the plan with current database state: pgschema plan ...\n2. Review the new plan to ensure it's still correct\n3. Apply the new plan: pgschema apply ...", err)
+		return fmt.Errorf("%w%s\n\nTo resolve this issue:\n1. Regenerate the plan with current database state: pgschema plan ...\n2. Review the new plan to ensure it's still correct\n3. Apply the new plan: pgschema apply ...", err, fingerprintRowsNote(migrationPlan, projectConfig.Data))
 	}
 
 	return nil
 }
 
-// executeGroup executes all steps in a group, handling directives separately from SQL statements
-func executeGroup(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, groupNum int, quiet bool, retry lockRetryConfig) error {
-	// Check if this group has directives
-	hasDirectives := false
-
-	for _, step := range group.Steps {
-		if step.Directive != nil {
-			hasDirectives = true
-			break
+// fingerprintRowsNote says, under a fingerprint that differs, what the rows of
+// the tables listed under [data] have to do with it: the message calls it a
+// schema fingerprint, and the schema may be just what it was. It returns ""
+// when neither this run nor the plan has to do with rows.
+//
+// The note stands before the advice to make a new plan, so it must be true
+// whenever it is shown and must not speak against that advice.
+func fingerprintRowsNote(migrationPlan *plan.Plan, data *ir.DataConfig) string {
+	if data != nil && len(data.Tables) > 0 {
+		return "\n\nThe fingerprint covers the schema and the rows of the tables listed under [data] in pgschema.toml. " +
+			"It differs when the schema or one of those rows changed after the plan was made, or when [data] is not what it was for the plan."
+	}
+	// The plan was made with a [data] table and this run has none. Where the
+	// table was there for plan, the fingerprint of the plan has its rows in it
+	// and the one taken now has none, which alone makes them differ. Where the
+	// plan creates the table, neither has rows, and it is the schema that
+	// changed. What to do is the same: the new plan needs the pgschema.toml of
+	// the old one, or it has no row changes in it.
+	for _, group := range migrationPlan.Groups {
+		for _, step := range group.Steps {
+			if step.Row != nil {
+				return "\n\nThe plan changes rows, but the configuration that apply loaded lists no table under [data]. " +
+					"Run plan and apply with the pgschema.toml that the plan was made with (see --config); a plan made without it would leave the rows alone."
+			}
 		}
 	}
+	return ""
+}
 
-	if !hasDirectives {
-		// No directives - concatenate all SQL and execute in implicit transaction
-		return executeGroupConcatenated(ctx, conn, group, groupNum, quiet, retry)
-	} else {
-		// Has directives (e.g. waiting for a concurrent index build to finish) -
-		// execute statements individually rather than batched in one implicit
-		// transaction, so lock-timeout retries (safe only when a retry can
-		// re-apply the whole batch atomically) don't apply here.
-		return executeGroupIndividually(ctx, conn, group, groupNum, quiet)
+// The planner isolates directives and puts all row steps in one group.
+// ValidateDataGuards checks these properties before the first group runs.
+func executeGroup(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, guards []plan.DataGuard, groupNum int, quiet bool, retry lockRetryConfig) error {
+	for i, step := range group.Steps {
+		if step.Row != nil {
+			if !quiet {
+				fmt.Printf("  Executing %d statements in a transaction with row checks\n", len(group.Steps))
+			}
+			err := withLockTimeoutRetry(ctx, retry, quiet, func() error {
+				return executeDataGroup(ctx, conn, group.Steps, i, guards)
+			})
+			if err != nil {
+				return fmt.Errorf("failed to execute group %d: %w", groupNum, err)
+			}
+			return nil
+		}
+		if step.Directive != nil {
+			// A directive cannot be retried as part of an atomic batch.
+			return executeGroupIndividually(ctx, conn, group, groupNum, quiet)
+		}
 	}
+	return executeGroupConcatenated(ctx, conn, group, groupNum, quiet, retry)
+}
+
+func stepStatements(steps []plan.Step) []string {
+	statements := make([]string, len(steps))
+	for i, step := range steps {
+		statements[i] = step.SQL
+	}
+	return statements
 }
 
 // executeGroupConcatenated concatenates all SQL statements and executes them in an implicit transaction
 func executeGroupConcatenated(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, groupNum int, quiet bool, retry lockRetryConfig) error {
-	var sqlStatements []string
-
-	// Collect all SQL statements
-	for _, step := range group.Steps {
-		sqlStatements = append(sqlStatements, step.SQL)
-	}
+	sqlStatements := stepStatements(group.Steps)
 
 	// Concatenate all SQL statements
 	concatenatedSQL := strings.Join(sqlStatements, ";\n") + ";"
@@ -567,7 +597,10 @@ func executeGroupConcatenated(ctx context.Context, conn *sql.Conn, group plan.Ex
 		effectiveRetry = lockRetryConfig{}
 	}
 
-	_, err := execWithLockTimeoutRetry(ctx, conn, concatenatedSQL, fmt.Sprintf("execute %d statements in group %d", len(sqlStatements), groupNum), effectiveRetry, quiet)
+	err := withLockTimeoutRetry(ctx, effectiveRetry, quiet, func() error {
+		_, err := util.ExecContextWithLogging(ctx, conn, concatenatedSQL, fmt.Sprintf("execute %d statements in group %d", len(sqlStatements), groupNum))
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to execute concatenated statements in group %d: %w", groupNum, err)
 	}
@@ -607,17 +640,15 @@ type lockRetryConfig struct {
 	Backoff    time.Duration // Initial wait before the first retry; doubles after each subsequent retry
 }
 
-// execWithLockTimeoutRetry executes sqlStmt, retrying with exponential backoff
-// (capped at lockRetryMaxBackoff) when the failure is a PostgreSQL
-// lock_not_available error (SQLSTATE 55P03), i.e. the statement could not
-// acquire a lock within --lock-timeout. Any other error is returned immediately.
-func execWithLockTimeoutRetry(ctx context.Context, conn *sql.Conn, sqlStmt, description string, retry lockRetryConfig, quiet bool) (sql.Result, error) {
+// withLockTimeoutRetry retries an entire atomic group on lock_not_available
+// (55P03). An explicit transaction must roll back before run returns.
+func withLockTimeoutRetry(ctx context.Context, retry lockRetryConfig, quiet bool, run func() error) error {
 	backoff := retry.Backoff
 
 	for attempt := 0; ; attempt++ {
-		result, err := util.ExecContextWithLogging(ctx, conn, sqlStmt, description)
+		err := run()
 		if err == nil || !isLockNotAvailableError(err) || attempt >= retry.MaxRetries {
-			return result, err
+			return err
 		}
 
 		if !quiet {
@@ -628,7 +659,7 @@ func execWithLockTimeoutRetry(ctx context.Context, conn *sql.Conn, sqlStmt, desc
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-timer.C:
 		}
 

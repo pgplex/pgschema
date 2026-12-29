@@ -231,7 +231,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `[schema] owner` names the role that owns the schema and every object in it; unset means ownership is not managed
 - `[database] owner` names the role that owns the database the run targets; unset means it is not managed. `[database.default_privileges]` is deliberately not supported
 - `[cluster.roles.<name>]` declares a role pgschema manages (attributes, `members`, `member_of`, `state = "absent"`); without the table roles are not managed
-- `[data] tables` lists the tables whose rows are part of the schema. `plan` supports it (`cmd/plan/data.go`, `internal/plan/data.go`), but `LoadConfig` refuses the table unless `util.DataEnabled` is set, which only tests do, and `apply` refuses a plan with `DataGuards`: the row checks do not run under lock yet
+- `[data] tables` lists the tables whose rows are part of the schema. `plan` compares them (`cmd/plan/data.go`, `internal/plan/data.go`) and `apply` checks the rows and incoming foreign keys under lock in the transaction that changes them (`cmd/apply/data_guard.go`). `LoadConfig` refuses the table unless `util.DataEnabled` is set, which only tests do: `dump` does not write the rows yet
 - Unknown tables/keys are rejected; add a new config block as a field on `util.Config`
 
 **Ownership (`[schema] owner`)**:
