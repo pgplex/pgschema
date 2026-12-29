@@ -312,7 +312,22 @@ func generateIndexModifications(
 		structurallyEqual := indexesStructurallyEqual(indexDiff.Old, indexDiff.New)
 		commentChanged := indexDiff.Old.Comment != indexDiff.New.Comment
 
-		if structurallyEqual && commentChanged {
+		if indexDiff.InvalidRebuild {
+			// The definition already matches; only the index itself is unusable.
+			// REINDEX rebuilds it in place, keeping its name, comment and the
+			// foreign keys or replica identity that depend on it. (#598)
+			sql := fmt.Sprintf("REINDEX INDEX CONCURRENTLY %s;", qualifyEntityName(indexDiff.New.Schema, indexDiff.New.Name, targetSchema))
+			collector.collect(&diffContext{
+				Type:                indexDiffType,
+				Operation:           DiffOperationAlter,
+				Path:                Path(indexDiff.New.Schema, indexDiff.New.Table, indexDiff.New.Name),
+				Source:              indexDiff,
+				CanRunInTransaction: false, // REINDEX CONCURRENTLY cannot run in a transaction
+			}, sql)
+			if commentChanged {
+				generateIndexComment(indexDiff.New, targetSchema, commentDiffType, DiffOperationAlter, collector)
+			}
+		} else if structurallyEqual && commentChanged {
 			// Only comment changed - generate COMMENT ON INDEX statement
 			generateIndexComment(indexDiff.New, targetSchema, commentDiffType, DiffOperationAlter, collector)
 		} else {
@@ -514,4 +529,22 @@ func generateIndexComment(
 		CanRunInTransaction: true,
 	}
 	collector.collect(context, sql)
+}
+
+// isInvalidIndexToRebuild reports whether current, an index whose definition
+// matches the desired one, was left invalid by PostgreSQL and should be
+// rebuilt. A cancelled CREATE INDEX CONCURRENTLY leaves such an index behind,
+// and it is not used for queries or to enforce uniqueness. (#598)
+//
+// The desired index must be valid itself: a partitioned index is invalid on
+// purpose until every partition has an attached index, for example after
+// CREATE INDEX ON ONLY, and REINDEX does not make it valid. Partitioned
+// indexes are left alone for the same reason; they are validated by attaching
+// their partition indexes, and REINDEX CONCURRENTLY is not supported on them
+// before PostgreSQL 18.
+func isInvalidIndexToRebuild(current, desired *ir.Index) bool {
+	if current.IsValid || !desired.IsValid {
+		return false
+	}
+	return !current.IsPartitioned && !desired.IsPartitioned
 }

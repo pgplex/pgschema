@@ -699,6 +699,11 @@ type IndexDiff struct {
 	// statements as they are rather than rewriting them into a fresh
 	// CREATE INDEX CONCURRENTLY. (#672)
 	ReusedCandidate string
+	// InvalidRebuild marks an index whose definition already matches the
+	// desired state but that PostgreSQL left invalid, as a cancelled CREATE
+	// INDEX CONCURRENTLY does. It is rebuilt in place with REINDEX INDEX
+	// CONCURRENTLY instead of being dropped and created again. (#598)
+	InvalidRebuild bool
 }
 
 // policyDiff represents changes to a policy
@@ -1280,7 +1285,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 							if oldIndex, exists := oldView.Indexes[indexName]; exists {
 								structurallyEqual := indexesStructurallyEqual(oldIndex, newIndex)
 								commentChanged := oldIndex.Comment != newIndex.Comment
-								if !structurallyEqual || commentChanged {
+								if !structurallyEqual || commentChanged || isInvalidIndexToRebuild(oldIndex, newIndex) {
 									indexesChanged = true
 									break
 								}
@@ -1359,12 +1364,15 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 							if oldIndex, exists := oldIndexes[indexName]; exists {
 								structurallyEqual := indexesStructurallyEqual(oldIndex, newIndex)
 								commentChanged := oldIndex.Comment != newIndex.Comment
+								invalid := structurallyEqual && isInvalidIndexToRebuild(oldIndex, newIndex)
 
-								// If either structure changed or comment changed, treat as modification
-								if !structurallyEqual || commentChanged {
+								// If either structure changed or comment changed, treat as modification.
+								// So is an unchanged index that a failed build left invalid. (#598)
+								if !structurallyEqual || commentChanged || invalid {
 									viewDiff.ModifiedIndexes = append(viewDiff.ModifiedIndexes, &IndexDiff{
-										Old: oldIndex,
-										New: newIndex,
+										Old:            oldIndex,
+										New:            newIndex,
+										InvalidRebuild: invalid,
 									})
 								}
 							}

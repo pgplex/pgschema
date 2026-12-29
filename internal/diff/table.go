@@ -484,12 +484,15 @@ func diffTables(oldTable, newTable *ir.Table, targetSchema string, targetMajorVe
 			}
 			structurallyEqual := indexesStructurallyEqual(oldIndex, newIndex)
 			commentChanged := oldIndex.Comment != newIndex.Comment
+			invalid := isInvalidIndexToRebuild(oldIndex, newIndex)
 
-			// If only comments changed, treat as modification
-			if structurallyEqual && commentChanged {
+			// If only comments changed, treat as modification. An index left
+			// invalid by a failed build is rebuilt even when nothing changed. (#598)
+			if structurallyEqual && (commentChanged || invalid) {
 				diff.ModifiedIndexes = append(diff.ModifiedIndexes, &IndexDiff{
-					Old: oldIndex,
-					New: newIndex,
+					Old:            oldIndex,
+					New:            newIndex,
+					InvalidRebuild: invalid,
 				})
 			} else if !structurallyEqual {
 				// If structure changed, treat as drop + add for proper online handling
