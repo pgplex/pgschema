@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgplex/pgschema/internal/diff"
+	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/pgplex/pgschema/internal/version"
+	"github.com/pgplex/pgschema/ir"
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/spf13/cobra"
 )
@@ -706,5 +709,52 @@ func TestApplyCommand_PlanDatabaseFlags(t *testing.T) {
 	}
 	if planPasswordFlag.DefValue != "" {
 		t.Errorf("Expected default plan-password to be empty, got '%s'", planPasswordFlag.DefValue)
+	}
+}
+
+// TestFingerprintRowsNote checks what apply adds to a fingerprint mismatch
+// about the rows of [data] tables. The note stands between the mismatch and
+// the advice to make a new plan, so each one has to be true whenever it is
+// shown and must not speak against that advice.
+func TestFingerprintRowsNote(t *testing.T) {
+	const (
+		covered = "\n\nThe fingerprint covers the schema and the rows of the tables listed under [data] in pgschema.toml. " +
+			"It differs when the schema or one of those rows changed after the plan was made, or when [data] is not what it was for the plan."
+		noDataTable = "\n\nThe plan changes rows, but the configuration that apply loaded lists no table under [data]. " +
+			"Run plan and apply with the pgschema.toml that the plan was made with (see --config); a plan made without it would leave the rows alone."
+	)
+	schemaOnly := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{
+		{SQL: "CREATE TABLE country (code text PRIMARY KEY);", Type: "table", Operation: "create", Path: "public.country"},
+	}}}}
+	// The row step is in the second group, after a step that changes none.
+	withRows := &plan.Plan{Groups: []plan.ExecutionGroup{
+		schemaOnly.Groups[0],
+		{Steps: []plan.Step{
+			{SQL: "CREATE INDEX idx_country_code ON country (code);", Type: "table.index", Operation: "create", Path: "public.country.idx_country_code"},
+			{SQL: "INSERT INTO country (code) VALUES ('FR');", Type: diff.DiffTypeTableData.String(), Operation: "create", Path: "public.country.FR",
+				Row: &diff.RowChange{Schema: "public", Table: "country", Key: "FR"}},
+		}},
+	}}
+
+	tests := []struct {
+		name string
+		plan *plan.Plan
+		data *ir.DataConfig
+		want string
+	}{
+		{"tables listed, plan with rows", withRows, &ir.DataConfig{Tables: []string{"country"}}, covered},
+		// A row of a listed table can have changed under a plan that changes none.
+		{"tables listed, plan without rows", schemaOnly, &ir.DataConfig{Tables: []string{"country"}}, covered},
+		{"no [data], plan with rows", withRows, nil, noDataTable},
+		{"[data] that lists no table, plan with rows", withRows, &ir.DataConfig{IgnoreColumns: []string{"note"}}, noDataTable},
+		{"no [data], plan without rows", schemaOnly, nil, ""},
+		{"no [data], plan without steps", &plan.Plan{}, nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fingerprintRowsNote(tt.plan, tt.data); got != tt.want {
+				t.Errorf("fingerprintRowsNote:\n got: %q\nwant: %q", got, tt.want)
+			}
+		})
 	}
 }
