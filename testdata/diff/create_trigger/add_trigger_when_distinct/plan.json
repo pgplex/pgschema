@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE TRIGGER products_description_trigger\n    BEFORE UPDATE ON products\n    FOR EACH ROW\n    WHEN (((NEW.description IS DISTINCT FROM OLD.description)))\n    EXECUTE FUNCTION log_description_change();",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.products.products_description_trigger"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER products_status_trigger\n    BEFORE UPDATE ON products\n    FOR EACH ROW\n    WHEN (((NEW.status IS NOT DISTINCT FROM OLD.status)))\n    EXECUTE FUNCTION skip_status_change();",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.products.products_status_trigger"

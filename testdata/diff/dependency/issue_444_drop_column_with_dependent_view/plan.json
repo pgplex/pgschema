@@ -10,60 +10,70 @@
       "steps": [
         {
           "sql": "DROP VIEW IF EXISTS old_consumer RESTRICT;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "drop",
           "path": "public.old_consumer"
         },
         {
           "sql": "DROP MATERIALIZED VIEW IF EXISTS foo_mv RESTRICT;",
+          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "recreate",
           "path": "public.foo_mv"
         },
         {
           "sql": "DROP VIEW IF EXISTS foo_v2 RESTRICT;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.foo_v2"
         },
         {
           "sql": "DROP VIEW IF EXISTS foo_v RESTRICT;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.foo_v"
         },
         {
           "sql": "ALTER TABLE foo DROP COLUMN drop_me;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.foo.drop_me"
         },
         {
           "sql": "CREATE OR REPLACE VIEW foo_v AS\n SELECT id,\n    keep_me\n   FROM foo;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "create",
           "path": "public.foo_v"
         },
         {
           "sql": "CREATE OR REPLACE VIEW foo_v2 AS\n SELECT id,\n    keep_me\n   FROM foo_v;",
+          "can_run_in_transaction": true,
           "type": "view",
           "operation": "recreate",
           "path": "public.foo_v2"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER trg_keep\n    INSTEAD OF INSERT ON foo_v2\n    FOR EACH ROW\n    EXECUTE FUNCTION foo_v2_noop();",
+          "can_run_in_transaction": true,
           "type": "view.trigger",
           "operation": "create",
           "path": "public.foo_v2.trg_keep"
         },
         {
           "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS foo_mv AS\n SELECT id,\n    keep_me\n   FROM foo_v2;",
+          "can_run_in_transaction": true,
           "type": "materialized_view",
           "operation": "recreate",
           "path": "public.foo_mv"
         },
         {
           "sql": "COMMENT ON MATERIALIZED VIEW foo_mv IS 'snapshot over foo_v2';",
+          "can_run_in_transaction": true,
           "type": "materialized_view.comment",
           "operation": "create",
           "path": "public.foo_mv"

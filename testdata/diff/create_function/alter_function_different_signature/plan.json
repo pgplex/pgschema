@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "DROP FUNCTION IF EXISTS process_order(integer, numeric);",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.process_order"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION process_order(\n    customer_email text,\n    priority boolean\n)\nRETURNS TABLE(status text, processed_at timestamp)\nLANGUAGE plpgsql\nSTABLE\nSECURITY DEFINER\nAS $$\nBEGIN\n    RETURN QUERY\n    SELECT 'completed'::text, NOW()\n    WHERE priority = true;\nEND;\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.process_order"

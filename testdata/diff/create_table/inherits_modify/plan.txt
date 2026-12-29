@@ -181,6 +181,7 @@ ALTER TABLE events VALIDATE CONSTRAINT events_pop_check;
 COMMENT ON COLUMN alerts.priority IS 'Paging priority for this alert';
 
 -- Transaction Group #6
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS alerts_country_idx ON alerts (country);
 
 -- Transaction Group #7
@@ -264,6 +265,7 @@ ALTER TABLE z_base DROP COLUMN common;
 ALTER TABLE z_root ADD COLUMN region text;
 
 -- Transaction Group #13
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS a_leaf_region_idx ON a_leaf (region);
 
 -- Transaction Group #14
@@ -288,6 +290,7 @@ ALTER TABLE a_spoke
 ADD CONSTRAINT a_spoke_uid_key UNIQUE (uid);
 
 -- Transaction Group #16
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS a_spoke_region_idx ON a_spoke (region);
 
 -- Transaction Group #17

@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE pgschema_repro_nulls\nADD CONSTRAINT pgschema_repro_nulls_uniq UNIQUE NULLS NOT DISTINCT (a, b);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.pgschema_repro_nulls.pgschema_repro_nulls_uniq"

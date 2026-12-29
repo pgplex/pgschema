@@ -174,8 +174,9 @@ When using File Mode (`--file`), the apply command generates a plan internally u
   If not specified, uses PostgreSQL's default behavior (wait indefinitely). 
   See [PostgreSQL lock_timeout documentation](https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-LOCK-TIMEOUT).
 
-  When set, a failed attempt to acquire a lock is automatically retried with exponential
-  backoff instead of failing immediately. `CREATE INDEX CONCURRENTLY` is never retried.
+  On a lock timeout, `apply` retries the group with exponential backoff only if every step has
+  `"can_run_in_transaction": true`. A non-transactional step such as `CREATE INDEX CONCURRENTLY`
+  disables retries for the entire group. A hand-added step that omits the field defaults to `false` and has the same effect.
 </ParamField>
 
 <ParamField path="--application-name" type="string" default="pgschema">

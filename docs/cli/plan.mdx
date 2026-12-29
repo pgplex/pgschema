@@ -271,18 +271,21 @@ pgschema plan \
       "steps": [
         {
           "sql": "ALTER SCHEMA public OWNER TO app_owner;",
+          "can_run_in_transaction": true,
           "type": "schema.owner",
           "operation": "alter",
           "path": "public"
         },
         {
           "sql": "ALTER TABLE documents OWNER TO app_owner;",
+          "can_run_in_transaction": true,
           "type": "table.owner",
           "operation": "alter",
           "path": "public.documents"
         },
         {
           "sql": "REVOKE app_runtime FROM old_login GRANTED BY testuser;",
+          "can_run_in_transaction": true,
           "type": "role.membership",
           "operation": "drop",
           "path": "app_runtime.old_login"
@@ -311,7 +314,29 @@ Changing [membership options](/cli/roles#membership-options) produces a `role.me
 
 Use the [CI/CD example](#cicd-integration) to check these fields before deployment. Keep the complete JSON file for [`pgschema apply --plan plan.json`](/cli/apply#plan-mode-execute-pre-generated-plan).
 
+#### Non-transactional steps
+
+Every generated step includes `can_run_in_transaction`. A concurrent index build must run outside a transaction block, so its value is `false`. Its wait step has its own group but can run in a transaction, so its value is `true`.
+
+```json
+{
+  "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);",
+  "can_run_in_transaction": false,
+  "type": "table.index",
+  "operation": "create",
+  "path": "public.users.idx_users_email"
+}
+```
+
+This CI check flags plans with a non-transactional step or a hand-added step that omits the field. In either case, [apply](/cli/apply) skips automatic lock-timeout retries for the entire group.
+
+```bash
+jq -e 'any(.groups[]?.steps[]?; .can_run_in_transaction != true)' plan.json
+```
+
 ### SQL Migration Script
+
+SQL and human-readable output mark statements that must run outside a transaction block with `-- pgschema:non_transactional=true`. The comment describes the following statement. It does not change how the script runs.
 
 ```bash
 pgschema plan \

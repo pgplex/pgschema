@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS vt (\n    slug text NOT NULL,\n    identifier text GENERATED ALWAYS AS (('urn:sdp:catalog:'::text || slug)) VIRTUAL\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.vt"

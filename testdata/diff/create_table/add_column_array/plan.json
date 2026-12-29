@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE articles ADD COLUMN tags text[];",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.articles.tags"
         },
         {
           "sql": "ALTER TABLE articles ADD COLUMN statuses status[];",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.articles.statuses"

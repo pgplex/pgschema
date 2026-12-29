@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE customers ADD COLUMN phone varchar(20);",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.customers.phone"

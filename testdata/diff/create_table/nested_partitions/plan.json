@@ -10,24 +10,28 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS events (\n    bucket integer NOT NULL,\n    label text\n) PARTITION BY RANGE (bucket);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_early PARTITION OF events (\n    label DEFAULT 'pending'\n) FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (bucket);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_early"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_first PARTITION OF events_early FOR VALUES FROM (0) TO (5);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_first"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS events_second PARTITION OF events_early FOR VALUES FROM (5) TO (10);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.events_second"

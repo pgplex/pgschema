@@ -1,3 +1,4 @@
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_docs_title_pgschema_new ON docs USING gist (title tsvector_ops (siglen='200'));
 
 -- pgschema:wait
@@ -18,6 +19,7 @@ DROP INDEX IF EXISTS idx_docs_title;
 
 ALTER INDEX idx_docs_title_pgschema_new RENAME TO idx_docs_title;
 
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_docs_body ON docs USING gist (body tsvector_ops (siglen='100'), title);
 
 -- pgschema:wait

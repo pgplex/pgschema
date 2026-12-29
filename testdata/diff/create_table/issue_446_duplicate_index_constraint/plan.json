@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS products (\n    sku text,\n    name text,\n    CONSTRAINT products_pkey PRIMARY KEY (sku),\n    CONSTRAINT products_name_key UNIQUE (name)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.products"
         },
         {
           "sql": "ALTER TABLE products\nADD CONSTRAINT products_name_unique UNIQUE (name);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.products",
@@ -23,6 +25,7 @@
         },
         {
           "sql": "ALTER TABLE products\nADD CONSTRAINT products_sku_key UNIQUE (sku);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.products",
@@ -30,6 +33,7 @@
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS order_lines (\n    id integer,\n    sku text NOT NULL,\n    CONSTRAINT order_lines_pkey PRIMARY KEY (id),\n    CONSTRAINT order_lines_sku_fkey FOREIGN KEY (sku) REFERENCES products (sku)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.order_lines"

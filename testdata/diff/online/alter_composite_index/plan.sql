@@ -1,3 +1,4 @@
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email_pgschema_new ON users (email, status);
 
 -- pgschema:wait
@@ -18,6 +19,7 @@ DROP INDEX IF EXISTS idx_users_email;
 
 ALTER INDEX idx_users_email_pgschema_new RENAME TO idx_users_email;
 
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_status_pgschema_new ON users (status, department);
 
 -- pgschema:wait

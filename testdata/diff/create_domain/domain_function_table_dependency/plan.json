@@ -10,18 +10,21 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION validate_custom_id(\n    val text\n)\nRETURNS boolean\nLANGUAGE plpgsql\nIMMUTABLE\nAS $$\nBEGIN\n  RETURN val IS NOT NULL AND val LIKE 'id_%' AND length(val) >= 5;\nEND\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.validate_custom_id"
         },
         {
           "sql": "CREATE DOMAIN custom_id AS text\n  CONSTRAINT custom_id_check CHECK (validate_custom_id(VALUE));",
+          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "create",
           "path": "public.custom_id"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS example (\n    id custom_id,\n    CONSTRAINT example_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.example"

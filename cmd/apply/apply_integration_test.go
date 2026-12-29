@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,6 +145,22 @@ func TestApplyCommand_WithPlanFile(t *testing.T) {
 	`))
 	planJSON, err := migrationPlan.ToJSON()
 	require.NoError(t, err)
+
+	// Only the concurrent index build needs to run outside a transaction.
+	// Its wait directive has its own group but permits a transaction.
+	loaded, err := plan.FromJSON([]byte(planJSON))
+	require.NoError(t, err)
+	var nonTransactional []string
+	for _, group := range loaded.Groups {
+		for _, step := range group.Steps {
+			if !step.CanRunInTransaction {
+				nonTransactional = append(nonTransactional, step.SQL)
+			}
+		}
+	}
+	require.Len(t, nonTransactional, 1)
+	require.Contains(t, nonTransactional[0], "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email")
+
 	file := filepath.Join(t.TempDir(), "plan.json")
 	require.NoError(t, os.WriteFile(file, []byte(planJSON), 0644))
 
@@ -313,8 +330,10 @@ const itemsWithPrice = `
 // https://github.com/pgplex/pgschema/issues/557).
 func TestApplyCommand_LockTimeoutRetrySucceeds(t *testing.T) {
 	withLockRetryTuning(t, 10, 100*time.Millisecond)
-	db, migrationPlan, release := lockedItems(t, itemsWithPrice, "SELECT * FROM items")
-	require.Contains(t, migrationPlan.ToSQL(plan.SQLFormatRaw), "ALTER TABLE items ADD COLUMN price")
+	// A transactional column name containing "concurrently" must not suppress retries.
+	desired := strings.Replace(itemsWithPrice, "price", "price_updated_concurrently", 1)
+	db, migrationPlan, release := lockedItems(t, desired, "SELECT * FROM items")
+	require.Contains(t, migrationPlan.ToSQL(plan.SQLFormatRaw), "ALTER TABLE items ADD COLUMN price_updated_concurrently")
 
 	// Release the lock partway through the retry budget so the first attempt
 	// (and possibly a few retries) fail, but a later retry succeeds.
@@ -326,7 +345,7 @@ func TestApplyCommand_LockTimeoutRetrySucceeds(t *testing.T) {
 	config := configFor(db, "public")
 	config.Plan, config.LockTimeout = migrationPlan, "200ms"
 	require.NoError(t, ApplyMigration(config, nil), "apply should retry past the lock timeout and eventually succeed")
-	assert.Contains(t, db.Columns(t, "public", "items"), "price")
+	assert.Contains(t, db.Columns(t, "public", "items"), "price_updated_concurrently")
 }
 
 // TestApplyCommand_LockTimeoutRetryExhausted verifies that once the automatic

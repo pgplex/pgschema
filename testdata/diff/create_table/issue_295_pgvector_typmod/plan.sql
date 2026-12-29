@@ -1,5 +1,6 @@
 ALTER TABLE activity ADD COLUMN embedding halfvec(384);
 
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS activity_embedding_idx ON activity USING hnsw (embedding halfvec_cosine_ops);
 
 -- pgschema:wait

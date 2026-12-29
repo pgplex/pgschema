@@ -10,24 +10,28 @@
       "steps": [
         {
           "sql": "ALTER SEQUENCE batch_id_seq AS integer MAXVALUE 2147483647;",
+          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "alter",
           "path": "public.batch_id_seq"
         },
         {
           "sql": "ALTER SEQUENCE countdown_seq AS integer MINVALUE -32768;",
+          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "alter",
           "path": "public.countdown_seq"
         },
         {
           "sql": "ALTER SEQUENCE order_id_seq AS integer START WITH 1000;",
+          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "alter",
           "path": "public.order_id_seq"
         },
         {
           "sql": "ALTER SEQUENCE user_id_seq INCREMENT BY 5 CYCLE;",
+          "can_run_in_transaction": true,
           "type": "sequence",
           "operation": "alter",
           "path": "public.user_id_seq"

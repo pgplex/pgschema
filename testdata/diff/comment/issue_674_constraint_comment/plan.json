@@ -10,90 +10,105 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS invoices (\n    id integer,\n    CONSTRAINT invoices_pkey PRIMARY KEY (id),\n    CONSTRAINT invoices_id_check CHECK (id > 0)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.invoices"
         },
         {
           "sql": "COMMENT ON CONSTRAINT invoices_pkey ON invoices IS 'invoice identifier';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "create",
           "path": "public.invoices.invoices_pkey"
         },
         {
           "sql": "COMMENT ON CONSTRAINT invoices_id_check ON invoices IS 'positive identifiers only';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "create",
           "path": "public.invoices.invoices_id_check"
         },
         {
           "sql": "ALTER TABLE events DROP CONSTRAINT events_region_fk;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.events.events_region_fk"
         },
         {
           "sql": "COMMENT ON CONSTRAINT customers_email_key ON customers IS NULL;",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "alter",
           "path": "public.customers.customers_email_key"
         },
         {
           "sql": "ALTER TABLE events DROP CONSTRAINT events_pkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.events.events_pkey"
         },
         {
           "sql": "ALTER TABLE events\nADD CONSTRAINT events_id_key PRIMARY KEY (id);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_id_key"
         },
         {
           "sql": "COMMENT ON CONSTRAINT events_id_key ON events IS 'parent key';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "create",
           "path": "public.events.events_id_key"
         },
         {
           "sql": "ALTER TABLE orders\nADD CONSTRAINT orders_customer_total_key UNIQUE (customer_id, total);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.orders.orders_customer_total_key"
         },
         {
           "sql": "COMMENT ON CONSTRAINT orders_customer_total_key ON orders IS 'added with its constraint';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "create",
           "path": "public.orders.orders_customer_total_key"
         },
         {
           "sql": "COMMENT ON CONSTRAINT orders_customer_id_fkey ON orders IS 'owning customer';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "alter",
           "path": "public.orders.orders_customer_id_fkey"
         },
         {
           "sql": "COMMENT ON CONSTRAINT orders_total_check ON orders IS 'totals are never negative';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "alter",
           "path": "public.orders.orders_total_check"
         },
         {
           "sql": "ALTER TABLE regions DROP CONSTRAINT regions_pkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.regions.regions_pkey"
         },
         {
           "sql": "ALTER TABLE regions\nADD CONSTRAINT regions_id_key PRIMARY KEY (id);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.regions.regions_id_key"
         },
         {
           "sql": "ALTER TABLE events\nADD CONSTRAINT events_region_fk FOREIGN KEY (region_id) REFERENCES regions (id) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_fk"
@@ -104,6 +119,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE events VALIDATE CONSTRAINT events_region_fk;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_region_fk",
@@ -115,18 +131,21 @@
       "steps": [
         {
           "sql": "COMMENT ON CONSTRAINT events_region_fk ON events IS 'parent foreign key, updated';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "create",
           "path": "public.events.events_region_fk"
         },
         {
           "sql": "COMMENT ON CONSTRAINT events_leaf_pkey ON events_leaf IS 'child key';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "alter",
           "path": "public.events_leaf.events_leaf_pkey"
         },
         {
           "sql": "COMMENT ON CONSTRAINT events_region_fk ON events_leaf IS 'child foreign key';",
+          "can_run_in_transaction": true,
           "type": "table.constraint.comment",
           "operation": "alter",
           "path": "public.events_leaf.events_region_fk"

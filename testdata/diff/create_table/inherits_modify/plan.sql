@@ -53,6 +53,7 @@ ALTER TABLE events VALIDATE CONSTRAINT events_pop_check;
 
 COMMENT ON COLUMN alerts.priority IS 'Paging priority for this alert';
 
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS alerts_country_idx ON alerts (country);
 
 -- pgschema:wait
@@ -129,6 +130,7 @@ ALTER TABLE z_base DROP COLUMN common;
 
 ALTER TABLE z_root ADD COLUMN region text;
 
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS a_leaf_region_idx ON a_leaf (region);
 
 -- pgschema:wait
@@ -150,6 +152,7 @@ ALTER TABLE z_hub ADD COLUMN region text;
 ALTER TABLE a_spoke
 ADD CONSTRAINT a_spoke_uid_key UNIQUE (uid);
 
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS a_spoke_region_idx ON a_spoke (region);
 
 -- pgschema:wait

@@ -10,54 +10,63 @@
       "steps": [
         {
           "sql": "ALTER TABLE events ADD COLUMN status text DEFAULT 'active' NOT NULL;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.status"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN priority integer DEFAULT 0;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.priority"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN score numeric DEFAULT 0.0;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.score"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN is_active boolean DEFAULT true;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.is_active"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN created_at timestamp DEFAULT CURRENT_TIMESTAMP;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.created_at"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN updated_at timestamp DEFAULT now();",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.updated_at"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN config jsonb DEFAULT '{}';",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.config"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN tags text[] DEFAULT '{}';",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.tags"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN created_at_utc timestamp DEFAULT (now() AT TIME ZONE 'utc') NOT NULL;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.created_at_utc"

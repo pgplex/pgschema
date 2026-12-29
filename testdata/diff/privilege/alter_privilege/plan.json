@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "REVOKE INSERT ON TABLE inventory FROM app_role;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "alter",
           "path": "privileges.TABLE.inventory.app_role"
         },
         {
           "sql": "GRANT DELETE, UPDATE ON TABLE inventory TO app_role;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "alter",
           "path": "privileges.TABLE.inventory.app_role"

@@ -24,12 +24,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE country ADD COLUMN state status;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.country.state"
         },
         {
           "sql": "UPDATE country SET state = 'old' WHERE code = 'AU';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.AU",
@@ -47,6 +49,7 @@
         },
         {
           "sql": "UPDATE country SET state = 'new' WHERE code = 'NZ';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.NZ",
@@ -64,6 +67,7 @@
         },
         {
           "sql": "ALTER TABLE country ADD CONSTRAINT country_state_not_null NOT NULL state NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.country.state"
@@ -74,6 +78,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE country VALIDATE CONSTRAINT country_state_not_null;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.country.state",

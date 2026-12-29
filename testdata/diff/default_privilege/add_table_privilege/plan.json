@@ -10,30 +10,35 @@
       "steps": [
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;",
+          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "create",
           "path": "default_privileges.testuser.TABLES.PUBLIC"
         },
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT INSERT, UPDATE ON TABLES TO app_user;",
+          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "create",
           "path": "default_privileges.testuser.TABLES.app_user"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS users (\n    id integer,\n    name text NOT NULL,\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.users"
         },
         {
           "sql": "GRANT SELECT ON TABLE users TO PUBLIC;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.TABLE.users.PUBLIC"
         },
         {
           "sql": "GRANT INSERT, UPDATE ON TABLE users TO app_user;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.TABLE.users.app_user"

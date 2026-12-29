@@ -10,18 +10,21 @@
       "steps": [
         {
           "sql": "DROP TRIGGER IF EXISTS events_notify ON events;",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "drop",
           "path": "public.events.events_notify"
         },
         {
           "sql": "DROP FUNCTION IF EXISTS notify_event();",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "drop",
           "path": "public.notify_event"
         },
         {
           "sql": "DROP TABLE IF EXISTS events CASCADE;",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "drop",
           "path": "public.events"

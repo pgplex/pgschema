@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE products ADD COLUMN quantity integer;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.products.quantity"

@@ -10,30 +10,35 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS base (\n\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.base"
         },
         {
           "sql": "CREATE DOMAIN d AS base;",
+          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "create",
           "path": "public.d"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS uses (\n    dcol d\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.uses"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION uses_check(\n    r uses\n)\nRETURNS boolean\nLANGUAGE plpgsql\nVOLATILE\nAS $$\nBEGIN\n    RETURN r.dcol IS NOT NULL;\nEND;\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.uses_check"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION uses_rows()\nRETURNS TABLE(r uses)\nLANGUAGE plpgsql\nVOLATILE\nAS $$\nBEGIN\n    RETURN;\nEND;\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.uses_rows"
