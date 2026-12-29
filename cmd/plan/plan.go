@@ -394,6 +394,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err := validateDataState(currentStateIR, desiredStateIR, config.Schema, projectConfig.Data); err != nil {
 		return nil, err
 	}
+	warnListedTablesWithoutRows(warningWriter, desiredStateIR, config.Schema)
 
 	// The desired owner comes from [schema] owner alone; the plan database's
 	// owners say nothing about the target. The fingerprint above was taken

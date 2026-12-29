@@ -482,6 +482,40 @@ INSERT INTO derived VALUES (1);
 // added to the list but to be let into it, for a table that got its rows from
 // another statement than INSERT, and for one that no statement of the schema
 // files names: a trigger wrote its rows while the files were loaded.
+// A listed table with no rows in the schema files is most often one whose data
+// file was not included. A table that would be emptied is an error instead.
+func TestPlan_WarnsAboutListedTableWithoutRows(t *testing.T) {
+	const (
+		listed  = "[data]\ntables = ['country', 'ref_*', '!ref_b']\n"
+		desired = countryTable + `CREATE TABLE ref_a (id integer PRIMARY KEY); CREATE TABLE ref_b (id integer PRIMARY KEY); CREATE TABLE users (id integer PRIMARY KEY);`
+		warning = `Warning: table %q is listed under [data], but the schema files have no rows for it`
+	)
+	for name, tc := range map[string]struct {
+		target, desired string
+		want            []string
+		wantErr         string
+	}{
+		"new tables":            {``, desired, []string{"country", "ref_a"}, ""},
+		"empty in the database": {desired, desired, []string{"country", "ref_a"}, ""},
+		"one has rows":          {``, desired + countryRows, []string{"ref_a"}, ""},
+		"rows in the database":  {desired + countryRows, desired, nil, "does not empty a table"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			warnings := captureWarnings(t)
+			_, err := planWithDataConfig(t, tc.target, tc.desired, listed)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			for _, table := range tc.want {
+				require.Contains(t, warnings.String(), fmt.Sprintf(warning, table))
+			}
+			require.Equal(t, len(tc.want), strings.Count(warnings.String(), "Warning: "), warnings.String())
+		})
+	}
+}
+
 func TestPlan_RowWarningIsTrueOfExcludedAndCopiedTables(t *testing.T) {
 	warnings := captureWarnings(t)
 	_, err := planWithDataConfig(t, ``, `
