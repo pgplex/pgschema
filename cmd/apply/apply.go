@@ -215,13 +215,10 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 	}
 
 	// A saved plan can be applied by another role than the one that made it
-	if err := refuseForbiddenRoleChange(migrationPlan, &target); err != nil {
+	if err := checkRolesAndOwners(migrationPlan, &target); err != nil {
 		return err
 	}
 	if err := checkGlobalDefaults(migrationPlan, &target, projectConfig); err != nil {
-		return err
-	}
-	if err := refuseForbiddenOwnerChange(migrationPlan, &target); err != nil {
 		return err
 	}
 

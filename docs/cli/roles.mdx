@@ -144,7 +144,9 @@ Before running the first step, `apply` checks the role and membership changes ag
 - Granting or revoking membership requires `ADMIN OPTION` on the granted role. On PostgreSQL 15, `CREATEROLE` also suffices for ordinary roles. On PostgreSQL 16 and later, a role's creator gets `ADMIN OPTION` automatically. To revoke another grantor's grant, the applying role must also have that grantor's privileges.
 - Only superusers can manage superuser roles. On PostgreSQL 16 and later, changing `CREATEDB`, `REPLICATION` or `BYPASSRLS` requires the corresponding attribute. On PostgreSQL 15, changing `REPLICATION` or `BYPASSRLS` requires a superuser.
 
-PostgreSQL still checks dependencies at execution time. For example, a role that owns objects in another database can fail to drop even when the account has permission to drop it.
+Before a `DROP ROLE`, `apply` checks the cluster's shared dependency catalog for dependencies in other databases. If the role owns another database, has privileges on it, or owns objects or holds grants inside it, `apply` names the blocking database and stops before the first step. Resolve the dependencies there and retry.
+
+The current database is different. Earlier steps in the same plan may transfer ownership or revoke privileges before dropping the role. PostgreSQL checks remaining dependencies when it executes `DROP ROLE`.
 
 A common setup is a deployment role with `CREATEROLE` that declares itself a member of the roles it creates:
 

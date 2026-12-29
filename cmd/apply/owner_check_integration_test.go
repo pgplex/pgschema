@@ -107,7 +107,7 @@ func TestRefuseForbiddenOwnerChange(t *testing.T) {
 			user := squeeze(fill("U"))
 			connection := &util.ConnectionConfig{Host: host, Port: port, Database: database, User: user, Password: "pw"}
 
-			refusal := refuseForbiddenOwnerChange(migrationPlan, connection)
+			refusal := checkRolesAndOwners(migrationPlan, connection)
 
 			limited, err := util.Connect(connection)
 			require.NoError(t, err)
@@ -180,40 +180,76 @@ func everyKindSteps() []plan.Step {
 	return steps
 }
 
-// TestRefuseForbiddenOwnerChange_LeavesToPostgreSQL covers plans the check
-// must let through because it cannot tell how they end.
-func TestRefuseForbiddenOwnerChange_LeavesToPostgreSQL(t *testing.T) {
+// Each membership must lead to the owner in question at the time of
+// transfer. Exercise paths that combine catalog grants with planned ones.
+func TestRefuseForbiddenOwnerChange_PlannedRoles(t *testing.T) {
 	db := sharedTarget.NewDatabase(t)
-	db.Exec(t, "CREATE ROLE ocl_user LOGIN PASSWORD 'pw'; CREATE ROLE ocl_owner; CREATE TABLE t (); ALTER TABLE t OWNER TO ocl_user")
+	version, err := testutil.GetMajorVersion(db.Conn)
+	require.NoError(t, err)
+	db.Exec(t, `
+CREATE ROLE ocl_user LOGIN CREATEROLE PASSWORD 'pw';
+CREATE ROLE ocl_owner;
+CREATE ROLE ocl_other;
+CREATE TABLE t ();
+ALTER TABLE t OWNER TO ocl_user;`)
+	if version >= 16 {
+		db.Exec(t, "GRANT ocl_owner, ocl_other TO ocl_user WITH ADMIN TRUE, SET FALSE, INHERIT FALSE")
+	}
 	check := func(user, password string, steps ...plan.Step) error {
-		return refuseForbiddenOwnerChange(&plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}},
+		return checkRolesAndOwners(&plan.Plan{Groups: []plan.ExecutionGroup{{Steps: steps}}},
 			&util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: user, Password: password})
 	}
+	limited := func(steps ...plan.Step) error { return check("ocl_user", "pw", steps...) }
 	change := plan.Step{Type: "table.owner", Operation: "alter", Path: "public.t", SQL: "ALTER TABLE t OWNER TO ocl_owner;"}
-	require.Error(t, check("ocl_user", "pw", change))
+	require.ErrorContains(t, limited(change), "cannot SET ROLE to ocl_owner")
 	require.NoError(t, check(db.User, db.Password, change), "a superuser may do anything")
 
-	// The plan's own role steps can give the role what it lacks now.
 	grant := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_owner.ocl_user", SQL: "GRANT ocl_owner TO ocl_user;"}
-	require.NoError(t, check("ocl_user", "pw", grant, change))
 	created := plan.Step{Type: "role", Operation: "create", Path: "ocl_new", SQL: "CREATE ROLE ocl_new;"}
 	toCreated := plan.Step{Type: "table.owner", Operation: "alter", Path: "public.t", SQL: "ALTER TABLE t OWNER TO ocl_new;"}
-	require.NoError(t, check("ocl_user", "pw", created, toCreated))
-	require.ErrorContains(t, check("ocl_user", "pw", toCreated), "role ocl_new, the new owner, does not exist")
+	grantNew := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_new.ocl_user", SQL: "GRANT ocl_new TO ocl_user;"}
+	require.NoError(t, limited(grant, change))
+	if version >= 16 {
+		noSet := grant
+		noSet.SQL = "grant ocl_owner to ocl_user with set false;"
+		require.ErrorContains(t, limited(noSet, change), "cannot SET ROLE to ocl_owner")
+	}
+	require.ErrorContains(t, limited(change, grant), "cannot SET ROLE to ocl_owner")
+	require.ErrorContains(t, limited(created, toCreated), "cannot SET ROLE to ocl_new")
+	require.NoError(t, limited(created, grantNew, toCreated))
+	require.ErrorContains(t, limited(toCreated), "role ocl_new, the new owner, does not exist")
 
-	// Unrelated role steps cannot make it possible to SET ROLE to ocl_owner.
 	alter := plan.Step{Type: "role", Operation: "alter", Path: "ocl_other", SQL: "ALTER ROLE ocl_other LOGIN;"}
 	otherGrant := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_owner.ocl_other", SQL: "GRANT ocl_owner TO ocl_other;"}
+	grantOther := plan.Step{Type: "role.membership", Operation: "create", Path: "ocl_other.ocl_user", SQL: "GRANT ocl_other TO ocl_user;"}
 	revoke := plan.Step{Type: "role.membership", Operation: "drop", Path: "ocl_other.ocl_user", SQL: "REVOKE ocl_other FROM ocl_user;"}
-	for _, unrelated := range []plan.Step{created, alter, otherGrant, revoke} {
-		require.ErrorContains(t, check("ocl_user", "pw", unrelated, change), "cannot SET ROLE to ocl_owner")
+	for _, unrelated := range []plan.Step{created, alter, otherGrant, grantOther, revoke} {
+		require.ErrorContains(t, limited(unrelated, change), "cannot SET ROLE to ocl_owner")
 	}
-	db.Exec(t, "CREATE ROLE ocl_other; GRANT ocl_other TO ocl_user")
-	require.NoError(t, check("ocl_user", "pw", otherGrant, change), "an indirect grant can help")
+	require.NoError(t, limited(otherGrant, grantOther, change))
+	require.ErrorContains(t, limited(otherGrant, grantOther, revoke, change), "cannot SET ROLE to ocl_owner")
+	require.NoError(t, limited(otherGrant, grantOther, change, revoke))
+	db.Exec(t, "GRANT ocl_owner TO ocl_other")
+	require.NoError(t, limited(grantOther, change), "follow existing grants above the planned one")
+	db.Exec(t, "REVOKE ocl_owner FROM ocl_other")
+	if version >= 16 {
+		db.Exec(t, "GRANT ocl_other TO ocl_user WITH SET TRUE")
+	} else {
+		db.Exec(t, "GRANT ocl_other TO ocl_user")
+	}
+	require.NoError(t, limited(otherGrant, change), "an indirect grant can help")
 
-	// Dropping a role gives nothing.
-	dropped := plan.Step{Type: "role", Operation: "drop", Path: "ocl_old", SQL: "DROP ROLE ocl_old;"}
-	require.Error(t, check("ocl_user", "pw", change, dropped))
-	// A plan without ownership changes needs no check, so no connection either.
-	require.NoError(t, refuseForbiddenOwnerChange(&plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{grant}}}}, &util.ConnectionConfig{Host: "invalid.invalid"}))
+	db.Exec(t, "ALTER TABLE t OWNER TO ocl_other")
+	if version >= 16 {
+		require.ErrorContains(t, limited(grant, change), "does not have the privileges of ocl_other")
+		db.Exec(t, "GRANT ocl_other TO ocl_user WITH INHERIT TRUE")
+		db.Exec(t, "ALTER ROLE ocl_user SET createrole_self_grant = 'set'")
+		require.NoError(t, limited(created, toCreated), "automatic SET access can enable the transfer")
+	}
+	require.NoError(t, limited(grant, change), "inheriting the current owner permits transfer")
+	db.Exec(t, "REVOKE ocl_other FROM ocl_user")
+	require.ErrorContains(t, limited(grant, change), "does not have the privileges of ocl_other")
+
+	// A plan without ownership or role changes needs no connection.
+	require.NoError(t, checkRolesAndOwners(&plan.Plan{}, &util.ConnectionConfig{Host: "invalid.invalid"}))
 }
