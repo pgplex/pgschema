@@ -394,6 +394,8 @@ type SQLStatement struct {
 
 // Diff represents one or more related SQL statements with their source change
 type Diff struct {
+	// RenameTo distinguishes a declared rename from an index rebuild in the listing.
+	RenameTo   string         `json:"-"`
 	Statements []SQLStatement `json:"statements"`
 	Type       DiffType       `json:"type"`
 	Operation  DiffOperation  `json:"operation"` // create, alter, drop, replace

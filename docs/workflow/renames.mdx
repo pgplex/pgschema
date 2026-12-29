@@ -1,0 +1,72 @@
+---
+title: "Rename objects"
+description: "Declare how existing PostgreSQL objects map to their new names."
+---
+
+A change from `users` to `accounts` in a schema file can mean either a rename or a replacement. To keep the existing table and its rows, add a standalone `-- pgschema:moved` comment and declare the final state. As with a Terraform `moved` block, the mapping can stay in version control while environments catch up.
+
+<Warning>
+  Upgrade every planner, including CI, before changing a name. An older version treats the directive as a comment and may plan a drop and create. Inspect the SQL before approving a rename.
+</Warning>
+
+## Rename a table and a column
+
+Suppose the database contains `CREATE TABLE users (id integer PRIMARY KEY, email text)`. Write the following in the desired schema file.
+
+```sql
+-- pgschema:moved table users -> accounts
+-- pgschema:moved column users.email -> accounts.login
+-- pgschema:moved constraint users.users_pkey -> accounts_pkey
+
+CREATE TABLE accounts (
+    id integer PRIMARY KEY,
+    login text
+);
+```
+
+Review the SQL from [plan](/cli/plan) before applying it. On a database with the original names the plan includes these statements.
+
+```sql
+ALTER TABLE public.users RENAME CONSTRAINT users_pkey TO accounts_pkey;
+ALTER TABLE public.users RENAME COLUMN email TO login;
+ALTER TABLE public.users RENAME TO accounts;
+```
+
+A table rename leaves the names of its constraints, indexes and serial sequences unchanged. In the example, PostgreSQL would name a fresh primary key `accounts_pkey`. Moving the constraint also renames its backing index. Alternatively, keep `CONSTRAINT users_pkey PRIMARY KEY` in the desired definition and omit the constraint move.
+
+## Write a directive
+
+Use one directive per line in the schema file or an [included file](/workflow/modular-schema-files). Use SQL identifiers, including double quotes for mixed case, spaces or dots. An optional schema qualifier must match `--schema`. Moves cannot change schemas or transfer members to a different relation.
+
+```sql
+-- pgschema:moved table users -> accounts
+-- pgschema:moved view visible_users -> visible_accounts
+-- pgschema:moved materialized view daily_users -> daily_accounts
+-- pgschema:moved sequence users_id_seq -> accounts_id_seq
+-- pgschema:moved type status -> account_status
+-- pgschema:moved domain positive -> positive_count
+-- pgschema:moved index users_email_idx -> accounts_login_idx
+-- pgschema:moved column users."Email Address" -> login
+-- pgschema:moved constraint users.email_unique -> login_unique
+-- pgschema:moved trigger users.audit_write -> record_write
+-- pgschema:moved policy users.read_access -> can_read
+```
+
+For a column, constraint, trigger or policy, qualify the old name with its parent. Either the old or final parent name works. The new name can omit the parent. Column moves apply to ordinary tables. Use the index name alone for independent indexes, including materialized view indexes. Use `type` for enums and standalone composite types.
+
+## Roll out across databases
+
+- With only the old name present, pgschema plans a rename. With only the final name present, the directive adds no step.
+- A fresh database creates the final definition directly. An absent source is never an instruction to run a rename against a missing object.
+- Keep intermediate moves if some environments skip releases. For example, `a -> b` followed by `b -> c` takes either `a` or `b` directly to `c`. Only declare `c` in the desired SQL.
+- Remove the directives once all environments have caught up, before reusing an old name. [Dump](/cli/dump) records the current schema and cannot recover historical names. Keep pending directives in a separate included file if you regenerate schema files from a dump.
+
+## Review dependencies and limits
+
+Planning reverses the pending names in the temporary plan schema so PostgreSQL resolves dependent expressions, foreign keys and views. The comparison uses the target's original names. Ordinary schema changes run before the forward renames. The saved plan's fingerprint still describes the original target. No history table is created.
+
+- PostgreSQL can update catalog references. Update application queries, dynamic SQL and textual function bodies yourself. Check dependencies in other schemas. Separate changes that need the new names at creation time. Coordinate the cutover with clients because existing queries using the old names can fail immediately after commit.
+- Renames take locks. Check the plan for dependent names such as generated check constraints and serial sequences. Explicitly name these objects or declare separate moves. Renaming a trigger can change the order in which triggers fire.
+- The planner rejects conflicting live names, missing desired destinations, cycles, forks and merges. While a move is pending or its source is absent on a fresh target, separate changes that would drop or recreate schema objects. Redefine a moved object in a separate deployment.
+- Moves respect `[ignore]`. Ignored endpoints, unmanaged objects, extension members, partition and inheritance hierarchies, managed `[data]` tables and their members, identity sequences, internal or constraint triggers, invalid or constraint-owned indexes, range types and generated types are unsupported. Use the owning constraint for a primary key or unique index.
+- Without a directive pgschema uses its normal schema comparison. A drop and an addition at the same position do not establish a rename.

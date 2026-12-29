@@ -519,6 +519,9 @@ const labelAdoptCandidate = "adopt finished candidate"
 
 // changeLabel returns the label of the change a diff makes, if it has one.
 func changeLabel(d diff.Diff) string {
+	if d.RenameTo != "" {
+		return "rename to " + ir.QuoteIdentifier(d.RenameTo)
+	}
 	if indexDiff, ok := d.Source.(*diff.IndexDiff); ok && d.Operation == diff.DiffOperationAlter && indexDiff.ReusedCandidate != "" {
 		return labelAdoptCandidate
 	}
@@ -836,9 +839,18 @@ func (p *Plan) writeDetailedChangesFromSteps(summary *strings.Builder, displayNa
 	summary.WriteString("\n")
 }
 
+// Labels come from the steps, so apply --plan displays the same destinations.
+func withLabel(name, label string) string {
+	if label == "" {
+		return name
+	}
+	return name + " (" + label + ")"
+}
+
 // writeTableChanges handles table-specific output with proper grouping
 func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 	// Group all changes by table path and track operations
+	labels := make(map[string]string)
 	tableOperations := make(map[string]string) // table_path -> operation
 	type subResource struct {
 		operation string
@@ -867,6 +879,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 		if stepObjTypeStr == "tables" {
 			// This is a table-level change, record the operation
 			tableOperations[step.Path] = step.Operation
+			labels[step.Path] = step.Label
 		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "table.") {
 			// This is a table sub-resource change (skip view sub-resources)
 			tablePath := extractTablePathFromSubResource(step.Path, step.Type)
@@ -932,7 +945,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 		}
 
 		tableName := getLastPathComponent(tablePath)
-		fmt.Fprintf(summary, "  %s %s\n", symbol, tableName)
+		fmt.Fprintf(summary, "  %s %s\n", symbol, withLabel(tableName, labels[tablePath]))
 
 		// Show sub-resources for this table
 		if subResourceList, exists := subResources[tablePath]; exists {
@@ -998,7 +1011,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 				}
 				// Clean up sub-resource type for display (remove "table." prefix)
 				displaySubType := strings.TrimPrefix(subRes.subType, "table.")
-				fmt.Fprintf(summary, "    %s %s (%s)\n", subSymbol, objectName, displaySubType)
+				fmt.Fprintf(summary, "    %s %s (%s)\n", subSymbol, withLabel(objectName, subRes.label), displaySubType)
 			}
 		}
 	}
@@ -1151,11 +1164,13 @@ func isBidiControl(r rune) bool {
 // writeViewChanges handles view-specific output with proper grouping
 func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 	// Group all changes by view path and track operations
+	labels := make(map[string]string)
 	viewOperations := make(map[string]string) // view_path -> operation
 	subResources := make(map[string][]struct {
 		operation string
 		path      string
 		subType   string
+		label     string
 	})
 
 	// Track all seen operations globally to avoid duplicates across groups
@@ -1178,6 +1193,7 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 				viewsRecreating[step.Path] = true
 			}
 			viewOperations[step.Path] = step.Operation
+			labels[step.Path] = step.Label
 		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "view.") {
 			// This is a view sub-resource change
 			viewPath := extractTablePathFromSubResource(step.Path, step.Type)
@@ -1190,10 +1206,12 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 						operation string
 						path      string
 						subType   string
+						label     string
 					}{
 						operation: step.Operation,
 						path:      step.Path,
 						subType:   step.Type,
+						label:     step.Label,
 					})
 				}
 			}
@@ -1242,7 +1260,7 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 			symbol = c.PlanSymbol("change")
 		}
 
-		fmt.Fprintf(summary, "  %s %s\n", symbol, getLastPathComponent(viewPath))
+		fmt.Fprintf(summary, "  %s %s\n", symbol, withLabel(getLastPathComponent(viewPath), labels[viewPath]))
 
 		// Show sub-resources for this view
 		if subResourceList, exists := subResources[viewPath]; exists {
@@ -1268,7 +1286,7 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 				}
 				// Clean up sub-resource type for display (remove "view." prefix)
 				displaySubType := strings.TrimPrefix(subRes.subType, "view.")
-				fmt.Fprintf(summary, "    %s %s (%s)\n", subSymbol, getLastPathComponent(subRes.path), displaySubType)
+				fmt.Fprintf(summary, "    %s %s (%s)\n", subSymbol, withLabel(getLastPathComponent(subRes.path), subRes.label), displaySubType)
 			}
 		}
 	}
@@ -1277,6 +1295,7 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 // writeMaterializedViewChanges handles materialized view-specific output with proper grouping
 func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.Color) {
 	// Group all changes by materialized view path and track operations
+	labels := make(map[string]string)
 	mvOperations := make(map[string]string) // mv_path -> operation
 	subResources := make(map[string][]struct {
 		operation string
@@ -1305,6 +1324,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 			}
 			// This is a materialized view-level change, record the operation
 			mvOperations[step.Path] = step.Operation
+			labels[step.Path] = step.Label
 		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "materialized_view.") {
 			// This is a materialized view sub-resource change
 			mvPath := extractTablePathFromSubResource(step.Path, step.Type)
@@ -1371,7 +1391,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 			symbol = c.PlanSymbol("change")
 		}
 
-		fmt.Fprintf(summary, "  %s %s\n", symbol, getLastPathComponent(mvPath))
+		fmt.Fprintf(summary, "  %s %s\n", symbol, withLabel(getLastPathComponent(mvPath), labels[mvPath]))
 
 		// Show sub-resources for this materialized view
 		if subResourceList, exists := subResources[mvPath]; exists {
@@ -1414,10 +1434,7 @@ func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.C
 // writeNonTableChanges handles non-table objects with the original logic
 func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c *color.Color) {
 	// Collect changes for this object type
-	var changes []struct {
-		operation string
-		path      string
-	}
+	var changes []change
 
 	for _, step := range p.changes() {
 		// Normalize object type
@@ -1431,34 +1448,25 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 		// An ownership change is listed as a change of its object
 		if parent, ok := ownerStepParent(step.Type); ok {
 			if parent == objType {
-				changes = append(changes, struct {
-					operation string
-					path      string
-				}{operation: "alter", path: step.Path})
+				changes = append(changes, change{Operation: "alter", Path: step.Path})
 			}
 			continue
 		}
 
 		if stepObjTypeStr == objType {
-			changes = append(changes, struct {
-				operation string
-				path      string
-			}{
-				operation: step.Operation,
-				path:      step.Path,
-			})
+			changes = append(changes, step)
 		}
 	}
 
 	// Sort changes by path for consistent output
 	sort.Slice(changes, func(i, j int) bool {
-		return pathSortKey(changes[i].path) < pathSortKey(changes[j].path)
+		return pathSortKey(changes[i].Path) < pathSortKey(changes[j].Path)
 	})
 
 	// Write changes with appropriate symbols
 	for _, change := range changes {
 		var symbol string
-		switch change.operation {
+		switch change.Operation {
 		case "create":
 			symbol = c.PlanSymbol("add")
 		case "alter":
@@ -1469,16 +1477,16 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 			symbol = c.PlanSymbol("change")
 		}
 
-		name := nonTableDisplayName(change.path)
+		name := nonTableDisplayName(change.Path)
 		if objType == string(TypeMembership) {
-			name = membershipDisplayName(change.path)
+			name = membershipDisplayName(change.Path)
 		}
 		if objType == string(TypeGlobalDefaultPrivilege) {
-			if parts := diff.SplitPath(change.path); len(parts) == 4 {
+			if parts := diff.SplitPath(change.Path); len(parts) == 4 {
 				name = fmt.Sprintf("%s on %s for %s by %s", parts[3], parts[1], parts[2], parts[0])
 			}
 		}
-		fmt.Fprintf(summary, "  %s %s\n", symbol, name)
+		fmt.Fprintf(summary, "  %s %s\n", symbol, withLabel(name, change.Label))
 	}
 }
 

@@ -88,4 +88,4 @@ CREATE TABLE users (
 For large tables, run the backfill in batches outside the transaction to avoid long locks. Put `ADD COLUMN` in one plan, batch the `UPDATE` with your own tooling, then run a second plan for `SET NOT NULL`. See [Online DDL](/workflow/online-ddl) for lock-aware patterns.
 </Tip>
 
-The same technique applies to any change the diff engine cannot infer, such as rewriting a rename from `DROP` + `ADD` into `ALTER TABLE ... RENAME`. To keep the rows of a lookup table in your schema files, use [Config Data](/workflow/config-data).
+For a rename, you can [declare the move in the schema file](/workflow/renames) instead of editing the plan. To keep the rows of a lookup table in your schema files, use [Config Data](/workflow/config-data).

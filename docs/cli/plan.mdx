@@ -16,6 +16,10 @@ The plan command follows infrastructure-as-code principles similar to Terraform:
 
 By default, pgschema uses an embedded PostgreSQL instance to validate your desired state SQL. Cross-schema foreign keys to unmanaged tables (for example Supabase `auth.users`) work with the default embedded instance when you [ignore those schemas](/cli/ignore). For PostgreSQL extensions, or when referenced tables are not on the target, see [External Plan Database](/cli/plan-db).
 
+## Renaming objects
+
+Use a [moved directive](/workflow/renames) such as `-- pgschema:moved table users -> accounts` alongside the final definition. Review the resulting `ALTER ... RENAME` statements before applying the plan.
+
 ## Creating partitioned indexes
 
 When `plan` creates a partition hierarchy from scratch, it keeps standalone index
