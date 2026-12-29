@@ -1,0 +1,26 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+  rows: 3 to modify
+
+Tables:
+  ~ t_type
+    ~ c (column)
+    ~ 1 (row)
+        c: 1.1 (written again, same value)
+    ~ 2 (row)
+        c: NULL (written again, same value)
+    ~ 3 (row)
+        c: 0.5 (written again, same value)
+
+SQL to be executed:
+--------------------------------------------------
+
+ALTER TABLE t_type ALTER COLUMN c TYPE double precision USING c::double precision;
+
+UPDATE t_type SET c = 1.1 WHERE id = 1;
+
+UPDATE t_type SET c = NULL WHERE id = 2;
+
+UPDATE t_type SET c = 0.5 WHERE id = 3;

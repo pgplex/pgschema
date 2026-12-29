@@ -152,6 +152,137 @@ func TestLoadConfig_Empty(t *testing.T) {
 	}
 }
 
+// enableData accepts [data] for one test, as LoadConfig will once apply can
+// run row changes.
+func enableData(t *testing.T) {
+	t.Helper()
+	DataEnabled = true
+	t.Cleanup(func() { DataEnabled = false })
+}
+
+// Any [data] table is refused, so that no plan leaves out rows the user
+// listed and none has row changes that apply cannot check.
+func TestLoadConfig_DataNotSupportedYet(t *testing.T) {
+	for _, content := range []string{"[data]\n", "[data]\ntables = ['country']\n", "[data]\ntabels = ['country']\n"} {
+		path := writeConfig(t, content)
+		if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "[data] in "+path+" is not supported yet") {
+			t.Errorf("LoadConfig(%q) error = %v, want [data] to be refused", content, err)
+		}
+	}
+}
+
+func TestLoadConfig_Data(t *testing.T) {
+	enableData(t)
+	path := writeConfig(t, `[data]
+tables = ["country", "tax_rate", "feature_flag", "ref_*"]
+ignore_columns = ["updated_at", "feature_flag.enabled"]
+`)
+
+	config, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+
+	want := &ir.DataConfig{
+		Tables:        []string{"country", "tax_rate", "feature_flag", "ref_*"},
+		IgnoreColumns: []string{"updated_at", "feature_flag.enabled"},
+	}
+	if !reflect.DeepEqual(config.Data, want) {
+		t.Errorf("Data = %+v, want %+v", config.Data, want)
+	}
+
+	// The loaded config answers for tables and columns.
+	if !config.Data.IsDataTable("ref_currency") {
+		t.Error("ref_currency should be a data table (matches ref_*)")
+	}
+	if !config.Data.IgnoresColumn("feature_flag", "enabled") {
+		t.Error("feature_flag.enabled should be an ignored column")
+	}
+}
+
+func TestLoadConfig_NoData(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, "[ignore]\ntables = [\"temp_*\"]\n"))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if config.Data != nil {
+		t.Errorf("LoadConfig() should leave Data nil without a [data] table, got %+v", config.Data)
+	}
+	if config.Data.IsDataTable("country") {
+		t.Error("country should NOT be a data table")
+	}
+}
+
+// The syntax of [data] entries is checked when the file is loaded, so a bad
+// entry stops the command instead of silently matching nothing.
+func TestLoadConfig_InvalidData(t *testing.T) {
+	enableData(t)
+	path := writeConfig(t, "[data]\ntables = [\"country\"]\nignore_columns = [\"a.b.c\"]\n")
+
+	config, err := LoadConfig(path)
+	if err == nil {
+		t.Fatal("LoadConfig() should return error for an invalid ignore_columns entry")
+	}
+	for _, want := range []string{path, `"a.b.c"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err.Error(), want)
+		}
+	}
+	if config != nil {
+		t.Error("LoadConfig() should return nil config for an invalid ignore_columns entry")
+	}
+}
+
+// A table listed by name under [data] must not be matched by [ignore] tables.
+// It is a contradiction in the file itself, so it is found when the file is
+// loaded, whatever tables a database has.
+func TestLoadConfig_DataTableIgnored(t *testing.T) {
+	enableData(t)
+	rejected := map[string]string{
+		"ignored by name":    "[data]\ntables = ['country']\n\n[ignore]\ntables = ['country']\n",
+		"ignored by pattern": "[data]\ntables = ['ref_*', 'country']\n\n[ignore]\ntables = ['count*']\n",
+	}
+	for name, content := range rejected {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, content)
+			config, err := LoadConfig(path)
+			if err == nil {
+				t.Fatal("LoadConfig() should return error for a table that is listed and ignored")
+			}
+			for _, want := range []string{path, `table "country"`, "[data] tables", "[ignore] tables", "cannot be both managed and ignored"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should mention %q", err.Error(), want)
+				}
+			}
+			if config != nil {
+				t.Error("LoadConfig() should return nil config")
+			}
+		})
+	}
+
+	accepted := map[string]string{
+		// A pattern lists whatever [ignore] leaves.
+		"listed by pattern": "[data]\ntables = ['count*']\n\n[ignore]\ntables = ['country']\n",
+		// The "!" entry takes the table out of [data] again.
+		"listed and excluded":   "[data]\ntables = ['country', '!country']\n\n[ignore]\ntables = ['country']\n",
+		"excluded by a pattern": "[data]\ntables = ['country', '!count*']\n\n[ignore]\ntables = ['country']\n",
+		// The "!" entry takes the table out of [ignore] again.
+		"not ignored after all": "[data]\ntables = ['country']\n\n[ignore]\ntables = ['count*', '!country']\n",
+		"another table ignored": "[data]\ntables = ['country']\n\n[ignore]\ntables = ['temp_*']\n",
+		// [ignore] views is about views, not tables.
+		"view of that name ignored": "[data]\ntables = ['country']\n\n[ignore]\nviews = ['country']\n",
+		"no ignore table":           "[data]\ntables = ['country']\n",
+		"no data table":             "[ignore]\ntables = ['country']\n",
+	}
+	for name, content := range accepted {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadConfig(writeConfig(t, content)); err != nil {
+				t.Errorf("LoadConfig() error = %v", err)
+			}
+		})
+	}
+}
+
 func TestLoadConfig_InvalidTOML(t *testing.T) {
 	path := writeConfig(t, `[ignore
 tables = ["temp_*"  # Missing closing brackets
@@ -170,6 +301,7 @@ tables = ["temp_*"  # Missing closing brackets
 }
 
 func TestLoadConfig_UnknownKeys(t *testing.T) {
+	enableData(t)
 	tests := []struct {
 		name    string
 		content string
@@ -184,6 +316,17 @@ func TestLoadConfig_UnknownKeys(t *testing.T) {
 			name:    "unknown table",
 			content: "[ingore]\nviews = [\"batch_stack_v\"]\n",
 			wantKey: "ingore",
+		},
+		{
+			name:    "misspelled data key",
+			content: "[data]\ntabels = [\"country\"]\n",
+			wantKey: "data.tabels",
+		},
+		{
+			// A .pgschemaignore renamed to pgschema.toml without rewriting it.
+			name:    "legacy top-level section",
+			content: "[views]\npatterns = [\"batch_stack_v\"]\n",
+			wantKey: "views",
 		},
 	}
 

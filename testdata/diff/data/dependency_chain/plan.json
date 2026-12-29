@@ -1,0 +1,130 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "f3b7654b95176da9ce19529a3b2e37d10e713cbad2d970184cb522354b5b11b2"
+  },
+  "data_guards": [
+    {
+      "table": "city",
+      "columns": [
+        "id",
+        "country_code"
+      ],
+      "key_count": 1,
+      "digest": "aacb846a757866e9d35d807600d62ad6466c169bf162382d016961bb8fc8b406",
+      "deletes": true
+    },
+    {
+      "table": "country",
+      "columns": [
+        "id",
+        "code"
+      ],
+      "key_count": 1,
+      "digest": "14c0aad2ffb8ee40f6cc7ccb78ba518991523aabf7cfbd8dc0724aca4148ca99",
+      "deletes": true,
+      "updated_columns": [
+        "code"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "UPDATE country SET code = 'C' WHERE id = 2;",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.2",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "2",
+            "changes": [
+              {
+                "column": "code",
+                "old": "'B'",
+                "new": "'C'"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "UPDATE country SET code = 'B' WHERE id = 1;",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.1",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "1",
+            "changes": [
+              {
+                "column": "code",
+                "old": "'A'",
+                "new": "'B'"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "INSERT INTO country (id, code) VALUES (4, 'A');",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.country.4",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "4"
+          }
+        },
+        {
+          "sql": "DELETE FROM city WHERE id = 1;",
+          "type": "table.data",
+          "operation": "drop",
+          "path": "public.city.1",
+          "row": {
+            "schema": "public",
+            "table": "city",
+            "key": "1"
+          }
+        },
+        {
+          "sql": "DELETE FROM country WHERE id = 3;",
+          "type": "table.data",
+          "operation": "drop",
+          "path": "public.country.3",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "3"
+          }
+        },
+        {
+          "sql": "INSERT INTO country (id, code) VALUES (5, 'X');",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.country.5",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "5"
+          }
+        },
+        {
+          "sql": "INSERT INTO city (id, country_code) VALUES (2, 'C');",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.city.2",
+          "row": {
+            "schema": "public",
+            "table": "city",
+            "key": "2"
+          }
+        }
+      ]
+    }
+  ]
+}

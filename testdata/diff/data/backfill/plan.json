@@ -1,0 +1,75 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "a25a701f23cbef0e832e4b36eca7c1b7a47ef3fc4a9245dafcc1beb45c082b50"
+  },
+  "data_guards": [
+    {
+      "table": "product",
+      "columns": [
+        "id",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "8e59b287f4e13467a698bcb3d362e9c3f9ee99335528dd2e4ad8973640a89450",
+      "deletes": true,
+      "updated_columns": [
+        "name"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "UPDATE product SET name = 'Bucket' WHERE id = 1;",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.product.1",
+          "row": {
+            "schema": "public",
+            "table": "product",
+            "key": "1",
+            "changes": [
+              {
+                "column": "name",
+                "old": "NULL",
+                "new": "'Bucket'"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "DELETE FROM product WHERE id = 2;",
+          "type": "table.data",
+          "operation": "drop",
+          "path": "public.product.2",
+          "row": {
+            "schema": "public",
+            "table": "product",
+            "key": "2"
+          }
+        },
+        {
+          "sql": "ALTER TABLE product ADD CONSTRAINT product_name_not_null NOT NULL name NOT VALID;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.product.name"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE product VALIDATE CONSTRAINT product_name_not_null;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.product.name",
+          "continuation": true
+        }
+      ]
+    }
+  ]
+}

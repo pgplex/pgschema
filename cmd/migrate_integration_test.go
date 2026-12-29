@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -215,23 +216,20 @@ func runPlanAndApplyCases(t *testing.T, schemaOwner string) {
 		t.Run(tc.name, func(t *testing.T) {
 			// If this version cannot run the test, ShouldSkipTest stops it here
 			testutil.ShouldSkipTest(t, tc.name, majorVersion)
-			// Fixtures with project settings need their own working directory.
-			dir := filepath.Dir(tc.newFile)
-			if _, err := os.Stat(filepath.Join(dir, "pgschema.toml")); err == nil {
-				if schemaOwner != "" {
-					t.Skip("The fixture's own pgschema.toml would be replaced by the one that sets the owner")
-				}
-				t.Chdir(dir)
-			} else if os.IsNotExist(err) {
-				t.Parallel()
-			} else {
+			t.Parallel()
+			configFile := filepath.Join(filepath.Dir(tc.newFile), "pgschema.toml")
+			if _, err := os.Stat(configFile); os.IsNotExist(err) {
+				configFile = ownerConfigFile
+			} else if err != nil {
 				t.Fatal(err)
+			} else if schemaOwner != "" {
+				t.Skip("The fixture's own pgschema.toml would be replaced by the one that sets the owner")
 			}
 
 			s := <-servers
 			// Runs last, after the target server has been reset
 			t.Cleanup(func() { servers <- s })
-			tc.schemaOwner, tc.configFile = schemaOwner, ownerConfigFile
+			tc.schemaOwner, tc.configFile = schemaOwner, configFile
 			runPlanAndApplyTest(t, ctx, s, tc)
 		})
 	}
@@ -339,6 +337,11 @@ func runPlanAndApplyTest(t *testing.T, ctx context.Context, servers *planAndAppl
 			Schema: "public", File: tc.newFile, ApplicationName: "pgschema", ConfigFile: tc.configFile,
 			AutoApprove: true, NoColor: true, Quiet: true,
 		}, servers.planDB)
+		if len(migrationPlan.DataGuards) > 0 {
+			// apply refuses row changes for now, so run the statements here
+			require.ErrorContains(t, err, "cannot apply")
+			err = runPlanStatements(ctx, conn, migrationPlan)
+		}
 		if err != nil {
 			if tc.schemaOwner != "" {
 				t.Logf("Plan:\n%s", migrationPlan.ToSQL(plan.SQLFormatRaw))
@@ -363,6 +366,32 @@ func runPlanAndApplyTest(t *testing.T, ctx context.Context, servers *planAndAppl
 			}
 		}
 	}
+}
+
+// runPlanStatements runs a plan as apply will: a group is one transaction,
+// unless it has a directive. The directives only wait for a concurrent index
+// build, which has ended when its statement returns.
+func runPlanStatements(ctx context.Context, conn *sql.DB, migrationPlan *plan.Plan) error {
+	for _, group := range migrationPlan.Groups {
+		var statements []string
+		separate := false
+		for _, step := range group.Steps {
+			if step.Directive != nil {
+				separate = true
+				continue
+			}
+			statements = append(statements, step.SQL)
+		}
+		if !separate {
+			statements = []string{strings.Join(statements, ";\n")}
+		}
+		for _, statement := range statements {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("%w\n%s", err, statement)
+			}
+		}
+	}
+	return nil
 }
 
 // testPlanOutputs renders the plan in every output format, as the plan command

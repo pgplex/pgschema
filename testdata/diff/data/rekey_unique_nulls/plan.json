@@ -1,0 +1,49 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "a2e54326f5dd57704ae02d85286eafdecdac049e6ba54e99b34f0cb8ff8ca76f"
+  },
+  "data_guards": [
+    {
+      "table": "country",
+      "columns": [
+        "id",
+        "code",
+        "region"
+      ],
+      "key_count": 1,
+      "digest": "1a0e03bcc9f84e9a6112cfbf382b539c617164271c9cab1b15e85fb906fd241e",
+      "deletes": true
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DELETE FROM country WHERE id = 2;",
+          "type": "table.data",
+          "operation": "drop",
+          "path": "public.country.2",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "2"
+          }
+        },
+        {
+          "sql": "INSERT INTO country (id, code, region) VALUES (20, 'US', NULL);",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.country.20",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "20"
+          }
+        }
+      ]
+    }
+  ]
+}

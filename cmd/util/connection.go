@@ -207,6 +207,7 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 
 	// Build IR using the IR system with ignore config
 	inspector := ir.NewInspector(conn, project.Ignore)
+	inspector.DataConfig = project.Data
 	if managedSchema != "" {
 		inspector.SetManagedSchema(managedSchema)
 	}

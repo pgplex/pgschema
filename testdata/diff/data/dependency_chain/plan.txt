@@ -1,0 +1,35 @@
+Plan: 2 to modify.
+
+Summary by type:
+  tables: 2 to modify
+  rows: 3 to add, 2 to modify, 2 to drop
+
+Tables:
+  ~ city
+    - 1 (row)
+    + 2 (row)
+  ~ country
+    ~ 1 (row)
+        code: 'A' → 'B'
+    ~ 2 (row)
+        code: 'B' → 'C'
+    - 3 (row)
+    + 4 (row)
+    + 5 (row)
+
+SQL to be executed:
+--------------------------------------------------
+
+UPDATE country SET code = 'C' WHERE id = 2;
+
+UPDATE country SET code = 'B' WHERE id = 1;
+
+INSERT INTO country (id, code) VALUES (4, 'A');
+
+DELETE FROM city WHERE id = 1;
+
+DELETE FROM country WHERE id = 3;
+
+INSERT INTO country (id, code) VALUES (5, 'X');
+
+INSERT INTO city (id, country_code) VALUES (2, 'C');

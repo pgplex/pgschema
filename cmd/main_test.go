@@ -29,6 +29,7 @@ var (
 
 func TestMain(m *testing.M) {
 	flag.Parse()
+	util.DataEnabled = true
 
 	sharedEmbeddedPG = testutil.SetupPostgres(nil)
 	defer sharedEmbeddedPG.Stop()

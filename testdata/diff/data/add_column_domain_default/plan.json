@@ -1,0 +1,74 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "0c53cbd37603d1d744ec797f1c080a883414b1f9ad15aa9546983ce62ced8b41"
+  },
+  "data_guards": [
+    {
+      "table": "country",
+      "columns": [
+        "code",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "70f588d968c418ca826b2c8ee0a9a1ac1f1ddee8446bf491257d04c3facfc856",
+      "updated_columns": [
+        "region"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE DOMAIN region_name AS text\n  DEFAULT 'Unknown';",
+          "type": "domain",
+          "operation": "create",
+          "path": "public.region_name"
+        },
+        {
+          "sql": "ALTER TABLE country ADD COLUMN region region_name;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.country.region"
+        },
+        {
+          "sql": "UPDATE country SET region = NULL WHERE code = 'AU';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.AU",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "AU",
+            "changes": [
+              {
+                "column": "region",
+                "new": "NULL"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "UPDATE country SET region = 'Unknown' WHERE code = 'NZ';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.NZ",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "NZ",
+            "changes": [
+              {
+                "column": "region",
+                "new": "'Unknown'"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

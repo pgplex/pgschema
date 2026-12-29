@@ -1,0 +1,67 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "565d8c236038a01cb9cf76922a5ae816fb2d3b3a0a40cb49b5d8fa528a5b4775"
+  },
+  "data_guards": [
+    {
+      "table": "feature",
+      "columns": [
+        "code",
+        "status"
+      ],
+      "key_count": 1,
+      "digest": "8cbecbfe0abefe99a7bc478ab60bb0c55c699e99628c13a79fb777cf1e4aa352",
+      "updated_columns": [
+        "status"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TYPE feature_status ADD VALUE 'deprecated' AFTER 'inactive';",
+          "type": "type",
+          "operation": "alter",
+          "path": "public.feature_status"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "INSERT INTO feature (code, status) VALUES ('legacy_api', 'deprecated');",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.feature.legacy_api",
+          "row": {
+            "schema": "public",
+            "table": "feature",
+            "key": "legacy_api"
+          }
+        },
+        {
+          "sql": "UPDATE feature SET status = 'deprecated' WHERE code = 'export';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.feature.export",
+          "row": {
+            "schema": "public",
+            "table": "feature",
+            "key": "export",
+            "changes": [
+              {
+                "column": "status",
+                "old": "'inactive'",
+                "new": "'deprecated'"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

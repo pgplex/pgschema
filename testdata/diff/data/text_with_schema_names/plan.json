@@ -1,0 +1,76 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "ddd1c80dd2e40d404b7dc808f41197d00e4445ffacb1c01c82c55bb64bc6edc0"
+  },
+  "data_guards": [
+    {
+      "table": "note",
+      "columns": [
+        "id",
+        "body",
+        "meta"
+      ],
+      "key_count": 1,
+      "digest": "8f2187b0ed1301019a036bae0a8008659eec27f24b2efd3cf62da92466860e83",
+      "deletes": true,
+      "updated_columns": [
+        "body",
+        "meta"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "INSERT INTO note (id, body, meta) VALUES (4, 'SELECT * FROM public.note; -- public.note', '{\"sql\": \"INSERT INTO public.note VALUES (''public.x'')\"}');",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.note.4",
+          "row": {
+            "schema": "public",
+            "table": "note",
+            "key": "4"
+          }
+        },
+        {
+          "sql": "UPDATE note SET body = 'it''s public.x, not \"public\".\"x\"', meta = '{\"path\": \"public.note.body\", \"table\": \"public.country\"}' WHERE id = 2;",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.note.2",
+          "row": {
+            "schema": "public",
+            "table": "note",
+            "key": "2",
+            "changes": [
+              {
+                "column": "body",
+                "old": "'old text'",
+                "new": "'it''s public.x, not \"public\".\"x\"'"
+              },
+              {
+                "column": "meta",
+                "old": "NULL",
+                "new": "'{\"path\": \"public.note.body\", \"table\": \"public.country\"}'"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "DELETE FROM note WHERE id = 5;",
+          "type": "table.data",
+          "operation": "drop",
+          "path": "public.note.5",
+          "row": {
+            "schema": "public",
+            "table": "note",
+            "key": "5"
+          }
+        }
+      ]
+    }
+  ]
+}
