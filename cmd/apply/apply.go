@@ -193,6 +193,12 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		return fmt.Errorf("either config.Plan or config.File must be provided")
 	}
 
+	// The row checks a plan carries must run in the transaction that changes
+	// the rows (see lockAndCheckRows). Until they do, no such plan may run.
+	if len(migrationPlan.DataGuards) > 0 {
+		return fmt.Errorf("the plan changes rows of tables listed under [data], which this version of pgschema cannot apply")
+	}
+
 	// Load project configuration for fingerprint validation
 	projectConfig, err := util.LoadConfig(config.ConfigFile)
 	if err != nil {

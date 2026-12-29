@@ -1,0 +1,24 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+  rows: 2 to modify
+
+Tables:
+  ~ product
+    ~ price (column)
+    ~ A1 (row)
+        price: 20 → 20.00
+    ~ B2 (row)
+        price: 5 → 5.00
+
+SQL to be executed:
+--------------------------------------------------
+
+ALTER TABLE product ALTER COLUMN price TYPE numeric;
+
+UPDATE product SET price = 20.00 WHERE sku = 'A1';
+
+UPDATE product SET price = 5.00 WHERE sku = 'B2';
+
+ALTER TABLE product ALTER COLUMN price TYPE numeric(10,2);

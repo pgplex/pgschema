@@ -1,0 +1,94 @@
+{
+  "version": "1.1.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "33b3674fc264a4462aefc78a7446f2977ade06e8b6c171cbc7bd76d3f151ee1d"
+  },
+  "data_guards": [
+    {
+      "table": "country",
+      "columns": [
+        "code",
+        "name"
+      ],
+      "key_count": 1,
+      "digest": "f437f6de00b0dcff300eec0367a3e2e12b5b55a2a2236b26540e1e7363695621",
+      "deletes": true,
+      "updated_columns": [
+        "name"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS country_name_idx ON country (name);",
+          "type": "table.index",
+          "operation": "create",
+          "path": "public.country.country_name_idx"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'country_name_idx'\n  AND n.nspname = 'public';",
+          "directive": {
+            "type": "wait",
+            "message": "Creating index country_name_idx"
+          },
+          "type": "table.index",
+          "operation": "create",
+          "path": "public.country.country_name_idx",
+          "continuation": true
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "INSERT INTO country (code, name) VALUES ('FR', 'France');",
+          "type": "table.data",
+          "operation": "create",
+          "path": "public.country.FR",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "FR"
+          }
+        },
+        {
+          "sql": "UPDATE country SET name = 'State of Israel' WHERE code = 'IL';",
+          "type": "table.data",
+          "operation": "alter",
+          "path": "public.country.IL",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "IL",
+            "changes": [
+              {
+                "column": "name",
+                "old": "'Israel'",
+                "new": "'State of Israel'"
+              }
+            ]
+          }
+        },
+        {
+          "sql": "DELETE FROM country WHERE code = 'XX';",
+          "type": "table.data",
+          "operation": "drop",
+          "path": "public.country.XX",
+          "row": {
+            "schema": "public",
+            "table": "country",
+            "key": "XX"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+Plan: 2 to modify.
+
+Summary by type:
+  tables: 2 to modify
+  rows: 1 to add, 2 to modify, 1 to drop
+
+Tables:
+  ~ country
+    + FR (row)
+    ~ IL (row)
+        name: 'Israel' → 'State of Israel'
+    - XX (row)
+  ~ plan_tier
+    ~ free (row)
+        internal_note: 'old note' → 'new note'
+
+SQL to be executed:
+--------------------------------------------------
+
+INSERT INTO country (code, name) VALUES ('FR', 'France');
+
+UPDATE country SET name = 'State of Israel' WHERE code = 'IL';
+
+UPDATE plan_tier SET internal_note = 'new note' WHERE id = 'free';
+
+DELETE FROM country WHERE code = 'XX';

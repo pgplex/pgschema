@@ -31,12 +31,21 @@ const (
 	removedStorageParametersKey = "manage_table_storage_parameters"
 )
 
+// DataEnabled makes LoadConfig accept the [data] table. Only tests set it: plan
+// can make row changes, but apply cannot check and run them yet. Remove it once
+// apply does.
+var DataEnabled = false
+
 // Config represents the structure of pgschema.toml. Each top-level TOML table
 // maps to one field.
 type Config struct {
 	// Ignore lists the objects excluded from dump, plan, and apply. It is nil
 	// when the file has no [ignore] table.
 	Ignore *ir.IgnoreConfig `toml:"ignore,omitempty"`
+
+	// Data lists the tables whose rows are part of the schema. It is nil when
+	// the file has no [data] table.
+	Data *ir.DataConfig `toml:"data,omitempty"`
 
 	// Schema holds the settings of the schema a run targets. It is nil when
 	// the file has no [schema] table.
@@ -146,6 +155,11 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 		return nil, fmt.Errorf("failed to load %s: %w (see %s)", filePath, err, configDocsURL)
 	}
 
+	// Not md.IsDefined, which is case-sensitive: [Data] fills the field as well.
+	if config.Data != nil && !DataEnabled {
+		return nil, fmt.Errorf("[data] in %s is not supported yet: this version of pgschema cannot apply row changes, delete the table", filePath)
+	}
+
 	// Reject unknown tables/keys. A typo such as "tabels" would otherwise be
 	// dropped silently, leaving nothing ignored.
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
@@ -161,6 +175,19 @@ func loadConfigFile(filePath string, required bool) (*Config, error) {
 			}
 		}
 		return nil, fmt.Errorf("unknown key(s) in %s: %s (see %s)", filePath, strings.Join(keys, ", "), configDocsURL)
+	}
+
+	if err := config.Data.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid %s: %w (see %s)", filePath, err, configDocsURL)
+	}
+
+	// Only an entry that names one table: a pattern under [data] lists the
+	// tables that [ignore] leaves. An entry that a "!" entry excludes again
+	// lists nothing.
+	for _, table := range config.Data.ExactTables() {
+		if config.Data.IsDataTable(table) && config.Ignore.ShouldIgnoreTable(table) {
+			return nil, fmt.Errorf("invalid %s: table %q is listed under [data] tables and matched by [ignore] tables; a table cannot be both managed and ignored (see %s)", filePath, table, configDocsURL)
+		}
 	}
 
 	// An empty owner is not "unmanaged": with owner = "$UNSET" expanded by a

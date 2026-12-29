@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pgplex/pgschema/internal/color"
 	"github.com/pgplex/pgschema/internal/diff"
@@ -49,6 +51,17 @@ type Step struct {
 	// Label is what the listing says about the change in place of the usual
 	// words, e.g. "adopt finished candidate" for an index.
 	Label string `json:"label,omitempty"`
+	// Row is set on a row change (type "table.data"), and only there. The
+	// summary lists a row from it alone, so that a plan read back from JSON
+	// shows the same rows as the plan that was written.
+	Row *diff.RowChange `json:"row,omitempty"`
+}
+
+// isRowChange reports whether the step changes a row. The type of the step
+// and its row details say so together: FromJSON rejects a plan file in which
+// a step has one without the other.
+func (s Step) isRowChange() bool {
+	return s.Type == diff.DiffTypeTableData.String() && s.Row != nil
 }
 
 // ExecutionGroup represents a group of steps that should be executed together
@@ -68,6 +81,9 @@ type Plan struct {
 	// Source database fingerprint when plan was created
 	SourceFingerprint *fingerprint.SchemaFingerprint `json:"source_fingerprint,omitempty"`
 
+	// DataGuards are checked in the transaction that runs the row steps.
+	DataGuards []DataGuard `json:"data_guards,omitempty"`
+
 	// Groups is the ordered list of execution groups
 	Groups []ExecutionGroup `json:"groups"`
 
@@ -84,6 +100,9 @@ type PlanSummary struct {
 	Change  int                    `json:"change"`
 	Destroy int                    `json:"destroy"`
 	ByType  map[string]TypeSummary `json:"by_type"`
+	// Rows counts the row changes. They are not part of the totals above,
+	// which count objects: the table of a changed row is a modified table.
+	Rows TypeSummary `json:"rows"`
 }
 
 // TypeSummary provides counts for a specific object type
@@ -243,6 +262,7 @@ func groupDiffs(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) []E
 					Type:      d.Type.String(),
 					Operation: d.Operation.String(),
 					Path:      d.Path,
+					Row:       diff.RowChangeOf(d),
 
 					Continuation: continuation,
 					Label:        label,
@@ -284,13 +304,14 @@ func NewPlan(diffs []diff.Diff, targetMajorVersion int, currentIR *ir.IR) *Plan 
 	}
 
 	plan := &Plan{
-		Version:         version.PlanFormat(),
+		DataGuards:      diff.DataChanges(diffs),
 		PgschemaVersion: version.App(),
 		CreatedAt:       createdAt,
 		Groups:          groupDiffs(diffs, targetMajorVersion, currentIR),
 		SourceDiffs:     diffs,
 	}
 
+	plan.Version = plan.FormatVersion()
 	return plan
 }
 
@@ -335,6 +356,9 @@ func (p *Plan) HumanColored(enableColor bool) string {
 			line := c.FormatSummaryLine(objTypeStr, typeSummary.Add, typeSummary.Change, typeSummary.Destroy)
 			summary.WriteString(line + "\n")
 		}
+	}
+	if rows := summaryData.Rows; rows.Add > 0 || rows.Change > 0 || rows.Destroy > 0 {
+		summary.WriteString(c.FormatSummaryLine("rows", rows.Add, rows.Change, rows.Destroy) + "\n")
 	}
 	summary.WriteString("\n")
 
@@ -437,7 +461,40 @@ func FromJSON(jsonData []byte) (*Plan, error) {
 	if err := json.Unmarshal(jsonData, &plan); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal plan JSON: %w", err)
 	}
+	if err := plan.ValidateDataGuards(""); err != nil {
+		return nil, fmt.Errorf("plan file: %w", err)
+	}
 	return &plan, nil
+}
+
+// checkRowDetails holds a step of a plan file to what the summary takes for
+// granted: a step is a row change by its type and by its row details at once
+// (see Step.isRowChange), and its row details name a table and an operation
+// that the summary has a line for. Otherwise the plan would change a row that
+// it does not show, or show a row under a step that changes none.
+//
+// That the row details say what the statement does is not checked: a plan
+// file is written by plan, and the SQL section shows every statement in full.
+func checkRowDetails(step Step) error {
+	if step.Type != diff.DiffTypeTableData.String() {
+		if step.Row != nil {
+			return fmt.Errorf("has row details but is not a row change")
+		}
+		return nil
+	}
+	if step.Row == nil {
+		return fmt.Errorf("changes a row but has no row details")
+	}
+	switch step.Operation {
+	case "create", "alter", "drop":
+	default:
+		return fmt.Errorf("changes a row with operation %q, which is not create, alter or drop", step.Operation)
+	}
+	// The key may be empty: the empty string is a key value like any other.
+	if step.Row.Table == "" {
+		return fmt.Errorf("changes a row but names no table")
+	}
+	return nil
 }
 
 // ========== PRIVATE METHODS ==========
@@ -548,6 +605,11 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 	// Single-pass: process all steps, determining parent type from step.Type prefix
 	// Sub-resource types encode their parent: "table.index", "view.index", "materialized_view.index"
 	for _, step := range dataToProcess {
+		// Row changes are counted below, from the steps: the path of one
+		// cannot be split into its table and its key.
+		if step.Type == diff.DiffTypeTableData.String() {
+			continue
+		}
 		// The owner of a non-table object: a change of that object
 		if parent, ok := ownerStepParent(step.Type); ok {
 			nonTableOperations[parent] = append(nonTableOperations[parent], "alter")
@@ -596,6 +658,19 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 		} else {
 			// For non-table/non-view objects, count each change
 			nonTableOperations[stepObjTypeStr] = append(nonTableOperations[stepObjTypeStr], step.Operation)
+		}
+	}
+
+	// Row changes are counted on their own, and make their table a modified one.
+	for _, step := range p.rowSteps() {
+		tablesWithSubResources[rowTablePath(step.Row)] = true
+		switch step.Operation {
+		case "create":
+			summary.Rows.Add++
+		case "alter":
+			summary.Rows.Change++
+		case "drop":
+			summary.Rows.Destroy++
 		}
 	}
 
@@ -763,17 +838,24 @@ func (p *Plan) writeDetailedChangesFromSteps(summary *strings.Builder, displayNa
 func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 	// Group all changes by table path and track operations
 	tableOperations := make(map[string]string) // table_path -> operation
-	subResources := make(map[string][]struct {
+	type subResource struct {
 		operation string
 		path      string
 		subType   string
 		label     string
-	})
+		// row is set for a row change, which has no path to be sorted by: it
+		// is listed after the schema changes of its table, by its key.
+		row *diff.RowChange
+	}
+	subResources := make(map[string][]subResource)
 
 	// Track all seen operations globally to avoid duplicates across groups
 	seenOperations := make(map[string]bool) // "path.operation.subType" -> true
 
 	for _, step := range p.changes() {
+		if step.Type == diff.DiffTypeTableData.String() {
+			continue
+		}
 		// Normalize object type
 		stepObjTypeStr := step.Type
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
@@ -791,12 +873,7 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 				operationKey := step.Path + "." + step.Operation + "." + step.Type
 				if !seenOperations[operationKey] {
 					seenOperations[operationKey] = true
-					subResources[tablePath] = append(subResources[tablePath], struct {
-						operation string
-						path      string
-						subType   string
-						label     string
-					}{
+					subResources[tablePath] = append(subResources[tablePath], subResource{
 						operation: step.Operation,
 						path:      step.Path,
 						subType:   step.Type,
@@ -807,6 +884,14 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 		}
 	}
 
+	for _, step := range p.rowSteps() {
+		tablePath := rowTablePath(step.Row)
+		subResources[tablePath] = append(subResources[tablePath], subResource{
+			operation: step.Operation,
+			subType:   step.Type,
+			row:       step.Row,
+		})
+	}
 	// Get all unique table paths (from both direct table changes and sub-resources)
 	allTables := make(map[string]bool)
 	for tablePath := range tableOperations {
@@ -844,19 +929,33 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 			symbol = c.PlanSymbol("change")
 		}
 
-		fmt.Fprintf(summary, "  %s %s\n", symbol, getLastPathComponent(tablePath))
+		tableName := getLastPathComponent(tablePath)
+		fmt.Fprintf(summary, "  %s %s\n", symbol, tableName)
 
 		// Show sub-resources for this table
 		if subResourceList, exists := subResources[tablePath]; exists {
-			// Sort sub-resources by type then path
+			// Sort sub-resources by type then path, and the rows after them by
+			// key. The SQL section shows the execution order.
 			sort.Slice(subResourceList, func(i, j int) bool {
-				if subResourceList[i].subType != subResourceList[j].subType {
-					return subResourceList[i].subType < subResourceList[j].subType
+				a, b := subResourceList[i], subResourceList[j]
+				if (a.row != nil) != (b.row != nil) {
+					return a.row == nil
 				}
-				return pathSortKey(subResourceList[i].path) < pathSortKey(subResourceList[j].path)
+				if a.row != nil {
+					return a.row.Key < b.row.Key
+				}
+				if a.subType != b.subType {
+					return a.subType < b.subType
+				}
+				return pathSortKey(a.path) < pathSortKey(b.path)
 			})
 
 			for _, subRes := range subResourceList {
+				if subRes.row != nil {
+					writeRowChange(summary, c, subRes.operation, subRes.row)
+					continue
+				}
+
 				objectName := getLastPathComponent(subRes.path)
 
 				if subRes.subType == diff.DiffTypeTableIndex.String() && subRes.operation == diff.DiffOperationAttach.String() {
@@ -901,6 +1000,150 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 			}
 		}
 	}
+}
+
+// rowSteps returns the steps of the plan that change a row, in plan order.
+func (p *Plan) rowSteps() []Step {
+	var steps []Step
+	for _, group := range p.Groups {
+		for _, step := range group.Steps {
+			if step.isRowChange() {
+				steps = append(steps, step)
+			}
+		}
+	}
+	return steps
+}
+
+// rowTablePath returns the path of the table of a row change, as the path of
+// a table change spells it: schema.table.
+func rowTablePath(row *diff.RowChange) string {
+	return diff.Path(row.Schema, row.Table)
+}
+
+// writeRowChange lists one row change under its table: the row by its key,
+// and under a modified row one line for each column that its UPDATE sets,
+// with the value the database has and the value that is written.
+//
+// A key, a column name and a value are data, and the old value is whatever
+// the database holds. They are printed with their control characters written
+// out (see visible), so that none of them can add lines to the listing or
+// send the terminal an escape sequence. The SQL section has the statements
+// as they run.
+func writeRowChange(summary *strings.Builder, c *color.Color, operation string, row *diff.RowChange) {
+	symbol := c.PlanSymbol("change")
+	switch operation {
+	case "create":
+		symbol = c.PlanSymbol("add")
+	case "drop":
+		symbol = c.PlanSymbol("destroy")
+	}
+	fmt.Fprintf(summary, "    %s %s (row)\n", symbol, strings.Join(visible(row.Key), ""))
+	for _, change := range row.Changes {
+		column := strings.Join(visible(change.Column), "")
+		written := shownValue(change.New)
+		switch {
+		case change.Old == nil:
+			// No value was read from the database: the plan adds the column,
+			// or its values were generated.
+			fmt.Fprintf(summary, "        %s: %s\n", column, written)
+		case *change.Old == change.New:
+			// The plan writes the column for every row, as after a change of
+			// its type, and this row reads as it did.
+			fmt.Fprintf(summary, "        %s: %s (written again, same value)\n", column, written)
+		default:
+			line := fmt.Sprintf("        %s: %s → %s", column, shownValue(*change.Old), written)
+			if shownValue(*change.Old) == written {
+				// The two differ where they are no longer shown.
+				line += " (differs past what is shown)"
+			}
+			summary.WriteString(line + "\n")
+		}
+	}
+}
+
+// maxValueLength is the most characters of a value that a row change shows.
+const maxValueLength = 80
+
+// shownValue returns the literal of a value as a row change shows it: with
+// its control characters written out, and cut to maxValueLength characters
+// when it is longer, the last of them an ellipsis. The cut counts the
+// characters that are printed. It never falls inside a character that is
+// written out, nor between a character and the marks that combine with it,
+// so it can leave fewer characters than fit. The statement of the row has the
+// whole value.
+func shownValue(literal string) string {
+	pieces := visible(literal)
+	length := 0
+	for _, piece := range pieces {
+		length += utf8.RuneCountInString(piece)
+	}
+	if length <= maxValueLength {
+		return strings.Join(pieces, "")
+	}
+	kept, length := 0, 0
+	for kept < len(pieces) && length+utf8.RuneCountInString(pieces[kept]) <= maxValueLength-1 {
+		length += utf8.RuneCountInString(pieces[kept])
+		kept++
+	}
+	for kept > 0 && kept < len(pieces) && isCombiningMark(pieces[kept]) {
+		kept--
+	}
+	return strings.Join(pieces[:kept], "") + "…"
+}
+
+// isCombiningMark reports whether a piece of visible is a mark that is drawn
+// together with the character before it, such as a combining accent.
+func isCombiningMark(piece string) bool {
+	r, _ := utf8.DecodeRuneInString(piece)
+	return unicode.Is(unicode.M, r)
+}
+
+// visible returns text as the listing prints it, one piece for each character
+// of the text. A character that would change how the lines around it are
+// read is written out instead:
+//
+//   - a line break, a carriage return and a tab as \n, \r and \t;
+//   - the other C0 control characters and DEL as \x1b, and so is a byte that
+//     is not UTF-8, which a terminal may take for a control character;
+//   - the C1 control characters, the line and paragraph separators and the
+//     characters that change the direction of text as \u202e.
+//
+// A backslash is left as it is. In the literal of a value that keeps the
+// written-out form apart from the text it stands for: a value that holds a
+// backslash is an escape string, E'...', with the backslash doubled. A key
+// or a column name that holds the two characters \n prints like one that
+// holds a line break.
+func visible(text string) []string {
+	pieces := make([]string, 0, len(text))
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			pieces = append(pieces, fmt.Sprintf(`\x%02x`, text[i]))
+		case r == '\n':
+			pieces = append(pieces, `\n`)
+		case r == '\r':
+			pieces = append(pieces, `\r`)
+		case r == '\t':
+			pieces = append(pieces, `\t`)
+		case r < 0x20 || r == 0x7f:
+			pieces = append(pieces, fmt.Sprintf(`\x%02x`, r))
+		case r >= 0x80 && r <= 0x9f, r == 0x2028, r == 0x2029, isBidiControl(r):
+			pieces = append(pieces, fmt.Sprintf(`\u%04x`, r))
+		default:
+			pieces = append(pieces, text[i:i+size])
+		}
+		i += size
+	}
+	return pieces
+}
+
+// isBidiControl reports whether a character changes the direction that the
+// text after it is drawn in, which can make a line read as something else
+// than it holds.
+func isBidiControl(r rune) bool {
+	return r == 0x061c || r == 0x200e || r == 0x200f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // writeViewChanges handles view-specific output with proper grouping

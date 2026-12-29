@@ -17,3 +17,6 @@ func App() string {
 func PlanFormat() string {
 	return "1.0.0"
 }
+
+// DataPlanFormat requires an executor that checks row guards under lock.
+const DataPlanFormat = "1.1.0"
