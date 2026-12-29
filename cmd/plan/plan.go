@@ -1135,30 +1135,3 @@ func newSameSchemaQualifierStripper(schema string, shadowedOperators, shadowedTy
 		return result.String()
 	}
 }
-
-// ResetFlags resets all global flag variables to their default values for testing
-func ResetFlags() {
-	planHost = "localhost"
-	planPort = 5432
-	planDB = ""
-	planUser = ""
-	planPassword = ""
-	planSchema = "public"
-	planFile = ""
-	outputHuman = ""
-	outputJSON = ""
-	outputSQL = ""
-	planNoColor = false
-	planDBHost = ""
-	planDBPort = 5432
-	planDBDatabase = ""
-	planDBUser = ""
-	planDBPassword = ""
-	planSSLMode = "prefer"
-	planDBSSLMode = "prefer"
-	for _, name := range []string{"sslcert", "sslkey", "sslrootcert", "plan-sslcert", "plan-sslkey", "plan-sslrootcert", "config"} {
-		flag := PlanCmd.Flags().Lookup(name)
-		flag.Changed = false
-		_ = flag.Value.Set(flag.DefValue)
-	}
-}

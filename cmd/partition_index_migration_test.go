@@ -2,31 +2,15 @@ package cmd
 
 import (
 	"database/sql"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/pgplex/pgschema/cmd/apply"
-	planCmd "github.com/pgplex/pgschema/cmd/plan"
-	"github.com/pgplex/pgschema/testutil"
 )
 
 // TestPlanAndApplyPartitionIndexIdentity compares native migration and direct SQL
 // replay with an independently created source, rather than a previous migration.
 func TestPlanAndApplyPartitionIndexIdentity(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	t.Chdir(t.TempDir())
-	source := testutil.SetupPostgres(t)
-	defer source.Stop()
-	sourceConn, _, _, _, _, _ := testutil.ConnectToPostgres(t, source)
-	defer sourceConn.Close()
-	target := testutil.SetupPostgres(t)
-	defer target.Stop()
-	targetConn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, target)
-	defer targetConn.Close()
+	source, target := newTargetDB(t), newTargetDB(t)
+	sourceConn, targetConn := source.Conn, target.Conn
 
 	const schemaSQL = `
 CREATE TABLE events (bucket int, id int, label text) PARTITION BY RANGE (bucket);
@@ -83,28 +67,14 @@ COMMENT ON INDEX early_custom_lookup IS 'Named child lookup';
 		} {
 			for _, executor := range []string{"native", "sql"} {
 				t.Run(constraintType+"/"+initial.name+"/"+executor, func(t *testing.T) {
-					if _, err := sourceConn.Exec(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;` + initial.desiredPrefix + desired); err != nil {
-						t.Fatal(err)
-					}
+					source.Exec(t, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`+initial.desiredPrefix+desired)
 					wantCount, wantCatalog := migrationIndexCatalog(t, sourceConn)
 					if wantCount != 23 {
 						t.Fatalf("Expected 23 source indexes, got %d", wantCount)
 					}
-					if _, err := targetConn.Exec(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;` + initial.sql); err != nil {
-						t.Fatal(err)
-					}
-					path := filepath.Join(t.TempDir(), "schema.sql")
-					if err := os.WriteFile(path, []byte(initial.desiredPrefix+desired), 0600); err != nil {
-						t.Fatal(err)
-					}
-					config := &planCmd.PlanConfig{
-						Host: host, Port: port, DB: dbname, User: user, Password: password,
-						Schema: "public", SSLMode: "disable", File: path,
-					}
-					migration, err := planCmd.GeneratePlan(config, sharedEmbeddedPG)
-					if err != nil {
-						t.Fatal(err)
-					}
+					target.Exec(t, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`+initial.sql)
+					writeFile(t, "schema.sql", initial.desiredPrefix+desired)
+					migration := target.plan(t, "public")
 					var statements []string
 					for _, group := range migration.Groups {
 						for _, step := range group.Steps {
@@ -135,19 +105,12 @@ COMMENT ON INDEX early_custom_lookup IS 'Named child lookup';
 							}
 							originalSQL := step.SQL
 							step.SQL = "ALTER INDEX event_lookup ATTACH PARTITION missing_lookup;"
-							applyErr := apply.ApplyMigration(&apply.ApplyConfig{
-								Host: host, Port: port, DB: dbname, User: user, Password: password,
-								Schema: "public", SSLMode: "disable", Plan: migration,
-								AutoApprove: true, NoColor: true, Quiet: true,
-							}, nil)
+							applyErr := target.tryApply("public", migration)
 							step.SQL = originalSQL
 							if applyErr == nil || !strings.Contains(applyErr.Error(), "missing_lookup") {
 								t.Fatalf("Expected attachment failure, got %v", applyErr)
 							}
-							var tableCount int
-							if err := targetConn.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`).Scan(&tableCount); err != nil {
-								t.Fatal(err)
-							}
+							tableCount := target.Count(t, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`)
 							if count, _ := migrationIndexCatalog(t, targetConn); count != 0 || tableCount != 0 {
 								t.Fatalf("Failed group left %d tables and %d indexes", tableCount, count)
 							}
@@ -159,21 +122,12 @@ COMMENT ON INDEX early_custom_lookup IS 'Named child lookup';
 						}
 					}
 					if executor == "native" {
-						err = apply.ApplyMigration(&apply.ApplyConfig{
-							Host: host, Port: port, DB: dbname, User: user, Password: password,
-							Schema: "public", SSLMode: "disable", Plan: migration,
-							AutoApprove: true, NoColor: true, Quiet: true,
-						}, nil)
+						target.apply(t, "public", migration)
 					} else {
 						// Use the emitted SQL directly to isolate generation from the executor.
 						for _, statement := range statements {
-							if _, err = targetConn.Exec(statement); err != nil {
-								break
-							}
+							target.Exec(t, statement)
 						}
-					}
-					if err != nil {
-						t.Fatalf("Migration failed: %v", err)
 					}
 					gotCount, gotCatalog := migrationIndexCatalog(t, targetConn)
 					if gotCatalog != wantCatalog {
@@ -182,31 +136,15 @@ COMMENT ON INDEX early_custom_lookup IS 'Named child lookup';
 					if got, want := migrationFKCatalog(t, targetConn), migrationFKCatalog(t, sourceConn); got != want {
 						t.Errorf("FK catalog mismatch:\nwant: %s\ngot: %s", want, got)
 					}
-					followUp, err := planCmd.GeneratePlan(config, sharedEmbeddedPG)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if len(followUp.Groups) != 0 {
-						t.Errorf("Expected empty follow-up plan, got %+v", followUp.Groups)
-					}
+					target.requireNoChanges(t, "public")
 
 					// Keep incremental creation under an existing parent and unrelated
 					// table alterations covered after the independent bootstrap check.
 					const incremental = `ALTER TABLE event_links ADD COLUMN note text;
 CREATE TABLE events_future PARTITION OF events FOR VALUES FROM (20) TO (30);`
-					if _, err := sourceConn.Exec(incremental); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(path, []byte(initial.desiredPrefix+desired+incremental), 0600); err != nil {
-						t.Fatal(err)
-					}
-					if err := apply.ApplyMigration(&apply.ApplyConfig{
-						Host: host, Port: port, DB: dbname, User: user, Password: password,
-						Schema: "public", SSLMode: "disable", File: path,
-						AutoApprove: true, NoColor: true, Quiet: true,
-					}, sharedEmbeddedPG); err != nil {
-						t.Fatalf("Incremental migration failed: %v", err)
-					}
+					source.Exec(t, incremental)
+					writeFile(t, "schema.sql", initial.desiredPrefix+desired+incremental)
+					target.apply(t, "public", target.plan(t, "public"))
 					_, wantCatalog = migrationIndexCatalog(t, sourceConn)
 					_, gotCatalog = migrationIndexCatalog(t, targetConn)
 					if gotCatalog != wantCatalog {
@@ -215,10 +153,7 @@ CREATE TABLE events_future PARTITION OF events FOR VALUES FROM (20) TO (30);`
 					if got, want := migrationFKCatalog(t, targetConn), migrationFKCatalog(t, sourceConn); got != want {
 						t.Errorf("Incremental migration changed FKs:\nwant: %s\ngot: %s", want, got)
 					}
-					followUp, err = planCmd.GeneratePlan(config, sharedEmbeddedPG)
-					if err != nil || len(followUp.Groups) != 0 {
-						t.Fatalf("Incremental follow-up plan is not empty: %+v, %v", followUp, err)
-					}
+					target.requireNoChanges(t, "public")
 				})
 			}
 		}
@@ -271,13 +206,7 @@ FROM (
 }
 
 func TestPlanPartitionIndexFilteringCompatibility(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	target := testutil.SetupPostgres(t)
-	defer target.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, target)
-	defer conn.Close()
+	target := newTargetDB(t)
 	const desired = `
 CREATE TABLE events (id int, label text) PARTITION BY RANGE (id);
 CREATE TABLE events_early PARTITION OF events FOR VALUES FROM (0) TO (10);
@@ -296,11 +225,7 @@ ALTER INDEX parent_lookup ATTACH PARTITION custom_lookup;
 		{name: "ignored_owning_constraint", ignore: "[ignore]\nconstraints = [\"custom_lookup\"]\n", constraintChild: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Chdir(t.TempDir())
-			if err := os.WriteFile("pgschema.toml", []byte(tc.ignore), 0600); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(t.TempDir(), "schema.sql")
+			writeFile(t, "pgschema.toml", tc.ignore)
 			fixture := desired
 			indexPrefix := "CREATE INDEX"
 			indexColumns := "(label)"
@@ -311,23 +236,8 @@ ALTER INDEX parent_lookup ATTACH PARTITION custom_lookup;
 				indexColumns = "(id, label)"
 				fixture = strings.ReplaceAll(fixture, "(label)", indexColumns)
 			}
-			if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
-				t.Fatal(err)
-			}
-			migration, err := planCmd.GeneratePlan(&planCmd.PlanConfig{
-				Host: host, Port: port, DB: dbname, User: user, Password: password,
-				Schema: "public", SSLMode: "disable", File: path,
-			}, sharedEmbeddedPG)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var sqlText strings.Builder
-			for _, group := range migration.Groups {
-				for _, step := range group.Steps {
-					sqlText.WriteString(step.SQL)
-				}
-			}
-			text := sqlText.String()
+			writeFile(t, "schema.sql", fixture)
+			text := sqlOf(target.plan(t, "public"))
 			if !strings.Contains(text, indexPrefix+" IF NOT EXISTS parent_lookup ON events "+indexColumns+";") || strings.Contains(text, "ATTACH PARTITION") {
 				t.Fatalf("Filtered hierarchy must retain recursive migration behavior:\n%s", text)
 			}

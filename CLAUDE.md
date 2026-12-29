@@ -92,7 +92,7 @@ PGAPPNAME=pgschema
 - `apply/` - Migration execution with safety checks
 - `util/` - Shared utilities (connection, env, `pgschema.toml` config loading, SQL logging)
 - `root.go` - Main CLI setup with Cobra
-- `migrate_integration_test.go`, `schema_integration_test.go`, `include_integration_test.go`, `ignore_integration_test.go` - Integration test suites
+- `main_test.go` - Helpers of the integration tests (`newTargetDB`); `*_integration_test.go` - the suites
 
 **Core Packages**:
 
@@ -129,6 +129,9 @@ PGAPPNAME=pgschema
 **Test Utilities** (`testutil/`):
 
 - `postgres.go` - Shared test utilities for setting up embedded PostgreSQL
+- `shared_postgres.go` - One server per test package (`SharedPostgres`) and a database per test (`NewDatabase`)
+- `flags.go` - `ResetFlags` gives a command's flags their defaults back between runs
+- `session_settings.go` - A schema and settings (`SessionSettingsSchema`, `SessionSettings`, `Database.SetDefault`) to check that inspection does not depend on the session
 - `skip_list.go` - PostgreSQL version-specific test skip lists
 
 ### Key Architecture Patterns
@@ -289,7 +292,6 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `database.go` - The database owner step for `[database] owner` (`ALTER DATABASE ... OWNER TO`)
 - `role.go` - Role and membership steps for `[cluster]` (`CREATE`/`ALTER`/`DROP ROLE`, `GRANT role TO member`)
 - `collector.go` - SQL collection with context
-- `header.go` - Dump header generation
 - `topological.go` - Dependency sorting for migration ordering
 
 **Testing**:
@@ -299,7 +301,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `cmd/include_integration_test.go` - Include file processing tests
 - `cmd/ignore_integration_test.go` - Ignore configuration tests
 - `testdata/diff/` - 150+ diff test cases covering all schema object types
-- `testdata/dump/` - 18 dump test suites (schema examples and issue-specific regressions)
+- `testdata/dump/` - Dump test suites (schema examples and issue-specific regressions)
 - `testdata/include/` - Include file tests (domains, functions, materialized views, procedures, sequences, tables, types, views)
 - See **Run Tests** skill for complete testing workflows
 
@@ -319,7 +321,7 @@ Each test case contains: `old.sql` (starting state), `new.sql` (desired state), 
 
 ### Dump Tests (`testdata/dump/`)
 
-31 test suites with `manifest.json`, `raw.sql`, `pgdump.sql`, `pgschema.sql`:
+One directory per suite, with `manifest.json`, `raw.sql`, `pgdump.sql`, `pgschema.sql`:
 
 - Schema examples: `bytebase/`, `employee/`, `inherits/`, `sakila/`, `tenant/`
 - Issue regressions: `issue_125_*`, `issue_133_*`, `issue_183_*`, `issue_191_*`, `issue_252_*`, `issue_275_*`, `issue_307_*`, `issue_318_*`, `issue_320_*`, `issue_78_*`, `issue_80_*`, `issue_82_*`, `issue_83_*`

@@ -32,22 +32,50 @@ func (s *SharedPostgres) Server(t testing.TB) *postgres.EmbeddedPostgres {
 	return s.server
 }
 
-// CreateDatabase creates an empty database for the test and connects to it.
-// When the test ends, the connection is closed and the server is reset.
-func (s *SharedPostgres) CreateDatabase(t testing.TB) (conn *sql.DB, host string, port int, dbname, user, password string) {
-	t.Helper()
+// Database is a database created for one test, with an open connection to it.
+type Database struct {
+	Conn     *sql.DB
+	Host     string
+	Port     int
+	Name     string
+	User     string
+	Password string
+}
 
-	host, port, _, user, password = s.Server(t).GetConnectionDetails()
+// NewDatabase creates an empty database for the test and connects to it. When
+// the test ends, the connection is closed and the server is reset. In short
+// mode it skips the test instead.
+func (s *SharedPostgres) NewDatabase(t testing.TB) *Database {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	host, port, _, user, password := s.Server(t).GetConnectionDetails()
 	s.count++
-	dbname = fmt.Sprintf("test_%d", s.count)
+	db := &Database{Host: host, Port: port, Name: fmt.Sprintf("test_%d", s.count), User: user, Password: password}
 
 	t.Cleanup(func() { s.reset(t) })
 	s.withAdmin(t, func(admin *sql.DB) error {
-		_, err := admin.Exec("CREATE DATABASE " + dbname)
+		_, err := admin.Exec("CREATE DATABASE " + db.Name)
 		return err
 	})
 
-	conn, err := sql.Open("pgx", postgresDSN(host, port, dbname, user, password))
+	db.Conn = db.Connect(t)
+	return db
+}
+
+// CreateDatabase is NewDatabase with the connection details as separate values.
+func (s *SharedPostgres) CreateDatabase(t testing.TB) (conn *sql.DB, host string, port int, dbname, user, password string) {
+	t.Helper()
+	db := s.NewDatabase(t)
+	return db.Conn, db.Host, db.Port, db.Name, db.User, db.Password
+}
+
+// Connect opens another connection as the current User, closed when the test ends.
+func (db *Database) Connect(t testing.TB) *sql.DB {
+	t.Helper()
+	conn, err := sql.Open("pgx", postgresDSN(db.Host, db.Port, db.Name, db.User, db.Password))
 	if err != nil {
 		t.Fatalf("Failed to connect to database: %v", err)
 	}
@@ -55,7 +83,50 @@ func (s *SharedPostgres) CreateDatabase(t testing.TB) (conn *sql.DB, host string
 	if err := conn.PingContext(context.Background()); err != nil {
 		t.Fatalf("Failed to ping database: %v", err)
 	}
-	return conn, host, port, dbname, user, password
+	return conn
+}
+
+// Exec runs SQL that must succeed.
+func (db *Database) Exec(t testing.TB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Conn.Exec(query, args...); err != nil {
+		t.Fatalf("Failed to execute SQL: %v\n%s", err, query)
+	}
+}
+
+// Count returns the single integer a query selects, usually a count(*).
+func (db *Database) Count(t testing.TB, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := db.Conn.QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatalf("Failed to query: %v\n%s", err, query)
+	}
+	return n
+}
+
+// Columns returns the columns of a table in position order, and none for a
+// table that does not exist.
+func (db *Database) Columns(t testing.TB, schema, table string) []string {
+	t.Helper()
+	rows, err := db.Conn.Query(`
+		SELECT column_name FROM information_schema.columns
+		WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position`, schema, table)
+	if err != nil {
+		t.Fatalf("Failed to read the columns of %s.%s: %v", schema, table, err)
+	}
+	defer rows.Close()
+	names := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatalf("Failed to read the columns of %s.%s: %v", schema, table, err)
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("Failed to read the columns of %s.%s: %v", schema, table, err)
+	}
+	return names
 }
 
 // Stop stops the server if it was started.

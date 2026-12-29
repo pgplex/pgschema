@@ -122,7 +122,7 @@ var skipListRequiresPG18 = []string{
 // Test name format examples:
 //   - "create_view_add_view" (from TestDiffFromFiles subtests - underscores separate all parts)
 //   - "create_view/add_view" (skip list patterns - underscores in category, slash before test)
-//   - "TestDumpCommand_Employee" (from dump tests - starts with Test)
+//   - "TestDumpFixtures/employee" (from dump tests - starts with Test)
 func ShouldSkipTest(t *testing.T, testName string, majorVersion int) {
 	t.Helper()
 

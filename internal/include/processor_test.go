@@ -211,6 +211,14 @@ func TestProcessFile_FileNotFound(t *testing.T) {
 	}
 }
 
+func TestProcessFile_TopLevelFileNotFound(t *testing.T) {
+	dir := t.TempDir()
+	_, err := NewProcessor(dir).ProcessFile(filepath.Join(dir, "schema.sql"))
+	if err == nil || !strings.Contains(err.Error(), "failed to read file") {
+		t.Errorf("Expected a read error, got: %v", err)
+	}
+}
+
 func TestProcessFile_WithSemicolon(t *testing.T) {
 	// Create temporary directory
 	tempDir := t.TempDir()
@@ -378,10 +386,10 @@ func TestProcessFile_NestedFolderInclude(t *testing.T) {
 
 	// Create files in different directories
 	files := map[string]string{
-		filepath.Join(schemaDir, "main.sql"):         "-- Schema main file",
-		filepath.Join(typesDir, "user_type.sql"):    "CREATE TYPE user_type AS ENUM ('admin', 'user');",
-		filepath.Join(tablesDir, "users.sql"):       "CREATE TABLE users (id SERIAL);",
-		filepath.Join(typesDir, "status_type.sql"):  "CREATE TYPE status_type AS ENUM ('active', 'inactive');",
+		filepath.Join(schemaDir, "main.sql"):       "-- Schema main file",
+		filepath.Join(typesDir, "user_type.sql"):   "CREATE TYPE user_type AS ENUM ('admin', 'user');",
+		filepath.Join(tablesDir, "users.sql"):      "CREATE TABLE users (id SERIAL);",
+		filepath.Join(typesDir, "status_type.sql"): "CREATE TYPE status_type AS ENUM ('active', 'inactive');",
 	}
 
 	for filePath, content := range files {
@@ -400,7 +408,7 @@ func TestProcessFile_NestedFolderInclude(t *testing.T) {
 	// Check that all content is included using DFS order
 	expected := []string{
 		"-- Schema main file",
-		"CREATE TABLE users", // tables/ comes before types/ alphabetically
+		"CREATE TABLE users",      // tables/ comes before types/ alphabetically
 		"CREATE TYPE status_type", // status_type.sql comes before user_type.sql
 		"CREATE TYPE user_type",
 	}
@@ -568,10 +576,10 @@ func TestProcessFile_MixedFilesAndFoldersInFolder(t *testing.T) {
 
 	// Create files and non-SQL files
 	files := map[string]string{
-		filepath.Join(mixedDir, "a_file.sql"):      "-- A file content",
-		filepath.Join(mixedDir, "b_file.txt"):      "This should be ignored",
-		filepath.Join(mixedDir, "z_file.sql"):      "-- Z file content",
-		filepath.Join(subDir, "sub_file.sql"):      "-- Sub file content",
+		filepath.Join(mixedDir, "a_file.sql"): "-- A file content",
+		filepath.Join(mixedDir, "b_file.txt"): "This should be ignored",
+		filepath.Join(mixedDir, "z_file.sql"): "-- Z file content",
+		filepath.Join(subDir, "sub_file.sql"): "-- Sub file content",
 	}
 
 	for filePath, content := range files {

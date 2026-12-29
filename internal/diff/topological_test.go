@@ -668,27 +668,6 @@ func TestTopologicallySortDeferredConstraints_NoDependency(t *testing.T) {
 	}
 }
 
-func TestSortConstraintsByType(t *testing.T) {
-	// Same-type constraints should be ordered by name (stable sort).
-	constraints := []*ir.Constraint{
-		{Name: "fk_zebra", Type: ir.ConstraintTypeForeignKey},
-		{Name: "fk_alpha", Type: ir.ConstraintTypeForeignKey},
-		{Name: "chk_val", Type: ir.ConstraintTypeCheck},
-		{Name: "uq_email", Type: ir.ConstraintTypeUnique},
-		{Name: "pk_id", Type: ir.ConstraintTypePrimaryKey},
-		{Name: "excl_overlap", Type: ir.ConstraintTypeExclusion},
-	}
-
-	sortConstraintsByType(constraints)
-
-	expected := []string{"pk_id", "uq_email", "fk_alpha", "fk_zebra", "chk_val", "excl_overlap"}
-	for i, c := range constraints {
-		if c.Name != expected[i] {
-			t.Errorf("position %d: expected %s, got %s", i, expected[i], c.Name)
-		}
-	}
-}
-
 func TestConstraintTypeOrder(t *testing.T) {
 	if constraintTypeOrder(&ir.Constraint{Type: ir.ConstraintTypePrimaryKey}) >= constraintTypeOrder(&ir.Constraint{Type: ir.ConstraintTypeUnique}) {
 		t.Error("PK should come before UNIQUE")

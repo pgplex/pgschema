@@ -708,8 +708,9 @@ type rlsChange struct {
 	Forced  *bool // nil = no change, true = force, false = no force
 }
 
-// GenerateMigration generates the migration diff using standard "smart qualification"
-// (the target-schema prefix is omitted on entity names).
+// GenerateMigration compares two IR schemas and returns the SQL differences,
+// using standard "smart qualification" (the target-schema prefix is omitted on
+// entity names).
 //
 // It panics if managed rows cannot be compared or ordered. Callers that
 // plan rows use GenerateMigrationForTarget to handle these errors.
@@ -743,20 +744,6 @@ func GenerateMigrationForTarget(oldIR, newIR *ir.IR, targetSchema string, target
 		}
 	}
 	return diffs, nil
-}
-
-// GenerateMigrationWithOptions is like GenerateMigration, but when qualifySchema is
-// true the empty-to-target create DDL used by `dump --qualify-schema` forces schema
-// qualification for structural object identifiers where the IR carries schema
-// identity (table/view/index/sequence/type/function/procedure/policy names and
-// ON/REFERENCES/OWNED BY/COMMENT targets). This option is intended for dump's
-// empty-to-target CREATE/ADD output; other diff paths are not part of the contract
-// and may still use standard smart qualification. Same-schema type references
-// stay bare because the IR stores them without schema identity (#493). Default
-// behavior (false) is unchanged for plan/apply. As with GenerateMigration,
-// invalid managed rows cause a panic. Use GenerateMigrationForTarget for errors.
-func GenerateMigrationWithOptions(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool) []Diff {
-	return mustGenerate(generateMigration(oldIR, newIR, targetSchema, qualifySchema, 0, false))
 }
 
 // GenerateDump creates an empty-to-target export while preserving partitioned
@@ -941,7 +928,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 				if len(oldTable.Inherits) > 0 && !inheritsEqual(oldTable.Inherits, newTable.Inherits) {
 					oldTable = withConstraintsRetainedByNoInherit(oldTable, newTable, oldTables)
 				}
-				if tableDiff := diffTablesWithTables(oldTable, newTable, targetSchema, diff.targetMajorVersion, oldTables, newTables); tableDiff != nil {
+				if tableDiff := diffTables(oldTable, newTable, targetSchema, diff.targetMajorVersion, oldTables, newTables); tableDiff != nil {
 					if tableDiff.PartitionChanged && newTable.PartitionOf != "" {
 						tableDiff.keepConstraintsAdoptedByAttach(newTables)
 					}
@@ -4465,9 +4452,6 @@ func splitFunctionsCallingAggregates(functions []*ir.Function, aggregates []*ir.
 	return holdBackCallers(now, later)
 }
 
-// holdBackCallersAcrossBatches applies holdBackCallers to three consecutive function
-// batches until none changes. A single round is not enough: a function that joins a
-// later batch in one step can strand a caller that an earlier step already examined.
 // functionsNeededEarly returns the functions of pool that a new table's
 // default or CHECK, or a deferred domain, needs before it is created, along
 // with the functions those call (a SQL function is validated against its
@@ -4585,11 +4569,6 @@ func holdBackKeyDependentProcedures(plan *partitionIndexCreationPlan, batches ma
 		result[target] = append(result[target], procedure)
 	}
 	return result[0], result[1], result[2]
-}
-
-func holdBackCallersAcrossBatches(first, second, third []*ir.Function) ([]*ir.Function, []*ir.Function, []*ir.Function) {
-	ordered := holdBackCallersAcrossOrderedBatches(first, second, third)
-	return ordered[0], ordered[1], ordered[2]
 }
 
 // holdBackCallersAcrossOrderedBatches moves a SQL function calling one of a

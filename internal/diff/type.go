@@ -2,7 +2,6 @@ package diff
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -225,22 +224,6 @@ func generateModifyDomainsSQL(diffs []*typeDiff, targetSchema string, collector 
 			}
 			collector.collect(context, stmt)
 		}
-	}
-}
-
-// generateDropTypesSQL generates DROP TYPE statements, dependents first: a
-// domain over an enum, a composite with a range attribute or a range over a
-// domain must go before the type it is built on (RESTRICT refuses otherwise).
-func generateDropTypesSQL(types []*ir.Type, targetSchema string, collector *diffCollector) {
-	sortedTypes := make([]*ir.Type, len(types))
-	copy(sortedTypes, types)
-	sort.Slice(sortedTypes, func(i, j int) bool {
-		return sortedTypes[i].Name < sortedTypes[j].Name
-	})
-	sortedTypes = reverseSlice(topologicallySortTypes(sortedTypes))
-
-	for _, typeObj := range sortedTypes {
-		generateDropTypeSQL(typeObj, typeObj, targetSchema, collector)
 	}
 }
 

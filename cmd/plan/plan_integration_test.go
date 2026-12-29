@@ -1,430 +1,124 @@
 package plan
 
 import (
-	"context"
-	"database/sql"
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	internalplan "github.com/pgplex/pgschema/internal/plan"
-	"github.com/spf13/cobra"
+	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
 )
 
+// TestPlanCommand_DatabaseIntegration runs the plan command against databases
+// in different states and checks the SQL it writes.
 func TestPlanCommand_DatabaseIntegration(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	ctx := context.Background()
-	var err error
-
-	// Create a database for this test
-	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
+	for _, tt := range []struct {
+		name, setup, desired string
+		want                 []string // parts of the planned SQL
+		notWant              []string
 	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Setup database with initial schema
-
-	initialSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL,
-			email VARCHAR(255) UNIQUE
-		);
-		
-		CREATE TABLE posts (
-			id SERIAL PRIMARY KEY,
-			user_id INTEGER REFERENCES users(id),
-			title VARCHAR(255) NOT NULL
-		);
-	`
-	_, err = conn.ExecContext(ctx, initialSQL)
-	if err != nil {
-		t.Fatalf("Failed to setup initial schema: %v", err)
-	}
-
-	// Create desired state schema file (with additional column and table)
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	desiredStateSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL,
-			email VARCHAR(255) UNIQUE,
-			created_at TIMESTAMP DEFAULT NOW()
-		);
-		
-		CREATE TABLE posts (
-			id SERIAL PRIMARY KEY,
-			user_id INTEGER REFERENCES users(id),
-			title VARCHAR(255) NOT NULL,
-			content TEXT
-		);
-		
-		CREATE TABLE comments (
-			id SERIAL PRIMARY KEY,
-			post_id INTEGER REFERENCES posts(id),
-			content TEXT NOT NULL
-		);
-	`
-	err = os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write desired state file: %v", err)
-	}
-
-	// Get container connection details
-	containerHost := container.Host
-	portMapped := container.Port
-
-	// Reset global flag variables for clean test state
-	outputHuman = ""
-	outputJSON = ""
-	outputSQL = ""
-
-	// Create a new command instance to avoid flag conflicts
-	cmd := &cobra.Command{}
-	*cmd = *PlanCmd
-
-	// Set command arguments
-	args := []string{
-		"--host", containerHost,
-		"--port", fmt.Sprintf("%d", portMapped),
-		"--db", container.DBName,
-		"--user", container.User,
-		"--password", container.Password,
-		"--file", desiredStateFile,
-		"--output-human", "stdout",
-	}
-	cmd.SetArgs(args)
-
-	// Run plan command
-	err = cmd.Execute()
-	if err != nil {
-		t.Fatalf("Plan command failed: %v", err)
-	}
-
-	// The plan should succeed and show the differences
-	t.Log("Plan command executed successfully")
-}
-
-func TestPlanCommand_OutputFormats(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	ctx := context.Background()
-	var err error
-
-	// Create a database for this test
-	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Setup simple database schema
-
-	simpleSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL
-		);
-	`
-	_, err = conn.ExecContext(ctx, simpleSQL)
-	if err != nil {
-		t.Fatalf("Failed to setup database schema: %v", err)
-	}
-
-	// Create desired state schema file
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired.sql")
-	desiredSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL,
-			email VARCHAR(255) UNIQUE
-		);
-		
-		CREATE TABLE posts (
-			id SERIAL PRIMARY KEY,
-			user_id INTEGER REFERENCES users(id),
-			title VARCHAR(255) NOT NULL
-		);
-	`
-	err = os.WriteFile(desiredStateFile, []byte(desiredSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write desired state file: %v", err)
-	}
-
-	// Get container connection details
-	containerHost := container.Host
-	portMapped := container.Port
-
-	// Test different output formats
-	testCases := []struct {
-		name       string
-		outputFlag string
-	}{
-		{"human format", "--output-human"},
-		{"json format", "--output-json"},
-		{"sql format", "--output-sql"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			// Reset global flag variables for clean test state
-			outputHuman = ""
-			outputJSON = ""
-			outputSQL = ""
-
-			// Create a new command instance for each test
-			cmd := &cobra.Command{}
-			*cmd = *PlanCmd
-
-			// Set command arguments
-			args := []string{
-				"--host", containerHost,
-				"--port", fmt.Sprintf("%d", portMapped),
-				"--db", container.DBName,
-				"--user", container.User,
-				"--password", container.Password,
-				"--file", desiredStateFile,
-				tc.outputFlag, "stdout",
+		{
+			name: "changed tables",
+			setup: `
+				CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) UNIQUE);
+				CREATE TABLE posts (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id), title VARCHAR(255) NOT NULL);`,
+			desired: `
+				CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) UNIQUE, created_at TIMESTAMP DEFAULT NOW());
+				CREATE TABLE posts (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id), title VARCHAR(255) NOT NULL, content TEXT);
+				CREATE TABLE comments (id SERIAL PRIMARY KEY, post_id INTEGER REFERENCES posts(id), content TEXT NOT NULL);`,
+			want:    []string{"ALTER TABLE users ADD COLUMN created_at", "ALTER TABLE posts ADD COLUMN content", "CREATE TABLE IF NOT EXISTS comments"},
+			notWant: []string{"DROP"},
+		},
+		{
+			name: "empty database",
+			desired: `
+				CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) UNIQUE);
+				CREATE TABLE posts (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id), title VARCHAR(255) NOT NULL, content TEXT);`,
+			want: []string{"CREATE TABLE IF NOT EXISTS users", "CREATE TABLE IF NOT EXISTS posts"},
+		},
+		{
+			name: "objects in other schemas",
+			setup: `
+				CREATE SCHEMA app;
+				CREATE SCHEMA analytics;
+				CREATE TABLE public.users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL);
+				CREATE TABLE app.products (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL);
+				CREATE TABLE analytics.reports (id SERIAL PRIMARY KEY, data TEXT);`,
+			desired: `
+				CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255));
+				CREATE TABLE posts (id SERIAL PRIMARY KEY, title VARCHAR(255) NOT NULL);`,
+			want:    []string{"ALTER TABLE users ADD COLUMN email", "CREATE TABLE IF NOT EXISTS posts"},
+			notWant: []string{"DROP", "products", "reports"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := sharedTarget.NewDatabase(t)
+			db.Exec(t, tt.setup)
+			output := filepath.Join(t.TempDir(), "plan.sql")
+			runPlanCommand(t, db, tt.desired, "--schema", "public", "--output-sql", output)
+			planned, err := os.ReadFile(output)
+			require.NoError(t, err)
+			for _, part := range tt.want {
+				require.Contains(t, string(planned), part)
 			}
-			cmd.SetArgs(args)
-
-			// Run plan command
-			err := cmd.Execute()
-			if err != nil {
-				t.Fatalf("Plan command failed with %s: %v", tc.name, err)
+			for _, part := range tt.notWant {
+				require.NotContains(t, string(planned), part)
 			}
-
-			t.Logf("Plan command executed successfully with %s", tc.name)
 		})
 	}
 }
 
-func TestPlanCommand_SchemaFiltering(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
+// TestPlanCommand_OutputFormats writes each output format to stdout.
+func TestPlanCommand_OutputFormats(t *testing.T) {
+	db := sharedTarget.NewDatabase(t)
+	db.Exec(t, "CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)")
+	for flag, want := range map[string]string{
+		"--output-human": "Plan: ",
+		"--output-json":  `"pgschema_version"`,
+		"--output-sql":   "CREATE TABLE IF NOT EXISTS posts",
+	} {
+		t.Run(flag, func(t *testing.T) {
+			stdout := filepath.Join(t.TempDir(), "stdout")
+			file, err := os.Create(stdout)
+			require.NoError(t, err)
+			defer file.Close()
+			original := os.Stdout
+			os.Stdout = file
+			defer func() { os.Stdout = original }()
+
+			runPlanCommand(t, db, `
+				CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) UNIQUE);
+				CREATE TABLE posts (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id), title VARCHAR(255) NOT NULL);
+			`, flag, "stdout")
+			printed, err := os.ReadFile(stdout)
+			require.NoError(t, err)
+			require.Contains(t, string(printed), want)
+		})
 	}
-
-	ctx := context.Background()
-	var err error
-
-	// Create a database for this test
-	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Setup database with multiple schemas
-
-	multiSchemaSQL := `
-		CREATE SCHEMA app;
-		CREATE SCHEMA analytics;
-		
-		CREATE TABLE public.users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL
-		);
-		
-		CREATE TABLE app.products (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL
-		);
-		
-		CREATE TABLE analytics.reports (
-			id SERIAL PRIMARY KEY,
-			data TEXT
-		);
-	`
-	_, err = conn.ExecContext(ctx, multiSchemaSQL)
-	if err != nil {
-		t.Fatalf("Failed to setup multi-schema database: %v", err)
-	}
-
-	// Create desired state file for public schema only
-	tmpDir := t.TempDir()
-	publicSchemaFile := filepath.Join(tmpDir, "public_schema.sql")
-	publicSchemaSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL,
-			email VARCHAR(255) UNIQUE
-		);
-		
-		CREATE TABLE posts (
-			id SERIAL PRIMARY KEY,
-			title VARCHAR(255) NOT NULL
-		);
-	`
-	err = os.WriteFile(publicSchemaFile, []byte(publicSchemaSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write public schema file: %v", err)
-	}
-
-	// Get container connection details
-	containerHost := container.Host
-	portMapped := container.Port
-
-	// Reset global flag variables for clean test state
-	outputHuman = ""
-	outputJSON = ""
-	outputSQL = ""
-
-	// Create a new command instance
-	cmd := &cobra.Command{}
-	*cmd = *PlanCmd
-
-	// Set command arguments with schema filtering
-	args := []string{
-		"--host", containerHost,
-		"--port", fmt.Sprintf("%d", portMapped),
-		"--db", container.DBName,
-		"--user", container.User,
-		"--password", container.Password,
-		"--schema", "public", // Filter to only public schema
-		"--file", publicSchemaFile,
-		"--output-human", "stdout",
-	}
-	cmd.SetArgs(args)
-
-	// Run plan command
-	err = cmd.Execute()
-	if err != nil {
-		t.Fatalf("Plan command failed with schema filtering: %v", err)
-	}
-
-	t.Log("Plan command executed successfully with schema filtering")
 }
 
-func TestPlanCommand_EmptyDatabase(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
+// runPlanCommand runs the plan command for a desired state.
+func runPlanCommand(t *testing.T, db *testutil.Database, desired string, args ...string) {
+	t.Helper()
+	testutil.ResetFlags(t, PlanCmd.Flags())
+	PlanCmd.SetArgs(append([]string{
+		"--host", db.Host, "--port", strconv.Itoa(db.Port), "--db", db.Name, "--user", db.User, "--password", db.Password,
+		"--file", writeSchemaFile(t, desired),
+	}, args...))
+	require.NoError(t, PlanCmd.Execute())
+}
+
+// externalConfig returns the settings to plan a file against the public schema
+// of target, with the desired state built on planDB.
+func externalConfig(target, planDB *testutil.Database, file string) *PlanConfig {
+	return &PlanConfig{
+		Host: target.Host, Port: target.Port, DB: target.Name, User: target.User, Password: target.Password,
+		Schema: "public", File: file, ApplicationName: "pgschema-test",
+		PlanDBHost: planDB.Host, PlanDBPort: planDB.Port, PlanDBDatabase: planDB.Name,
+		PlanDBUser: planDB.User, PlanDBPassword: planDB.Password,
 	}
-
-	var err error
-
-	// Create an empty database for this test
-	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Create desired state schema file
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "initial_schema.sql")
-	desiredStateSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL,
-			email VARCHAR(255) UNIQUE
-		);
-		
-		CREATE TABLE posts (
-			id SERIAL PRIMARY KEY,
-			user_id INTEGER REFERENCES users(id),
-			title VARCHAR(255) NOT NULL,
-			content TEXT
-		);
-	`
-	err = os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write desired state file: %v", err)
-	}
-
-	// Get container connection details
-	containerHost := container.Host
-	portMapped := container.Port
-
-	// Reset global flag variables for clean test state
-	outputHuman = ""
-	outputJSON = ""
-	outputSQL = ""
-
-	// Create a new command instance
-	cmd := &cobra.Command{}
-	*cmd = *PlanCmd
-
-	// Set command arguments
-	args := []string{
-		"--host", containerHost,
-		"--port", fmt.Sprintf("%d", portMapped),
-		"--db", container.DBName,
-		"--user", container.User,
-		"--password", container.Password,
-		"--file", desiredStateFile,
-		"--output-human", "stdout",
-	}
-	cmd.SetArgs(args)
-
-	// Run plan command
-	err = cmd.Execute()
-	if err != nil {
-		t.Fatalf("Plan command failed on empty database: %v", err)
-	}
-
-	t.Log("Plan command executed successfully on empty database")
 }
 
 // generateTestPlan plans config against the desired state its settings select

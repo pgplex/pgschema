@@ -9,6 +9,7 @@ import (
 
 	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/ir"
+	"github.com/pgplex/pgschema/testutil"
 	"github.com/spf13/cobra"
 )
 
@@ -183,10 +184,7 @@ func TestPlanCommandRequiredFlags(t *testing.T) {
 
 func TestPlanCommandFileError(t *testing.T) {
 	// Test with non-existent file
-	// Reset the flags to their default values first
-	planDB = ""
-	planUser = ""
-	planFile = ""
+	testutil.ResetFlags(t, PlanCmd.Flags())
 
 	// Parse the command line arguments
 	PlanCmd.ParseFlags([]string{

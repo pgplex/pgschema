@@ -73,7 +73,7 @@ func generateCreateIndexesSQLWithType(indexes []*ir.Index, targetSchema string, 
 }
 
 func generateCreateIndexSQL(index *ir.Index, targetSchema string, collector *diffCollector, indexType DiffType, commentType DiffType, only bool) {
-	canonicalSQL := generateIndexSQLWithOptions(index, index.Name, targetSchema, false, collector.qualifySchema, only)
+	canonicalSQL := generateIndexSQL(index, targetSchema, collector.qualifySchema, only)
 
 	// Create context for this statement
 	context := &diffContext{
@@ -104,44 +104,23 @@ func generateCreateIndexSQL(index *ir.Index, targetSchema string, collector *dif
 	}
 }
 
-// generateIndexSQL generates CREATE INDEX statement
-func generateIndexSQL(index *ir.Index, targetSchema string, isConcurrent bool) string {
-	return generateIndexSQLMode(index, targetSchema, isConcurrent, false)
-}
-
-// generateIndexSQLMode is like generateIndexSQL, but when qualifySchema is true the
-// ON-table reference is always schema-qualified, even within the target schema.
-func generateIndexSQLMode(index *ir.Index, targetSchema string, isConcurrent bool, qualifySchema bool) string {
-	return generateIndexSQLWithNameMode(index, index.Name, targetSchema, isConcurrent, qualifySchema)
-}
-
-// generateIndexSQLWithName generates CREATE INDEX statement with custom name
-func generateIndexSQLWithName(index *ir.Index, indexName string, targetSchema string, isConcurrent bool) string {
-	return generateIndexSQLWithNameMode(index, indexName, targetSchema, isConcurrent, false)
-}
-
-// generateIndexSQLWithNameMode is like generateIndexSQLWithName, but when qualifySchema
-// is true the ON-table reference is always schema-qualified, even within the target schema.
-func generateIndexSQLWithNameMode(index *ir.Index, indexName string, targetSchema string, isConcurrent bool, qualifySchema bool) string {
-	return generateIndexSQLWithOptions(index, indexName, targetSchema, isConcurrent, qualifySchema, false)
-}
-
-func generateIndexSQLWithOptions(index *ir.Index, indexName string, targetSchema string, isConcurrent bool, qualifySchema bool, only bool) string {
+// generateIndexSQL generates a non-concurrent CREATE INDEX statement; the plan
+// package rewrites it to CONCURRENTLY where that is safe. With qualifySchema the
+// ON-table reference is schema-qualified even within the target schema. With only
+// the index is created ON ONLY its table, leaving partitions out.
+func generateIndexSQL(index *ir.Index, targetSchema string, qualifySchema, only bool) string {
 	var builder strings.Builder
 
-	// CREATE [UNIQUE] INDEX [CONCURRENTLY] IF NOT EXISTS
+	// CREATE [UNIQUE] INDEX IF NOT EXISTS
 	builder.WriteString("CREATE ")
 	if index.Type == ir.IndexTypeUnique {
 		builder.WriteString("UNIQUE ")
 	}
 	builder.WriteString("INDEX ")
-	if isConcurrent {
-		builder.WriteString("CONCURRENTLY ")
-	}
 	builder.WriteString("IF NOT EXISTS ")
 
 	// Index name
-	builder.WriteString(ir.QuoteIdentifier(indexName))
+	builder.WriteString(ir.QuoteIdentifier(index.Name))
 	builder.WriteString(" ON ")
 
 	if only {
@@ -346,7 +325,7 @@ func generateIndexModifications(
 				continue
 			}
 
-			canonicalSQL := generateIndexSQL(indexDiff.New, targetSchema, false)
+			canonicalSQL := generateIndexSQL(indexDiff.New, targetSchema, false, false)
 
 			statements := []SQLStatement{
 				{
@@ -395,7 +374,7 @@ func generateIndexModifications(
 				continue
 			}
 
-			canonicalSQL := generateIndexSQL(newIndex, targetSchema, false)
+			canonicalSQL := generateIndexSQL(newIndex, targetSchema, false, false)
 
 			statements := []SQLStatement{
 				{
@@ -426,7 +405,7 @@ func generateIndexModifications(
 
 	// Create new indexes (not replacements)
 	for _, index := range remainingAdded {
-		canonicalSQL := generateIndexSQL(index, targetSchema, false)
+		canonicalSQL := generateIndexSQL(index, targetSchema, false, false)
 
 		context := &diffContext{
 			Type:                indexDiffType,

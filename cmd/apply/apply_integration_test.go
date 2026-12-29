@@ -1,11 +1,9 @@
 package apply
 
 import (
-	"context"
-	"database/sql"
 	"os"
 	"path/filepath"
-	"strings"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,112 +16,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var (
-	// sharedEmbeddedPG is a shared embedded PostgreSQL instance used across all integration tests
-	// to significantly improve test performance by avoiding repeated startup/teardown
-	sharedEmbeddedPG *postgres.EmbeddedPostgres
-)
-
-// TestMain sets up shared resources for all tests in this package
-func TestMain(m *testing.M) {
-	// Create shared embedded postgres instance for all integration tests
-	// This dramatically improves test performance by reusing the same instance
-	sharedEmbeddedPG = testutil.SetupPostgres(nil)
-	defer sharedEmbeddedPG.Stop()
-
-	m.Run()
-}
-
-// TestApplyCommand_TransactionRollback verifies that the apply command uses proper
-// transaction mode. If any statement fails in the middle of execution, the entire
-// transaction should be rolled back and no partial changes should be applied.
-//
-// The test:
-// 1. Generates a valid migration plan from a valid desired state schema
-// 2. Manually injects a failing SQL statement (invalid foreign key) into the plan
-// 3. Applies the modified plan, which should fail and trigger rollback
-// 4. Verifies all changes in the transaction group were rolled back
-//
-// The migration contains multiple statements that should all run in a single transaction:
-// - ALTER TABLE users ADD COLUMN email (valid)
-// - ALTER TABLE users ADD COLUMN status (valid)
-// - CREATE TABLE posts with valid foreign key to users (valid)
-// - CREATE TABLE products with valid foreign key to users (valid)
-// - ALTER TABLE products ADD CONSTRAINT (invalid FK - injected, causes failure)
-//
-// When the last statement fails, all statements in the transaction group should be rolled back,
-// including the successful column additions and table creations.
+// TestApplyCommand_TransactionRollback verifies that a transaction group is
+// applied as a whole: when a statement in it fails, the statements before it are
+// rolled back. The failing statement, a foreign key to a table that does not
+// exist, is added to a valid plan.
 func TestApplyCommand_TransactionRollback(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	ctx := context.Background()
-	var err error
-
-	// Start PostgreSQL container
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Setup database with initial schema
-
-	initialSQL := `
+	db := sharedTarget.NewDatabase(t)
+	db.Exec(t, `
 		CREATE TABLE users (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL
 		);
-
 		INSERT INTO users (name) VALUES ('Alice'), ('Bob');
-	`
-	_, err = conn.ExecContext(ctx, initialSQL)
-	if err != nil {
-		t.Fatalf("Failed to setup initial schema: %v", err)
-	}
+	`)
 
-	// Verify no email column exists initially
-	var emailColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'email'
-		)
-	`).Scan(&emailColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check if email column exists: %v", err)
-	}
-	if emailColumnExists {
-		t.Fatal("Email column should not exist initially")
-	}
-
-	// Create desired state schema file that will generate a valid migration
-	// We'll manually inject a failing statement into the plan later to test rollback
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	// This desired state will generate a migration that:
-	// 1. Adds email column to users (valid)
-	// 2. Adds status column to users (valid)
-	// 3. Creates posts table with valid foreign key to users (valid)
-	// 4. Creates products table with valid foreign key to users (valid)
-	desiredStateSQL := `
+	migrationPlan := planFile(t, db, "public", writeSchemaFile(t, `
 		CREATE TABLE users (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
@@ -142,247 +49,45 @@ func TestApplyCommand_TransactionRollback(t *testing.T) {
 			name VARCHAR(255) NOT NULL,
 			user_id INTEGER REFERENCES users(id)
 		);
-	`
-	err = os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write desired state file: %v", err)
-	}
+	`))
+	requireContainsAll(t, migrationPlan.ToSQL(plan.SQLFormatRaw),
+		"ALTER TABLE users ADD COLUMN email",
+		"ALTER TABLE users ADD COLUMN status",
+		"CREATE TABLE IF NOT EXISTS posts",
+		"CREATE TABLE IF NOT EXISTS products",
+	)
 
-	// Get container connection details
-	containerHost := container.Host
-	portMapped := container.Port
-
-	// First, generate and verify the migration plan
-	planConfig := &planCmd.PlanConfig{
-		Host:            containerHost,
-		Port:            portMapped,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		File:            desiredStateFile,
-		ApplicationName: "pgschema",
-	}
-
-	migrationPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
-	if err != nil {
-		t.Fatalf("Failed to generate migration plan: %v", err)
-	}
-
-	// Verify the planned SQL contains the expected valid statements
-	plannedSQL := migrationPlan.ToSQL(plan.SQLFormatRaw)
-
-	// Verify that the planned SQL contains our expected statements
-	if !strings.Contains(plannedSQL, "ALTER TABLE users ADD COLUMN email") {
-		t.Fatalf("Expected migration to contain 'ALTER TABLE users ADD COLUMN email', got: %s", plannedSQL)
-	}
-	if !strings.Contains(plannedSQL, "ALTER TABLE users ADD COLUMN status") {
-		t.Fatalf("Expected migration to contain 'ALTER TABLE users ADD COLUMN status', got: %s", plannedSQL)
-	}
-	if !strings.Contains(plannedSQL, "CREATE TABLE IF NOT EXISTS posts") {
-		t.Fatalf("Expected migration to contain 'CREATE TABLE IF NOT EXISTS posts', got: %s", plannedSQL)
-	}
-	if !strings.Contains(plannedSQL, "CREATE TABLE IF NOT EXISTS products") {
-		t.Fatalf("Expected migration to contain 'CREATE TABLE IF NOT EXISTS products', got: %s", plannedSQL)
-	}
-
-	t.Log("Valid migration plan generated - now injecting failing statement to test rollback")
-
-	// Manually inject a failing SQL statement to test transaction rollback
-	// We inject an invalid foreign key constraint that references a nonexistent table
-	// This ensures the plan generation succeeds (valid desired state) but apply fails (rollback test)
-	if len(migrationPlan.Groups) == 0 {
-		t.Fatal("Expected at least one execution group in the migration plan")
-	}
-
-	// Add the failing statement to the last execution group
-	// This will cause the entire transaction group to roll back when it fails
-	lastGroupIdx := len(migrationPlan.Groups) - 1
-	failingStep := plan.Step{
+	require.NotEmpty(t, migrationPlan.Groups)
+	lastGroup := &migrationPlan.Groups[len(migrationPlan.Groups)-1]
+	lastGroup.Steps = append(lastGroup.Steps, plan.Step{
 		SQL:       "ALTER TABLE products ADD CONSTRAINT products_invalid_fk FOREIGN KEY (user_id) REFERENCES nonexistent_users (id);",
 		Type:      "table",
 		Operation: "alter",
 		Path:      "public.products",
-	}
-	migrationPlan.Groups[lastGroupIdx].Steps = append(
-		migrationPlan.Groups[lastGroupIdx].Steps,
-		failingStep,
-	)
+	})
+	require.ErrorContains(t, applyPlanTo(db, migrationPlan), "nonexistent_users")
 
-	t.Log("Injected failing statement into migration plan")
-
-	// Apply the modified plan directly using ApplyMigration
-	applyConfig := &ApplyConfig{
-		Host:            containerHost,
-		Port:            portMapped,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		Plan:            migrationPlan, // Use pre-generated plan with injected failure
-		AutoApprove:     true,
-		NoColor:         false,
-		Quiet:           true, // Suppress output in tests
-		LockTimeout:     "",
-		ApplicationName: "pgschema",
-	}
-
-	// Call ApplyMigration directly (no need for JSON file or embedded postgres)
-	err = ApplyMigration(applyConfig, nil)
-	if err == nil {
-		t.Fatal("Expected apply command to fail due to invalid DDL, but it succeeded")
-	}
-
-	// Verify that ALL changes in the same transaction group were rolled back
-	// Check that email column was NOT added to users table (should be rolled back)
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'email'
-		)
-	`).Scan(&emailColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check if email column exists after failed apply: %v", err)
-	}
-	if emailColumnExists {
-		t.Fatal("Email column should not exist after failed transaction - rollback did not work properly")
-	}
-
-	// Check that status column was NOT added to users table (should be rolled back)
-	var statusColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'status'
-		)
-	`).Scan(&statusColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check if status column exists after failed apply: %v", err)
-	}
-	if statusColumnExists {
-		t.Fatal("Status column should not exist after failed transaction - rollback did not work properly")
-	}
-
-	// Verify posts table was NOT created (should be rolled back)
-	var postsTableExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_name = 'posts'
-		)
-	`).Scan(&postsTableExists)
-	if err != nil {
-		t.Fatalf("Failed to check if posts table exists after failed apply: %v", err)
-	}
-	if postsTableExists {
-		t.Fatal("Posts table should not exist after failed transaction - rollback did not work properly")
-	}
-
-	// Verify products table was NOT created (this was the failing statement)
-	var productsTableExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_name = 'products'
-		)
-	`).Scan(&productsTableExists)
-	if err != nil {
-		t.Fatalf("Failed to check if products table exists after failed apply: %v", err)
-	}
-	if productsTableExists {
-		t.Fatal("Products table should not exist after failed transaction")
-	}
-
-	// Verify the database is exactly in its original state
-	var userColumnCount int
-	err = conn.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM information_schema.columns
-		WHERE table_name = 'users'
-	`).Scan(&userColumnCount)
-	if err != nil {
-		t.Fatalf("Failed to count columns in users table: %v", err)
-	}
-	if userColumnCount != 2 {
-		t.Fatalf("Expected users table to have exactly 2 columns (id, name), but found %d", userColumnCount)
-	}
-
-	var tableCount int
-	err = conn.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM information_schema.tables
-		WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-	`).Scan(&tableCount)
-	if err != nil {
-		t.Fatalf("Failed to count tables: %v", err)
-	}
-	if tableCount != 1 {
-		t.Fatalf("Expected exactly 1 table (users), but found %d", tableCount)
-	}
-
-	t.Log("Transaction rollback verified successfully")
+	// The database is exactly as it was.
+	require.Equal(t, []string{"id", "name"}, db.Columns(t, "public", "users"))
+	require.Equal(t, 1, db.Count(t, `
+		SELECT count(*) FROM information_schema.tables
+		WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`))
 }
 
-// TestApplyCommand_CreateIndexConcurrently verifies that CREATE INDEX CONCURRENTLY
-// works correctly when mixed with other DDL statements.
-//
-// The plan detects non-transactional DDL (CREATE INDEX CONCURRENTLY) and executes
-// all statements individually to avoid PostgreSQL's implicit transaction block.
-//
-// This test verifies that mixed transactional and non-transactional DDL can be
-// applied successfully without the "cannot run inside a transaction block" error.
+// TestApplyCommand_CreateIndexConcurrently verifies that a plan can mix CREATE
+// INDEX CONCURRENTLY, which PostgreSQL refuses inside a transaction block, with
+// transactional DDL.
 func TestApplyCommand_CreateIndexConcurrently(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	ctx := context.Background()
-	var err error
-
-	// Start PostgreSQL container
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Setup database with initial schema
-
-	initialSQL := `
+	db := sharedTarget.NewDatabase(t)
+	db.Exec(t, `
 		CREATE TABLE users (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL
 		);
-
 		INSERT INTO users (name) VALUES ('Alice'), ('Bob'), ('Charlie');
-	`
-	_, err = conn.ExecContext(ctx, initialSQL)
-	if err != nil {
-		t.Fatalf("Failed to setup initial schema: %v", err)
-	}
+	`)
 
-	// Create desired state schema file that will generate a migration with mixed DDL
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	// This desired state will generate a migration that contains:
-	// 1. ALTER TABLE to add email column (transactional)
-	// 2. CREATE INDEX CONCURRENTLY on the email column (non-transactional)
-	// 3. CREATE TABLE for products (transactional)
-	desiredStateSQL := `
+	migrationPlan := planFile(t, db, "public", writeSchemaFile(t, `
 		CREATE TABLE users (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
@@ -398,205 +103,30 @@ func TestApplyCommand_CreateIndexConcurrently(t *testing.T) {
 			name VARCHAR(255) NOT NULL,
 			price DECIMAL(10, 2)
 		);
-	`
-	err = os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write desired state file: %v", err)
-	}
+	`))
+	requireContainsAll(t, migrationPlan.ToSQL(plan.SQLFormatRaw),
+		"ALTER TABLE users ADD COLUMN email",
+		"ALTER TABLE users ADD COLUMN created_at",
+		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email",
+		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_created_at",
+		"CREATE TABLE IF NOT EXISTS products",
+	)
+	require.NoError(t, applyPlanTo(db, migrationPlan))
 
-	// Get container connection details
-	containerHost := container.Host
-	portMapped := container.Port
-
-	// First, generate and verify the migration plan
-	planConfig := &planCmd.PlanConfig{
-		Host:            containerHost,
-		Port:            portMapped,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		File:            desiredStateFile,
-		ApplicationName: "pgschema",
-	}
-
-	migrationPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
-	if err != nil {
-		t.Fatalf("Failed to generate migration plan: %v", err)
-	}
-
-	// Verify the planned SQL contains the expected statements
-	plannedSQL := migrationPlan.ToSQL(plan.SQLFormatRaw)
-
-	// Verify that the planned SQL contains our expected statements
-	if !strings.Contains(plannedSQL, "ALTER TABLE users ADD COLUMN email") {
-		t.Fatalf("Expected migration to contain 'ALTER TABLE users ADD COLUMN email', got: %s", plannedSQL)
-	}
-	if !strings.Contains(plannedSQL, "ALTER TABLE users ADD COLUMN created_at") {
-		t.Fatalf("Expected migration to contain 'ALTER TABLE users ADD COLUMN created_at', got: %s", plannedSQL)
-	}
-	if !strings.Contains(plannedSQL, "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email") {
-		t.Fatalf("Expected migration to contain 'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email', got: %s", plannedSQL)
-	}
-	if !strings.Contains(plannedSQL, "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_created_at") {
-		t.Fatalf("Expected migration to contain 'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_created_at', got: %s", plannedSQL)
-	}
-	if !strings.Contains(plannedSQL, "CREATE TABLE IF NOT EXISTS products") {
-		t.Fatalf("Expected migration to contain 'CREATE TABLE IF NOT EXISTS products', got: %s", plannedSQL)
-	}
-
-	t.Log("Migration plan verified - contains mixed transactional and non-transactional DDL")
-
-	// Apply the plan directly using ApplyMigration
-	applyConfig := &ApplyConfig{
-		Host:            containerHost,
-		Port:            portMapped,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		Plan:            migrationPlan, // Use pre-generated plan
-		AutoApprove:     true,
-		NoColor:         false,
-		Quiet:           true, // Suppress output in tests
-		LockTimeout:     "",
-		ApplicationName: "pgschema",
-	}
-
-	// Call ApplyMigration directly (no need for JSON file or additional embedded postgres)
-	err = ApplyMigration(applyConfig, nil)
-	if err != nil {
-		t.Fatalf("Expected apply command to succeed, but it failed with error: %v", err)
-	}
-
-	t.Log("Apply command succeeded - CREATE INDEX CONCURRENTLY now works!")
-
-	// Verify that all changes were applied successfully
-	// Check that email column was added to users table
-	var emailColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'email'
-		)
-	`).Scan(&emailColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check if email column exists after apply: %v", err)
-	}
-	if !emailColumnExists {
-		t.Fatal("Email column should exist after successful apply")
-	}
-
-	// Verify created_at column was added
-	var createdAtColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'created_at'
-		)
-	`).Scan(&createdAtColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check if created_at column exists: %v", err)
-	}
-	if !createdAtColumnExists {
-		t.Fatal("created_at column should exist after successful apply")
-	}
-
-	// Verify products table was created
-	var tableExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_name = 'products'
-		)
-	`).Scan(&tableExists)
-	if err != nil {
-		t.Fatalf("Failed to check if products table exists: %v", err)
-	}
-	if !tableExists {
-		t.Fatal("products table should exist after successful apply")
-	}
-
-	// Verify indexes were created with CONCURRENTLY
-	var indexCount int
-	err = conn.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM pg_indexes
-		WHERE tablename = 'users' AND indexname LIKE 'idx_users_%'
-	`).Scan(&indexCount)
-	if err != nil {
-		t.Fatalf("Failed to check index count: %v", err)
-	}
-	if indexCount != 2 {
-		t.Fatalf("Expected 2 indexes to be created, but found %d", indexCount)
-	}
-
-	// Verify we can insert data using the new columns
-	_, err = conn.ExecContext(ctx, `
-		INSERT INTO users (name, email, created_at)
-		VALUES ('Test User', 'test@example.com', NOW())
-	`)
-	if err != nil {
-		t.Fatalf("Failed to insert data with new columns: %v", err)
-	}
+	require.Equal(t, []string{"id", "name", "email", "created_at"}, db.Columns(t, "public", "users"))
+	require.Equal(t, []string{"id", "name", "price"}, db.Columns(t, "public", "products"))
+	require.Equal(t, 2, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE tablename = 'users' AND indexname LIKE 'idx_users_%'"))
+	db.Exec(t, "INSERT INTO users (name, email, created_at) VALUES ('Test User', 'test@example.com', NOW())")
 }
 
-// TestApplyCommand_WithPlanFile verifies that the apply command can apply changes
-// from a pre-generated JSON plan file using the --plan flag.
-//
-// This test simulates a workflow where:
-// 1. A plan is generated and saved to a JSON file
-// 2. The plan file is later applied using `apply --plan`
-//
-// This workflow is common in CI/CD pipelines where plan generation and
-// application happen in separate stages for review and approval.
+// TestApplyCommand_WithPlanFile runs apply --plan on a saved plan, as a pipeline
+// does that plans and applies in separate stages. The plan database settings in
+// the environment are for apply --file: here they are not even validated.
 func TestApplyCommand_WithPlanFile(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
+	db := sharedTarget.NewDatabase(t)
+	db.Exec(t, "CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)")
 
-	ctx := context.Background()
-	var err error
-
-	// Start PostgreSQL container
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Setup database with initial schema
-
-	initialSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL
-		);
-	`
-	_, err = conn.ExecContext(ctx, initialSQL)
-	if err != nil {
-		t.Fatalf("Failed to setup initial schema: %v", err)
-	}
-
-	// Create desired state schema file
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	desiredStateSQL := `
+	migrationPlan := planFile(t, db, "public", writeSchemaFile(t, `
 		CREATE TABLE users (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
@@ -611,508 +141,93 @@ func TestApplyCommand_WithPlanFile(t *testing.T) {
 			name VARCHAR(255) NOT NULL,
 			price DECIMAL(10, 2)
 		);
-	`
-	err = os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write desired state file: %v", err)
-	}
+	`))
+	planJSON, err := migrationPlan.ToJSON()
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "plan.json")
+	require.NoError(t, os.WriteFile(file, []byte(planJSON), 0644))
 
-	// Get container connection details
-	containerHost := container.Host
-	portMapped := container.Port
+	t.Setenv("PGSCHEMA_PLAN_HOST", "invalid-host-that-does-not-exist")
+	t.Setenv("PGSCHEMA_PLAN_DB", "") // required with a plan host
+	testutil.ResetFlags(t, ApplyCmd.Flags())
+	ApplyCmd.SetArgs([]string{
+		"--host", db.Host, "--port", strconv.Itoa(db.Port), "--db", db.Name, "--user", db.User, "--password", db.Password,
+		"--plan", file, "--auto-approve",
+	})
+	require.NoError(t, ApplyCmd.Execute())
 
-	// Step 1: Generate plan and save to JSON file
-	planConfig := &planCmd.PlanConfig{
-		Host:            containerHost,
-		Port:            portMapped,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		File:            desiredStateFile,
-		ApplicationName: "pgschema",
-	}
-
-	migrationPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
-	if err != nil {
-		t.Fatalf("Failed to generate migration plan: %v", err)
-	}
-
-	// Step 2: Apply the plan directly using ApplyMigration
-	applyConfig := &ApplyConfig{
-		Host:            containerHost,
-		Port:            portMapped,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		Plan:            migrationPlan, // Use pre-generated plan
-		AutoApprove:     true,
-		NoColor:         false,
-		Quiet:           true, // Suppress output in tests
-		LockTimeout:     "",
-		ApplicationName: "pgschema",
-	}
-
-	// Call ApplyMigration directly (no need for JSON file)
-	err = ApplyMigration(applyConfig, nil)
-	if err != nil {
-		t.Fatalf("Failed to apply plan from file: %v", err)
-	}
-
-	t.Log("Plan applied successfully from JSON file")
-
-	// Step 3: Verify all changes were applied
-	// Check that email column was added
-	var emailColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'email'
-		)
-	`).Scan(&emailColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check if email column exists: %v", err)
-	}
-	if !emailColumnExists {
-		t.Fatal("Email column should exist after applying plan")
-	}
-
-	// Check that created_at column was added
-	var createdAtColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'created_at'
-		)
-	`).Scan(&createdAtColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check if created_at column exists: %v", err)
-	}
-	if !createdAtColumnExists {
-		t.Fatal("created_at column should exist after applying plan")
-	}
-
-	// Check that products table was created
-	var productsTableExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_name = 'products'
-		)
-	`).Scan(&productsTableExists)
-	if err != nil {
-		t.Fatalf("Failed to check if products table exists: %v", err)
-	}
-	if !productsTableExists {
-		t.Fatal("products table should exist after applying plan")
-	}
-
-	// Check that index was created
-	var indexExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM pg_indexes
-			WHERE tablename = 'users' AND indexname = 'idx_users_email'
-		)
-	`).Scan(&indexExists)
-	if err != nil {
-		t.Fatalf("Failed to check if index exists: %v", err)
-	}
-	if !indexExists {
-		t.Fatal("idx_users_email index should exist after applying plan")
-	}
-
-	t.Log("All schema changes from plan file applied and verified successfully")
+	require.Equal(t, []string{"id", "name", "email", "created_at"}, db.Columns(t, "public", "users"))
+	require.Equal(t, []string{"id", "name", "price"}, db.Columns(t, "public", "products"))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE tablename = 'users' AND indexname = 'idx_users_email'"))
 }
 
-// TestApplyCommand_FingerprintMismatch verifies that the apply command correctly
-// detects and rejects plans when the database schema has been modified after plan generation.
-//
-// The test simulates this scenario:
-// 1. Create initial schema with users table
-// 2. Generate a plan to add email column
-// 3. Make out-of-band change (add phone column) to simulate concurrent modification
-// 4. Try to apply the original plan - should fail with fingerprint mismatch
-//
-// This ensures that plans are not applied to databases that have been modified
-// since the plan was generated, preventing potential conflicts.
+// TestApplyCommand_FingerprintMismatch verifies that apply refuses a plan when
+// the schema has changed since the plan was made.
 func TestApplyCommand_FingerprintMismatch(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
+	db := sharedTarget.NewDatabase(t)
+	db.Exec(t, "CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)")
 
-	ctx := context.Background()
-	var err error
-
-	// Start PostgreSQL container
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Setup database with initial schema
-
-	initialSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL
-		);
-
-		INSERT INTO users (name) VALUES ('Alice'), ('Bob');
-	`
-	_, err = conn.ExecContext(ctx, initialSQL)
-	if err != nil {
-		t.Fatalf("Failed to setup initial schema: %v", err)
-	}
-
-	// Verify initial state - only id and name columns
-	var columnCount int
-	err = conn.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM information_schema.columns
-		WHERE table_name = 'users'
-	`).Scan(&columnCount)
-	if err != nil {
-		t.Fatalf("Failed to count initial columns: %v", err)
-	}
-	if columnCount != 2 {
-		t.Fatalf("Expected 2 columns initially, got %d", columnCount)
-	}
-
-	// Create desired state schema file that will add email column
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	desiredStateSQL := `
+	migrationPlan := planFile(t, db, "public", writeSchemaFile(t, `
 		CREATE TABLE users (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
 			email VARCHAR(255)
 		);
-	`
-	err = os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write desired state file: %v", err)
-	}
+	`))
+	require.NotNil(t, migrationPlan.SourceFingerprint)
+	require.Contains(t, migrationPlan.ToSQL(plan.SQLFormatRaw), "ALTER TABLE users ADD COLUMN email")
 
-	// Get container connection details
-	containerHost := container.Host
-	portMapped := container.Port
-
-	// Generate migration plan to add email column
-	planConfig := &planCmd.PlanConfig{
-		Host:            containerHost,
-		Port:            portMapped,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		File:            desiredStateFile,
-		ApplicationName: "pgschema",
-	}
-
-	migrationPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
-	if err != nil {
-		t.Fatalf("Failed to generate migration plan: %v", err)
-	}
-
-	// Verify the plan includes fingerprint and contains expected changes
-	if migrationPlan.SourceFingerprint == nil {
-		t.Fatal("Expected plan to include source fingerprint, but it was nil")
-	}
-
-	plannedSQL := migrationPlan.ToSQL(plan.SQLFormatRaw)
-	if !strings.Contains(plannedSQL, "ALTER TABLE users ADD COLUMN email") {
-		t.Fatalf("Expected migration to contain 'ALTER TABLE users ADD COLUMN email', got: %s", plannedSQL)
-	}
-
-	t.Log("Migration plan generated successfully with fingerprint")
-
-	// Make out-of-band schema change to simulate concurrent modification
-	// This will change the database schema and invalidate the plan's fingerprint
-	outOfBandSQL := `ALTER TABLE users ADD COLUMN phone VARCHAR(20);`
-	_, err = conn.ExecContext(ctx, outOfBandSQL)
-	if err != nil {
-		t.Fatalf("Failed to apply out-of-band schema change: %v", err)
-	}
-
-	// Verify phone column was added
-	var phoneColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'phone'
-		)
-	`).Scan(&phoneColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check if phone column exists: %v", err)
-	}
-	if !phoneColumnExists {
-		t.Fatal("Phone column should exist after out-of-band change")
-	}
-
-	t.Log("Out-of-band schema change applied successfully (added phone column)")
-
-	// Attempt to apply the plan directly - should fail with fingerprint mismatch
-	applyConfig := &ApplyConfig{
-		Host:            containerHost,
-		Port:            portMapped,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		Plan:            migrationPlan, // Use pre-generated plan with old fingerprint
-		AutoApprove:     true,
-		NoColor:         false,
-		Quiet:           true, // Suppress output in tests
-		LockTimeout:     "",
-		ApplicationName: "pgschema",
-	}
-
-	// Call ApplyMigration - should fail due to fingerprint mismatch
-	err = ApplyMigration(applyConfig, nil)
-	if err == nil {
-		t.Fatal("Expected apply command to fail due to fingerprint mismatch, but it succeeded")
-	}
-
-	// Verify error message mentions fingerprint mismatch
-	errorMsg := err.Error()
-	if !strings.Contains(errorMsg, "fingerprint mismatch") {
-		t.Fatalf("Expected error to mention 'fingerprint mismatch', got: %s", errorMsg)
-	}
-	if !strings.Contains(errorMsg, "schema fingerprint mismatch") {
-		t.Fatalf("Expected error to mention 'schema fingerprint mismatch', got: %s", errorMsg)
-	}
-
-	// Verify that the database is in the expected state:
-	// - phone column exists (from out-of-band change)
-	// - email column does NOT exist (original plan was not applied)
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'phone'
-		)
-	`).Scan(&phoneColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check phone column after failed apply: %v", err)
-	}
-	if !phoneColumnExists {
-		t.Fatal("Phone column should still exist after failed apply")
-	}
-
-	var emailColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'users' AND column_name = 'email'
-		)
-	`).Scan(&emailColumnExists)
-	if err != nil {
-		t.Fatalf("Failed to check email column after failed apply: %v", err)
-	}
-	if emailColumnExists {
-		t.Fatal("Email column should NOT exist after failed apply due to fingerprint mismatch")
-	}
-
-	// Verify we now have 3 columns (id, name, phone)
-	err = conn.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM information_schema.columns
-		WHERE table_name = 'users'
-	`).Scan(&columnCount)
-	if err != nil {
-		t.Fatalf("Failed to count columns after failed apply: %v", err)
-	}
-	if columnCount != 3 {
-		t.Fatalf("Expected 3 columns after failed apply (id, name, phone), got %d", columnCount)
-	}
-
-	t.Log("Fingerprint validation successfully prevented applying outdated plan to modified database")
+	db.Exec(t, "ALTER TABLE users ADD COLUMN phone VARCHAR(20)")
+	require.ErrorContains(t, applyPlanTo(db, migrationPlan), "schema fingerprint mismatch")
+	require.Equal(t, []string{"id", "name", "phone"}, db.Columns(t, "public", "users"))
 }
 
-// TestApplyCommand_WaitDirective verifies that wait directives work correctly
-// with concurrent index creation and provide progress monitoring.
+// TestApplyCommand_WaitDirective verifies that apply waits for a concurrent
+// index build to finish. The table has enough rows for the build to take a while.
 func TestApplyCommand_WaitDirective(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	ctx := context.Background()
-	var err error
-
-	// Start PostgreSQL container
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	// Create container struct to match old API for minimal changes
-	container := &struct {
-		Conn     *sql.DB
-		Host     string
-		Port     int
-		DBName   string
-		User     string
-		Password string
-	}{
-		Conn:     conn,
-		Host:     host,
-		Port:     port,
-		DBName:   dbname,
-		User:     user,
-		Password: password,
-	}
-
-	// Setup database with initial schema and data
-
-	initialSQL := `
+	db := sharedTarget.NewDatabase(t)
+	const table = `
 		CREATE TABLE users (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
 			email VARCHAR(255),
 			status VARCHAR(50) DEFAULT 'active'
 		);
-
-		-- Insert a decent amount of data to make index creation take some time
+	`
+	db.Exec(t, table+`
 		INSERT INTO users (name, email, status)
 		SELECT
 			'User ' || i,
 			'user' || i || '@example.com',
 			CASE WHEN i % 3 = 0 THEN 'inactive' ELSE 'active' END
 		FROM generate_series(1, 50000) i;
-	`
-	_, err = conn.ExecContext(ctx, initialSQL)
-	if err != nil {
-		t.Fatalf("Failed to setup initial schema: %v", err)
-	}
+	`)
 
-	// Create desired state schema file that will generate a concurrent index
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	desiredStateSQL := `
-		CREATE TABLE users (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL,
-			email VARCHAR(255),
-			status VARCHAR(50) DEFAULT 'active'
-		);
+	migrationPlan := planFile(t, db, "public", writeSchemaFile(t, table+"CREATE INDEX idx_users_email_status ON users (email, status);"))
+	waits := 0
+	for _, group := range migrationPlan.Groups {
+		for _, step := range group.Steps {
+			if step.Directive != nil && step.Directive.Type == "wait" {
+				waits++
+			}
+		}
+	}
+	require.Equal(t, 1, waits, "the plan should wait for the index")
 
-		-- This will trigger a CREATE INDEX CONCURRENTLY with wait directive
-		CREATE INDEX idx_users_email_status ON users (email, status);
-	`
-
-	err = os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write desired state file: %v", err)
-	}
-
-	// Generate plan using sharedEmbeddedPG to avoid creating another embedded postgres instance
-	planConfig := &planCmd.PlanConfig{
-		Host:            container.Host,
-		Port:            container.Port,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		File:            desiredStateFile,
-		ApplicationName: "pgschema",
-	}
-
-	migrationPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
-	if err != nil {
-		t.Fatalf("Failed to generate plan: %v", err)
-	}
-
-	// Apply the plan directly using ApplyMigration
-	applyConfig := &ApplyConfig{
-		Host:            container.Host,
-		Port:            container.Port,
-		DB:              container.DBName,
-		User:            container.User,
-		Password:        container.Password,
-		Schema:          "public",
-		Plan:            migrationPlan, // Use pre-generated plan
-		AutoApprove:     true,
-		NoColor:         false,
-		Quiet:           true, // Suppress output in tests
-		LockTimeout:     "",
-		ApplicationName: "pgschema",
-	}
-
-	// Call ApplyMigration directly (no need for JSON file)
-	err = ApplyMigration(applyConfig, nil)
-	if err != nil {
-		t.Fatalf("Expected apply command to succeed, but it failed with error: %v", err)
-	}
-
-	// Verify that the index was created successfully
-	var indexExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM pg_indexes
-			WHERE indexname = 'idx_users_email_status'
-		)
-	`).Scan(&indexExists)
-	if err != nil {
-		t.Fatalf("Failed to check if index exists: %v", err)
-	}
-	if !indexExists {
-		t.Fatal("Index idx_users_email_status should exist after successful apply")
-	}
-
-	// Verify that the index is valid (concurrent creation completed successfully)
-	var indexValid bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT i.indisvalid
-		FROM pg_class c
-		JOIN pg_index i ON c.oid = i.indexrelid
-		WHERE c.relname = 'idx_users_email_status'
-	`).Scan(&indexValid)
-	if err != nil {
-		t.Fatalf("Failed to check if index is valid: %v", err)
-	}
-	if !indexValid {
-		t.Fatal("Index idx_users_email_status should be valid after wait directive completion")
-	}
+	require.NoError(t, applyPlanTo(db, migrationPlan))
+	require.Equal(t, 1, db.Count(t, `
+		SELECT count(*) FROM pg_class c JOIN pg_index i ON c.oid = i.indexrelid
+		WHERE c.relname = 'idx_users_email_status' AND i.indisvalid`))
 }
 
-// TestApplyCommand_WithExternalPlanDatabase tests that apply command works with external plan database
+// TestApplyCommand_WithExternalPlanDatabase tests that apply --file works with an
+// external plan database.
 func TestApplyCommand_WithExternalPlanDatabase(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
+	db := sharedTarget.NewDatabase(t)
+	planHost, planPort, planDatabase, planUser, planPassword := sharedEmbeddedPG.GetConnectionDetails()
 
-	// Setup: Create two embedded postgres instances
-	// One is the target database, one is the external plan database
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-
-	externalPlanDB := testutil.SetupPostgres(t)
-	defer externalPlanDB.Stop()
-
-	// Get connection details
-	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := testutil.ConnectToPostgres(t, targetDB)
-	defer targetConn.Close()
-
-	planHost, planPort, planDatabase, planUser, planPassword := externalPlanDB.GetConnectionDetails()
-
-	// Create test schema file
-	schemaSQL := `
+	config := configFor(db, "public")
+	config.File = writeSchemaFile(t, `
 CREATE TABLE departments (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -1127,223 +242,21 @@ CREATE TABLE employees (
     department_id INTEGER REFERENCES departments(id),
     hired_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-`
-
-	tmpDir := t.TempDir()
-	schemaFile := filepath.Join(tmpDir, "schema.sql")
-	err := os.WriteFile(schemaFile, []byte(schemaSQL), 0644)
-	if err != nil {
-		t.Fatalf("Failed to write schema file: %v", err)
-	}
-
-	// Create plan config with external database
-	planConfig := &planCmd.PlanConfig{
-		Host:            targetHost,
-		Port:            targetPort,
-		DB:              targetDatabase,
-		User:            targetUser,
-		Password:        targetPassword,
-		Schema:          "public",
-		File:            schemaFile,
-		ApplicationName: "pgschema-test",
-		// External database configuration
-		PlanDBHost:     planHost,
-		PlanDBPort:     planPort,
-		PlanDBDatabase: planDatabase,
-		PlanDBUser:     planUser,
-		PlanDBPassword: planPassword,
-	}
-
-	// Create external database provider
-	provider, err := planCmd.CreateDesiredStateProvider(planConfig)
-	if err != nil {
-		t.Fatalf("Failed to create external database provider: %v", err)
-	}
-	defer provider.Stop()
-
-	// Verify it's using external database (not embedded)
-	_, ok := provider.(*postgres.ExternalDatabase)
-	if !ok {
-		t.Fatal("Provider should be ExternalDatabase when plan-host is provided")
-	}
-
-	// Create apply config
-	applyConfig := &ApplyConfig{
-		Host:            targetHost,
-		Port:            targetPort,
-		DB:              targetDatabase,
-		User:            targetUser,
-		Password:        targetPassword,
-		Schema:          "public",
-		File:            schemaFile,
-		AutoApprove:     true, // Auto-approve for testing
-		NoColor:         true,
-		Quiet:           true, // Suppress output in tests
-		ApplicationName: "pgschema-test",
-	}
-
-	// Apply migration using external database provider
-	err = ApplyMigration(applyConfig, provider)
-	if err != nil {
-		t.Fatalf("Failed to apply migration: %v", err)
-	}
-
-	// Verify changes were applied to target database
-	// Check that departments table exists
-	var tableName string
-	err = targetConn.QueryRow("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = 'departments'").Scan(&tableName)
-	if err != nil {
-		t.Fatalf("Failed to query departments table: %v", err)
-	}
-	if tableName != "departments" {
-		t.Errorf("Expected table 'departments', got '%s'", tableName)
-	}
-
-	// Check that index exists
-	var indexName string
-	err = targetConn.QueryRow("SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_departments_name'").Scan(&indexName)
-	if err != nil {
-		t.Fatalf("Failed to query index: %v", err)
-	}
-	if indexName != "idx_departments_name" {
-		t.Errorf("Expected index 'idx_departments_name', got '%s'", indexName)
-	}
-
-	// Check that employees table exists with foreign key
-	var employeeTableName string
-	err = targetConn.QueryRow("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = 'employees'").Scan(&employeeTableName)
-	if err != nil {
-		t.Fatalf("Failed to query employees table: %v", err)
-	}
-	if employeeTableName != "employees" {
-		t.Errorf("Expected table 'employees', got '%s'", employeeTableName)
-	}
-
-	// Verify foreign key constraint exists
-	var constraintName string
-	err = targetConn.QueryRow(`
-		SELECT conname
-		FROM pg_constraint
-		WHERE conrelid = 'public.employees'::regclass
-		AND contype = 'f'
-	`).Scan(&constraintName)
-	if err != nil {
-		t.Fatalf("Failed to query foreign key constraint: %v", err)
-	}
-	if constraintName == "" {
-		t.Error("Expected foreign key constraint on employees table")
-	}
-}
-
-// TestApplyCommand_PlanMode_IgnoresPlanDBFlags tests that Plan Mode doesn't validate plan database flags
-func TestApplyCommand_PlanMode_IgnoresPlanDBFlags(t *testing.T) {
-	// Skip in short mode
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
-	// Setup target database
-	targetDB := testutil.SetupPostgres(t)
-	defer targetDB.Stop()
-
-	targetHost, targetPort, targetDatabase, targetUser, targetPassword := targetDB.GetConnectionDetails()
-
-	// Create a simple schema file
-	schemaSQL := `
-CREATE TABLE users (
-    id SERIAL PRIMARY KEY,
-    name TEXT NOT NULL
-);
-`
-
-	tmpDir := t.TempDir()
-	schemaFile := filepath.Join(tmpDir, "schema.sql")
-	err := os.WriteFile(schemaFile, []byte(schemaSQL), 0644)
+`)
+	provider, err := planCmd.CreateDesiredStateProvider(&planCmd.PlanConfig{
+		Host: db.Host, Port: db.Port, DB: db.Name, User: db.User, Password: db.Password,
+		Schema: "public", File: config.File, ApplicationName: "pgschema",
+		PlanDBHost: planHost, PlanDBPort: planPort, PlanDBDatabase: planDatabase, PlanDBUser: planUser, PlanDBPassword: planPassword,
+	})
 	require.NoError(t, err)
-
-	// First, generate a plan using file mode (without external plan database)
-	planConfig := &planCmd.PlanConfig{
-		Host:            targetHost,
-		Port:            targetPort,
-		DB:              targetDatabase,
-		User:            targetUser,
-		Password:        targetPassword,
-		Schema:          "public",
-		File:            schemaFile,
-		ApplicationName: "pgschema-test",
-	}
-
-	provider, err := planCmd.CreateDesiredStateProvider(planConfig)
-	require.NoError(t, err, "should create provider")
 	defer provider.Stop()
+	require.IsType(t, &postgres.ExternalDatabase{}, provider)
 
-	generatedPlan, err := planCmd.GeneratePlan(planConfig, provider)
-	require.NoError(t, err, "should generate plan")
-
-	// Save plan to JSON file
-	planJSON, err := generatedPlan.ToJSON()
-	require.NoError(t, err, "should serialize plan to JSON")
-
-	planFile := filepath.Join(tmpDir, "plan.json")
-	err = os.WriteFile(planFile, []byte(planJSON), 0644)
-	require.NoError(t, err, "should write plan file")
-
-	// Now apply using Plan Mode with INVALID plan database flags set
-	// This should NOT fail because Plan Mode shouldn't validate plan database flags
-	config := &ApplyConfig{
-		Host:            targetHost,
-		Port:            targetPort,
-		DB:              targetDatabase,
-		User:            targetUser,
-		Password:        targetPassword,
-		Schema:          "public",
-		AutoApprove:     true,
-		NoColor:         true,
-		Quiet:           true, // Suppress output in tests
-		ApplicationName: "pgschema-test",
-	}
-
-	// Load the plan
-	planData, err := os.ReadFile(planFile)
-	require.NoError(t, err, "should read plan file")
-
-	migrationPlan, err := plan.FromJSON(planData)
-	require.NoError(t, err, "should load plan from JSON")
-
-	config.Plan = migrationPlan
-
-	// Set environment variables with INVALID plan database configuration
-	// This would normally fail validation, but should be ignored in Plan Mode
-	os.Setenv("PGSCHEMA_PLAN_HOST", "invalid-host-that-does-not-exist")
-	os.Setenv("PGSCHEMA_PLAN_DB", "") // Missing required field - would fail validation
-	defer func() {
-		os.Unsetenv("PGSCHEMA_PLAN_HOST")
-		os.Unsetenv("PGSCHEMA_PLAN_DB")
-	}()
-
-	// Apply should succeed because Plan Mode doesn't validate plan database flags
-	err = ApplyMigration(config, nil)
-	require.NoError(t, err, "apply with plan mode should ignore invalid plan database flags")
-
-	// Verify the table was created
-	connConfig := &util.ConnectionConfig{
-		Host:            targetHost,
-		Port:            targetPort,
-		Database:        targetDatabase,
-		User:            targetUser,
-		Password:        targetPassword,
-		SSLMode:         "prefer",
-		ApplicationName: "pgschema-test",
-	}
-
-	targetConn, err := util.Connect(connConfig)
-	require.NoError(t, err, "should connect to target database")
-	defer targetConn.Close()
-
-	var tableName string
-	err = targetConn.QueryRow("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = 'users'").Scan(&tableName)
-	require.NoError(t, err, "should find users table")
-	assert.Equal(t, "users", tableName, "table should be created")
+	require.NoError(t, ApplyMigration(config, provider))
+	require.Equal(t, []string{"id", "name", "created_at"}, db.Columns(t, "public", "departments"))
+	require.Equal(t, []string{"id", "name", "department_id", "hired_at"}, db.Columns(t, "public", "employees"))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_departments_name'"))
+	require.Equal(t, 1, db.Count(t, "SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.employees'::regclass AND contype = 'f'"))
 }
 
 // withLockRetryTuning shrinks the package-level lock retry defaults for the
@@ -1361,6 +274,37 @@ func withLockRetryTuning(t *testing.T, maxAttempts int, initialBackoff time.Dura
 	})
 }
 
+// lockedItems creates the table items, plans the change to desired, and then
+// opens a transaction that runs lock, which has to conflict with that change.
+// The transaction ends when the test does, unless release is called before.
+func lockedItems(t *testing.T, desired, lock string) (db *testutil.Database, p *plan.Plan, release func() error) {
+	t.Helper()
+	db = sharedTarget.NewDatabase(t)
+	db.Exec(t, "CREATE TABLE items (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)")
+	p = planFile(t, db, "public", writeSchemaFile(t, desired))
+
+	blocker, err := util.Connect(&util.ConnectionConfig{
+		Host: db.Host, Port: db.Port, Database: db.Name, User: db.User, Password: db.Password,
+		SSLMode: "prefer", ApplicationName: "pgschema-test-blocker",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { blocker.Close() })
+	tx, err := blocker.Begin()
+	require.NoError(t, err)
+	t.Cleanup(func() { tx.Rollback() })
+	_, err = tx.Exec(lock)
+	require.NoError(t, err)
+	return db, p, tx.Commit
+}
+
+const itemsWithPrice = `
+	CREATE TABLE items (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		price DECIMAL(10, 2)
+	);
+`
+
 // TestApplyCommand_LockTimeoutRetrySucceeds verifies that a statement blocked
 // by a lock held by another session eventually succeeds once the automatic
 // lock-timeout retry (exponential backoff, enabled whenever --lock-timeout is
@@ -1368,172 +312,34 @@ func withLockRetryTuning(t *testing.T, maxAttempts int, initialBackoff time.Dura
 // migration pattern of a short --lock-timeout combined with retries (see
 // https://github.com/pgplex/pgschema/issues/557).
 func TestApplyCommand_LockTimeoutRetrySucceeds(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	withLockRetryTuning(t, 10, 100*time.Millisecond)
-
-	ctx := context.Background()
-
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	_, err := conn.ExecContext(ctx, `CREATE TABLE items (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)`)
-	require.NoError(t, err, "should create initial schema")
-
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	desiredStateSQL := `
-		CREATE TABLE items (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL,
-			price DECIMAL(10, 2)
-		);
-	`
-	require.NoError(t, os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644))
-
-	planConfig := &planCmd.PlanConfig{
-		Host:            host,
-		Port:            port,
-		DB:              dbname,
-		User:            user,
-		Password:        password,
-		Schema:          "public",
-		File:            desiredStateFile,
-		ApplicationName: "pgschema",
-	}
-	migrationPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
-	require.NoError(t, err, "should generate migration plan")
+	db, migrationPlan, release := lockedItems(t, itemsWithPrice, "SELECT * FROM items")
 	require.Contains(t, migrationPlan.ToSQL(plan.SQLFormatRaw), "ALTER TABLE items ADD COLUMN price")
-
-	// Open a second connection and hold a conflicting lock on items so the
-	// upcoming ALTER TABLE (which needs ACCESS EXCLUSIVE) cannot proceed
-	// immediately.
-	blockerConn, err := util.Connect(&util.ConnectionConfig{
-		Host: host, Port: port, Database: dbname, User: user, Password: password,
-		SSLMode: "prefer", ApplicationName: "pgschema-test-blocker",
-	})
-	require.NoError(t, err)
-	defer blockerConn.Close()
-
-	blockerTx, err := blockerConn.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	_, err = blockerTx.ExecContext(ctx, `SELECT * FROM items`)
-	require.NoError(t, err, "should acquire a lock on items via the blocking transaction")
 
 	// Release the lock partway through the retry budget so the first attempt
 	// (and possibly a few retries) fail, but a later retry succeeds.
-	releaseAfter := 700 * time.Millisecond
 	go func() {
-		time.Sleep(releaseAfter)
-		_ = blockerTx.Commit()
+		time.Sleep(700 * time.Millisecond)
+		_ = release()
 	}()
 
-	applyConfig := &ApplyConfig{
-		Host: host, Port: port, DB: dbname, User: user, Password: password,
-		Schema:          "public",
-		Plan:            migrationPlan,
-		AutoApprove:     true,
-		Quiet:           true,
-		LockTimeout:     "200ms",
-		ApplicationName: "pgschema",
-	}
-
-	err = ApplyMigration(applyConfig, nil)
-	require.NoError(t, err, "apply should retry past the lock timeout and eventually succeed")
-
-	var priceColumnExists bool
-	err = conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'items' AND column_name = 'price'
-		)
-	`).Scan(&priceColumnExists)
-	require.NoError(t, err)
-	assert.True(t, priceColumnExists, "price column should exist once the retried apply succeeds")
+	config := configFor(db, "public")
+	config.Plan, config.LockTimeout = migrationPlan, "200ms"
+	require.NoError(t, ApplyMigration(config, nil), "apply should retry past the lock timeout and eventually succeed")
+	assert.Contains(t, db.Columns(t, "public", "items"), "price")
 }
 
 // TestApplyCommand_LockTimeoutRetryExhausted verifies that once the automatic
 // retries are exhausted without acquiring the lock, ApplyMigration surfaces
 // the lock timeout error and does not apply any change.
 func TestApplyCommand_LockTimeoutRetryExhausted(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	withLockRetryTuning(t, 2, 50*time.Millisecond)
+	db, migrationPlan, _ := lockedItems(t, itemsWithPrice, "SELECT * FROM items")
 
-	ctx := context.Background()
-
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	_, err := conn.ExecContext(ctx, `CREATE TABLE items (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)`)
-	require.NoError(t, err, "should create initial schema")
-
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	desiredStateSQL := `
-		CREATE TABLE items (
-			id SERIAL PRIMARY KEY,
-			name VARCHAR(255) NOT NULL,
-			price DECIMAL(10, 2)
-		);
-	`
-	require.NoError(t, os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644))
-
-	planConfig := &planCmd.PlanConfig{
-		Host:            host,
-		Port:            port,
-		DB:              dbname,
-		User:            user,
-		Password:        password,
-		Schema:          "public",
-		File:            desiredStateFile,
-		ApplicationName: "pgschema",
-	}
-	migrationPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
-	require.NoError(t, err, "should generate migration plan")
-
-	blockerConn, err := util.Connect(&util.ConnectionConfig{
-		Host: host, Port: port, Database: dbname, User: user, Password: password,
-		SSLMode: "prefer", ApplicationName: "pgschema-test-blocker",
-	})
-	require.NoError(t, err)
-	defer blockerConn.Close()
-
-	blockerTx, err := blockerConn.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	_, err = blockerTx.ExecContext(ctx, `SELECT * FROM items`)
-	require.NoError(t, err, "should acquire a lock on items via the blocking transaction")
-	defer blockerTx.Rollback()
-
-	applyConfig := &ApplyConfig{
-		Host: host, Port: port, DB: dbname, User: user, Password: password,
-		Schema:          "public",
-		Plan:            migrationPlan,
-		AutoApprove:     true,
-		Quiet:           true,
-		LockTimeout:     "150ms",
-		ApplicationName: "pgschema",
-	}
-
-	err = ApplyMigration(applyConfig, nil)
-	require.Error(t, err, "apply should fail once retries are exhausted while the lock is still held")
-	assert.Contains(t, err.Error(), "lock", "error should mention the lock timeout")
-
-	var priceColumnExists bool
-	scanErr := conn.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'items' AND column_name = 'price'
-		)
-	`).Scan(&priceColumnExists)
-	require.NoError(t, scanErr)
-	assert.False(t, priceColumnExists, "price column should not exist after the apply failed")
+	config := configFor(db, "public")
+	config.Plan, config.LockTimeout = migrationPlan, "150ms"
+	require.ErrorContains(t, ApplyMigration(config, nil), "lock timeout")
+	assert.NotContains(t, db.Columns(t, "public", "items"), "price")
 }
 
 // TestApplyCommand_LockTimeoutRetryNotAppliedToConcurrentIndex verifies that
@@ -1544,80 +350,26 @@ func TestApplyCommand_LockTimeoutRetryExhausted(t *testing.T) {
 // failure. The apply should fail after a single lock-timeout attempt rather
 // than retrying.
 func TestApplyCommand_LockTimeoutRetryNotAppliedToConcurrentIndex(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	// A large backoff: if this statement were mistakenly retried, the test
 	// would blow past the elapsed-time assertion below instead of passing
 	// vacuously.
 	withLockRetryTuning(t, 5, 5*time.Second)
-
-	ctx := context.Background()
-
-	embeddedPG := testutil.SetupPostgres(t)
-	defer embeddedPG.Stop()
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, embeddedPG)
-	defer conn.Close()
-
-	_, err := conn.ExecContext(ctx, `CREATE TABLE items (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)`)
-	require.NoError(t, err, "should create initial schema")
-
-	tmpDir := t.TempDir()
-	desiredStateFile := filepath.Join(tmpDir, "desired_state.sql")
-	desiredStateSQL := `
+	db, migrationPlan, _ := lockedItems(t, `
 		CREATE TABLE items (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL
 		);
 
 		CREATE INDEX idx_items_name ON public.items USING btree (name);
-	`
-	require.NoError(t, os.WriteFile(desiredStateFile, []byte(desiredStateSQL), 0644))
-
-	planConfig := &planCmd.PlanConfig{
-		Host:            host,
-		Port:            port,
-		DB:              dbname,
-		User:            user,
-		Password:        password,
-		Schema:          "public",
-		File:            desiredStateFile,
-		ApplicationName: "pgschema",
-	}
-	migrationPlan, err := planCmd.GeneratePlan(planConfig, sharedEmbeddedPG)
-	require.NoError(t, err, "should generate migration plan")
+	`, "LOCK TABLE items IN SHARE UPDATE EXCLUSIVE MODE")
 	require.Contains(t, migrationPlan.ToSQL(plan.SQLFormatRaw), "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_items_name")
 
-	// Hold a lock strong enough to block CREATE INDEX CONCURRENTLY's initial
-	// lock acquisition, and never release it during the test.
-	blockerConn, err := util.Connect(&util.ConnectionConfig{
-		Host: host, Port: port, Database: dbname, User: user, Password: password,
-		SSLMode: "prefer", ApplicationName: "pgschema-test-blocker",
-	})
-	require.NoError(t, err)
-	defer blockerConn.Close()
-
-	blockerTx, err := blockerConn.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	_, err = blockerTx.ExecContext(ctx, `LOCK TABLE items IN SHARE UPDATE EXCLUSIVE MODE`)
-	require.NoError(t, err, "should acquire a conflicting lock on items")
-	defer blockerTx.Rollback()
-
-	applyConfig := &ApplyConfig{
-		Host: host, Port: port, DB: dbname, User: user, Password: password,
-		Schema:          "public",
-		Plan:            migrationPlan,
-		AutoApprove:     true,
-		Quiet:           true,
-		LockTimeout:     "150ms",
-		ApplicationName: "pgschema",
-	}
-
+	config := configFor(db, "public")
+	config.Plan, config.LockTimeout = migrationPlan, "150ms"
 	start := time.Now()
-	err = ApplyMigration(applyConfig, nil)
+	err := ApplyMigration(config, nil)
 	elapsed := time.Since(start)
-
-	require.Error(t, err, "apply should fail since the lock is never released")
+	require.ErrorContains(t, err, "lock timeout")
 	assert.Less(t, elapsed, 1*time.Second, "apply should fail after a single lock-timeout attempt, not after waiting out any retry-interval")
 }
 
@@ -1626,22 +378,10 @@ func TestApplyCommand_LockTimeoutRetryNotAppliedToConcurrentIndex(t *testing.T) 
 // at the start, so later unqualified DDL would land in public instead of the
 // target schema (https://github.com/pgplex/pgschema/issues/768).
 func TestApplyCommand_LostSessionFails(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
 	const appName = "pgschema-test-lost-session"
 
-	conn, host, port, dbname, user, password := testutil.ConnectToPostgres(t, sharedEmbeddedPG)
-	defer conn.Close()
-
-	_, err := conn.Exec("CREATE SCHEMA lost_session")
-	require.NoError(t, err)
-	defer conn.Exec(`
-		DROP SCHEMA lost_session CASCADE;
-		DROP TABLE IF EXISTS public.lost_session_marker;
-		DROP TABLE IF EXISTS public.lost_session_items;
-	`)
+	db := sharedTarget.NewDatabase(t)
+	db.Exec(t, "CREATE SCHEMA lost_session")
 
 	// The wait completes only once the marker exists, and the marker is created
 	// only after apply's session is terminated, so apply always has to use the
@@ -1661,28 +401,22 @@ func TestApplyCommand_LostSessionFails(t *testing.T) {
 
 	applyErr := make(chan error, 1)
 	go func() {
-		applyErr <- ApplyMigration(&ApplyConfig{
-			Host: host, Port: port, DB: dbname, User: user, Password: password,
-			Schema:          "lost_session",
-			Plan:            migrationPlan,
-			AutoApprove:     true,
-			Quiet:           true,
-			ApplicationName: appName,
-		}, nil)
+		config := configFor(db, "lost_session")
+		config.Plan, config.ApplicationName = migrationPlan, appName
+		applyErr <- ApplyMigration(config, nil)
 	}()
 
 	// Terminate the session once it has run the wait query.
 	require.Eventually(t, func() bool {
 		var terminated int
-		err := conn.QueryRow(`
+		err := db.Conn.QueryRow(`
 			SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
 			WHERE application_name = $1 AND state = 'idle' AND query LIKE '%lost_session_marker%'
 		`, appName).Scan(&terminated)
 		return err == nil && terminated == 1
 	}, 10*time.Second, 20*time.Millisecond, "should terminate apply's session")
 
-	_, err = conn.Exec("CREATE TABLE public.lost_session_marker ()")
-	require.NoError(t, err)
+	db.Exec(t, "CREATE TABLE public.lost_session_marker ()")
 
 	select {
 	case err := <-applyErr:
@@ -1691,8 +425,6 @@ func TestApplyCommand_LostSessionFails(t *testing.T) {
 		t.Fatal("apply did not return after its session was lost")
 	}
 
-	var created int
-	err = conn.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'lost_session_items'").Scan(&created)
-	require.NoError(t, err)
-	assert.Zero(t, created, "table must not be created in public")
+	assert.Zero(t, db.Count(t, "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'lost_session_items'"),
+		"table must not be created in public")
 }

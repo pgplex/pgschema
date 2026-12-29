@@ -23,10 +23,6 @@ import (
 // fresh schema, which is the check that matters: main.sql must apply cleanly
 // to an empty database.
 func TestDumpCommand_Issue580MultiFileIncludeOrder(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
 	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 
 	ctx := context.Background()
@@ -167,9 +163,6 @@ CREATE AGGREGATE sum_tnu(tnu_index_v) (SFUNC = tnu_sfunc, STYPE = int, INITCOND 
 // TestDumpCommand_MultiFileForeignKeyOrder replays circular, composite,
 // self-referencing, and acyclic foreign keys without editing the dump.
 func TestDumpCommand_MultiFileForeignKeyOrder(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 
@@ -317,9 +310,6 @@ ORDER BY c.conrelid::regclass::text, c.conname`)
 // one on a postponed partition key family, and the partitions' own comments
 // on their inherited copies (issue #674).
 func TestDumpCommand_MultiFileConstraintComments(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 

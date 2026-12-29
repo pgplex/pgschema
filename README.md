@@ -240,7 +240,7 @@ go build -o pgschema .
 # Run unit tests only
 go test -short -v ./...
 
-# Run all tests including integration tests (uses Postgres testcontainers with Docker)
+# Run all tests including integration tests (starts embedded PostgreSQL, no Docker required)
 go test -v ./...
 ```
 

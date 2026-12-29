@@ -27,16 +27,16 @@ func NewProcessor(baseDir string) *Processor {
 func (p *Processor) ProcessFile(filename string) (string, error) {
 	// Reset visited map for each top-level file processing
 	p.visited = make(map[string]bool)
-	
+
 	// Get absolute path to ensure consistent path handling
 	absPath, err := filepath.Abs(filename)
 	if err != nil {
 		return "", fmt.Errorf("failed to get absolute path for %s: %w", filename, err)
 	}
-	
+
 	// Update base directory based on the input file's directory
 	p.baseDir = filepath.Dir(absPath)
-	
+
 	return p.processFileRecursive(absPath)
 }
 
@@ -46,27 +46,27 @@ func (p *Processor) processFileRecursive(filename string) (string, error) {
 	if p.visited[filename] {
 		return "", fmt.Errorf("circular dependency detected: %s", filename)
 	}
-	
+
 	// Mark file as visited
 	p.visited[filename] = true
 	defer func() {
 		// Unmark after processing to allow the same file to be included in different branches
 		delete(p.visited, filename)
 	}()
-	
+
 	// Read the file content
 	content, err := os.ReadFile(filename)
 	if err != nil {
 		return "", fmt.Errorf("failed to read file %s: %w", filename, err)
 	}
-	
+
 	// Process includes in the current file
 	currentDir := filepath.Dir(filename)
 	processedContent, err := p.processIncludes(string(content), currentDir)
 	if err != nil {
 		return "", fmt.Errorf("failed to process includes in %s: %w", filename, err)
 	}
-	
+
 	return processedContent, nil
 }
 
@@ -75,10 +75,10 @@ func (p *Processor) processIncludes(content string, currentDir string) (string, 
 	// Regex to match \i directives
 	// Matches: \i filename or \i filename; (with optional semicolon)
 	includeRegex := regexp.MustCompile(`^\s*\\i\s+([^\s;]+)\s*;?\s*$`)
-	
+
 	lines := strings.Split(content, "\n")
 	var resultLines []string
-	
+
 	for _, line := range lines {
 		matches := includeRegex.FindStringSubmatch(line)
 		if matches != nil {
@@ -118,7 +118,7 @@ func (p *Processor) processIncludes(content string, currentDir string) (string, 
 			resultLines = append(resultLines, line)
 		}
 	}
-	
+
 	return strings.Join(resultLines, "\n"), nil
 }
 

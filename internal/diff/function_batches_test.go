@@ -6,7 +6,7 @@ import (
 	"github.com/pgplex/pgschema/ir"
 )
 
-func TestHoldBackCallersAcrossBatches(t *testing.T) {
+func TestHoldBackCallersAcrossOrderedBatches(t *testing.T) {
 	fn := func(name, language, body string) *ir.Function {
 		return &ir.Function{Schema: "public", Name: name, Language: language, Definition: body}
 	}
@@ -26,7 +26,7 @@ func TestHoldBackCallersAcrossBatches(t *testing.T) {
 	caller := fn("caller", "sql", "SELECT helper() FROM t")
 	last := fn("last", "sql", "SELECT count(*) FROM t2")
 
-	first, second, third := holdBackCallersAcrossBatches(
+	batches := holdBackCallersAcrossOrderedBatches(
 		[]*ir.Function{helper, independent, dynamic},
 		[]*ir.Function{caller},
 		[]*ir.Function{last},
@@ -45,7 +45,7 @@ func TestHoldBackCallersAcrossBatches(t *testing.T) {
 		}
 	}
 	// plpgsql resolves calls at run time and is never held back.
-	assertNames("first", first, "independent", "dynamic")
-	assertNames("second", second)
-	assertNames("third", third, "last", "helper", "caller")
+	assertNames("first", batches[0], "independent", "dynamic")
+	assertNames("second", batches[1])
+	assertNames("third", batches[2], "last", "helper", "caller")
 }

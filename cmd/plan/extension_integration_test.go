@@ -16,9 +16,6 @@ import (
 // Issue #725: replaying dumps must resolve extension types and operator classes
 // regardless of the target's search_path or the desired-state database provider.
 func TestPlan_ExtensionQualifiers(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	ctx := context.Background()
 	db, host, port, name, user, password := sharedTarget.CreateDatabase(t)
 	const setup = `
@@ -103,9 +100,6 @@ func TestPlan_ExtensionQualifiers(t *testing.T) {
 }
 
 func TestPlan_DropsExtensionTypedRoutineDependencies(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	ctx := context.Background()
 	db, host, port, name, user, password := sharedTarget.CreateDatabase(t)
 	_, err := db.ExecContext(ctx, `
@@ -136,9 +130,6 @@ func TestPlan_DropsExtensionTypedRoutineDependencies(t *testing.T) {
 // schema inside them (issue #725). The rewrite must leave string literals alone
 // and cope with target schema names that need quoting.
 func TestPlan_SQLStandardRoutineBodies(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	ctx := context.Background()
 	db, host, port, name, user, password := sharedTarget.CreateDatabase(t)
 	_, err := db.ExecContext(ctx, `
@@ -210,9 +201,6 @@ func TestPlan_SQLStandardRoutineBodies(t *testing.T) {
 //   - ltree in the managed schema: mapped to the temporary schema, since that is
 //     where the managed schema's objects live during plan
 func TestEmbeddedPlanDB_InstallsTargetExtensions(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	ctx := context.Background()
 
 	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)

@@ -14,10 +14,6 @@ import (
 // and the public.v form must normalize to v, or every plan would drop and
 // recreate the aggregate (#580 review).
 func TestAggregateIdentityArgsQuotedSchema(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
 	conn, _, _, _, _, _ := sharedPG.CreateDatabase(t)
 
 	ctx := context.Background()

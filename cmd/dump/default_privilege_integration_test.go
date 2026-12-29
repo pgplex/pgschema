@@ -13,9 +13,6 @@ import (
 )
 
 func TestDumpCommand_Issue728DefaultPrivilegeOrder(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	conn, host, port, dbname, user, password := sharedPG.CreateDatabase(t)
 	ctx := context.Background()
 	fixture, err := os.ReadFile("../../testdata/dump/issue_728_default_privilege_order/pgdump.sql")

@@ -68,19 +68,6 @@ func setupLogger() {
 	logger = slog.New(handler)
 }
 
-// GetLogger returns the global logger instance
-func GetLogger() *slog.Logger {
-	if logger == nil {
-		setupLogger()
-	}
-	return logger
-}
-
-// IsDebug returns whether debug mode is enabled
-func IsDebug() bool {
-	return Debug
-}
-
 // platform returns the OS/architecture combination
 func platform() string {
 	return runtime.GOOS + "/" + runtime.GOARCH

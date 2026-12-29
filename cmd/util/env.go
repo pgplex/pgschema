@@ -28,12 +28,6 @@ func GetEnvIntWithDefault(envVar string, defaultValue int) int {
 	return defaultValue
 }
 
-// PreRunEWithEnvVars creates a PreRunE function that validates required database connection parameters
-// It checks environment variables if the corresponding flags weren't explicitly set
-func PreRunEWithEnvVars(dbPtr, userPtr *string) func(*cobra.Command, []string) error {
-	return PreRunEWithEnvVarsAndConnection(dbPtr, userPtr, nil, nil)
-}
-
 // PreRunEWithEnvVarsAndConnection creates a PreRunE function that validates database connection parameters
 // It checks environment variables if the corresponding flags weren't explicitly set
 // This version also handles optional host, port, and application name parameters

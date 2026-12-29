@@ -179,15 +179,11 @@ func diffTriggers(oldTable, newTable *ir.Table, diff *tableDiff, recreatedColumn
 // targetMajorVersion is the target database's PostgreSQL major version (0 if
 // unknown); it decides whether a generated-column expression change can use
 // SET EXPRESSION AS (PG17+) or must re-create the column (issue #591).
-func diffTables(oldTable, newTable *ir.Table, targetSchema string, targetMajorVersion int) *tableDiff {
-	return diffTablesWithTables(oldTable, newTable, targetSchema, targetMajorVersion, nil, nil)
-}
-
-// diffTablesWithTables is diffTables with the old and new states' tables
-// (keyed by schema.name) available, which a child's inheritance parent
-// change needs to tell the columns it still gets from a retained parent
-// from the ones it gains or loses with the change (see inherit.go).
-func diffTablesWithTables(oldTable, newTable *ir.Table, targetSchema string, targetMajorVersion int, oldTables, newTables map[string]*ir.Table) *tableDiff {
+// oldTables and newTables are the old and new states' tables (keyed by
+// schema.name), which a child's inheritance parent change needs to tell the
+// columns it still gets from a retained parent from the ones it gains or loses
+// with the change (see inherit.go).
+func diffTables(oldTable, newTable *ir.Table, targetSchema string, targetMajorVersion int, oldTables, newTables map[string]*ir.Table) *tableDiff {
 	diff := &tableDiff{
 		Table:               newTable,
 		AddedColumns:        []*ir.Column{},
@@ -2340,7 +2336,7 @@ func ensureCheckClauseParens(s string) string {
 						return "CHECK " + expr
 					}
 					// Leading '(' closes before the end -> not fully wrapped
-					break
+					return "CHECK (" + expr + ")"
 				}
 			}
 		}

@@ -1,8 +1,6 @@
 package plan
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,42 +10,25 @@ import (
 // database gets stub roles for the schema's grantees, and that only the roles
 // pgschema created are dropped, as soon as the plan is generated (issue #450).
 func TestExternalDatabase_StubsReferencedRoles(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
-	targetConn, targetHost, targetPort, targetDatabase, targetUser, targetPassword := sharedTarget.CreateDatabase(t)
-	_, err := targetConn.Exec(`
+	target, planDB := sharedTarget.NewDatabase(t), sharedPlanDB.NewDatabase(t)
+	target.Exec(t, `
 		CREATE ROLE app_workspace;
 		CREATE ROLE shared_role;
 		CREATE TABLE users (id integer PRIMARY KEY);
 		GRANT SELECT ON users TO app_workspace, shared_role;
 	`)
-	require.NoError(t, err)
 
 	// shared_role already exists on the plan host; app_workspace does not.
-	planConn, planHost, planPort, planDatabase, planUser, planPassword := sharedPlanDB.CreateDatabase(t)
-	_, err = planConn.Exec("CREATE ROLE shared_role")
-	require.NoError(t, err)
+	planDB.Exec(t, "CREATE ROLE shared_role")
 
 	roleExists := func(name string) bool {
-		var exists bool
-		require.NoError(t, planConn.QueryRow("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1)", name).Scan(&exists))
-		return exists
+		return planDB.Count(t, "SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = $1", name) == 1
 	}
 
-	dir := t.TempDir()
-	file := filepath.Join(dir, "schema.sql")
-	require.NoError(t, os.WriteFile(file, []byte(`
+	config := externalConfig(target, planDB, writeSchemaFile(t, `
 		CREATE TABLE users (id integer PRIMARY KEY);
 		GRANT SELECT ON users TO app_workspace, shared_role;
-	`), 0644))
-
-	config := &PlanConfig{
-		Host: targetHost, Port: targetPort, DB: targetDatabase, User: targetUser, Password: targetPassword,
-		Schema: "public", File: file, ApplicationName: "pgschema-test",
-		PlanDBHost: planHost, PlanDBPort: planPort, PlanDBDatabase: planDatabase, PlanDBUser: planUser, PlanDBPassword: planPassword,
-	}
+	`))
 	provider, err := CreateDesiredStateProvider(config)
 	require.NoError(t, err)
 

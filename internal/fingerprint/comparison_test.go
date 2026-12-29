@@ -36,4 +36,3 @@ func TestCompare_DifferentFingerprints(t *testing.T) {
 		}
 	}
 }
-

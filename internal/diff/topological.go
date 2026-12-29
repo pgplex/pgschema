@@ -1000,23 +1000,9 @@ func tableKey(schema, table string) string {
 	return schema + "\x00" + table
 }
 
-// sortConstraintsByType orders constraints by type for deterministic, safe DDL
-// emission: PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK, EXCLUDE. This ensures that
-// UNIQUE constraints exist before FKs that reference them (both within a single
-// table and when constraints from multiple tables are interleaved). Within the
-// same type, constraints are sorted by name for deterministic output.
-func sortConstraintsByType(constraints []*ir.Constraint) {
-	sort.Slice(constraints, func(i, j int) bool {
-		oi, oj := constraintTypeOrder(constraints[i]), constraintTypeOrder(constraints[j])
-		if oi != oj {
-			return oi < oj
-		}
-		return constraints[i].Name < constraints[j].Name
-	})
-}
-
-// constraintTypeOrder returns a sort order for constraint types. Lower values
-// are emitted first.
+// constraintTypeOrder ranks constraint types for deterministic, safe DDL
+// emission: PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK, EXCLUDE, so that a UNIQUE
+// constraint exists before the foreign keys that reference it.
 func constraintTypeOrder(c *ir.Constraint) int {
 	switch c.Type {
 	case ir.ConstraintTypePrimaryKey:

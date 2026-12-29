@@ -164,7 +164,7 @@ func TestQualifySchema_IndexOnTable(t *testing.T) {
 	}
 
 	// Default: the CREATE INDEX ... ON reference uses the bare table name.
-	def := generateIndexSQLMode(idx, "public", false, false)
+	def := generateIndexSQL(idx, "public", false, false)
 	if !strings.Contains(def, " ON account ") {
 		t.Errorf("default should use the bare ON-table name: %q", def)
 	}
@@ -173,7 +173,7 @@ func TestQualifySchema_IndexOnTable(t *testing.T) {
 	}
 
 	// Forced qualification: the ON-table reference keeps its schema prefix.
-	qualified := generateIndexSQLMode(idx, "public", false, true)
+	qualified := generateIndexSQL(idx, "public", true, false)
 	if !strings.Contains(qualified, " ON public.account ") {
 		t.Errorf("forced qualification should qualify the ON-table name: %q", qualified)
 	}

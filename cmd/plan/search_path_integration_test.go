@@ -10,9 +10,6 @@ import (
 )
 
 func TestPlan_EmptySearchPathEntries(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
 	db, host, port, name, user, password := sharedTarget.CreateDatabase(t)
 	_, err := db.ExecContext(context.Background(), `
 		CREATE SCHEMA extensions;

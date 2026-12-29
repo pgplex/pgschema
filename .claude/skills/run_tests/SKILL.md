@@ -13,7 +13,7 @@ Run pgschema tests for validating implementation changes.
 |------|---------|-------|---------------|
 | Diff | `go test -v ./internal/diff -run TestDiffFromFiles` | ~2s | Schema comparison logic (no DB) |
 | Plan/Apply | `go test -v ./cmd -run TestPlanAndApply` | ~30-60s | Full workflow with embedded PostgreSQL |
-| Dump | `go test -v ./cmd/dump -run TestDumpCommand` | ~10-20s | Schema extraction from test databases |
+| Dump | `go test -v ./cmd/dump -run TestDump` | ~10-20s | Schema extraction from test databases |
 
 ## Filtering Tests
 
@@ -42,7 +42,7 @@ This overwrites `diff.sql`, `plan.json`, `plan.sql`, `plan.txt`. Always review w
 ## Testing Across PostgreSQL Versions
 
 ```bash
-PGSCHEMA_POSTGRES_VERSION=15 go test -v ./cmd/dump -run TestDumpCommand_Employee
+PGSCHEMA_POSTGRES_VERSION=15 go test -v ./cmd/dump -run TestDumpFixtures/employee
 PGSCHEMA_POSTGRES_VERSION=17 PGSCHEMA_TEST_FILTER="create_trigger/" go test -v ./cmd -run TestPlanAndApply
 ```
 
@@ -56,7 +56,16 @@ Supported: 15, 16, 17, 18, 19.
 4. Review generated `diff.sql` and plan files
 5. Run without `--generate` to verify
 
-For dump tests, create `testdata/dump/<name>/` with `manifest.json`, `raw.sql`, `pgdump.sql`, `pgschema.sql` and register in `cmd/dump/dump_integration_test.go`.
+For dump tests, create `testdata/dump/<name>/` with `manifest.json`, `raw.sql`, `pgdump.sql`, `pgschema.sql`. `TestDumpFixtures` picks up every directory that has the last two; there is nothing to register.
+
+### Integration tests in Go
+
+Get a database from the package's shared server instead of starting a server per test:
+
+- `cmd`: `newTargetDB(t)` also moves the test to an empty directory, and has `plan`, `apply`, `requireNoChanges` and `cli` (`cmd/main_test.go`)
+- `cmd/apply`, `cmd/plan`, `cmd/dump`: `sharedTarget.NewDatabase(t)` / `sharedPG.NewDatabase(t)` (`testutil/shared_postgres.go`)
+
+`NewDatabase` skips the test in short mode, so no `testing.Short()` check is needed. When a test ends, every database and role on the server is dropped: create all the databases a test needs before its subtests, and do not run these tests in parallel.
 
 ## Test Data Structure
 
