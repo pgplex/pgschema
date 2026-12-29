@@ -4,6 +4,8 @@ title: "Dump"
 
 The `dump` command extracts a PostgreSQL database schema for a specific schema and outputs it in a developer-friendly format. The dumped schema serves as a baseline that developers can modify and apply to target databases using the `plan` and `apply` commands.
 
+A dump contains the current names of objects. Keep any pending [moved directives](/workflow/renames) in version control when replacing a file with dump output.
+
 ## Overview
 
 The dump command provides comprehensive schema extraction with:

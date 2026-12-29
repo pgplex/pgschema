@@ -75,5 +75,5 @@ Without `IN SCHEMA`, `ALTER DEFAULT PRIVILEGES` affects objects created across t
 
 ## Rename
 
-`RENAME` is not supported.
+pgschema does not infer renames from similar definitions. Use a [moved directive](/workflow/renames) to declare a supported rename. Raw `ALTER ... RENAME` statements in a schema file only affect the temporary desired state.
 

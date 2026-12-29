@@ -309,6 +309,12 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		return nil, fmt.Errorf("failed to process desired state schema file: %w", err)
 	}
 
+	declarations, err := postgres.Moves(desiredState)
+	if err != nil {
+		return nil, err
+	}
+	moves := movePlan{declarations: declarations}
+
 	// Warn about and drop statements that cannot change the plan, before they
 	// reach role validation or the plan database (issues #602, #603).
 	desiredState, globalRules, err := splitPlanStatements(warningWriter, desiredState, projectConfig.DefaultPrivilegeCreators())
@@ -399,7 +405,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 		}
 		inspection.Ignore = &ignore
 	}
-	desiredStateIR, schemaToInspect, err := loadDesiredState(ctx, config, provider, &inspection, desiredState)
+	desiredStateIR, schemaToInspect, err := loadDesiredState(ctx, config, provider, &inspection, desiredState, &moves)
 	if err != nil {
 		return nil, err
 	}
@@ -460,11 +466,16 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate migration: %w", err)
 	}
+	renames, err := moves.steps(config.Schema, currentStateIR, desiredStateIR, diffs)
+	if err != nil {
+		return nil, err
+	}
+
 	// Roles are created, altered and granted before the schema's steps, which
 	// may grant to them or hand objects to them, and dropped after. The
 	// database changes hands in between: its owner can be one of those roles.
 	databaseSteps := diff.GenerateDatabaseMigration(databaseOwner, currentStateIR.Database)
-	diffs = slices.Concat(rolesFirst, databaseSteps, globalSteps, diffs, rolesLast)
+	diffs = slices.Concat(rolesFirst, databaseSteps, globalSteps, diffs, renames, rolesLast)
 
 	// Create plan from diffs with fingerprint
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)
@@ -479,7 +490,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 // the result. The IR it returns still names the schema of the plan database
 // that the files were loaded into, which is the second result; GeneratePlan
 // renames it to the target schema.
-func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres.DesiredStateProvider, projectConfig *util.Config, desiredState string) (*ir.IR, string, error) {
+func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres.DesiredStateProvider, projectConfig *util.Config, desiredState string, moves *movePlan) (*ir.IR, string, error) {
 	// Apply desired state SQL to the provider (embedded postgres or external database)
 	if err := provider.ApplySchema(ctx, config.Schema, desiredState, dataLoadSettings(projectConfig.Data)); err != nil {
 		return nil, "", fmt.Errorf("failed to apply desired state: %w", err)
@@ -496,6 +507,16 @@ func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres
 		schemaToInspect = config.Schema
 	}
 
+	// Remove temporary roles before apply, including when a move is invalid.
+	if external, ok := provider.(*postgres.ExternalDatabase); ok {
+		defer external.DropDesiredState(ctx)
+	}
+	if moves != nil && len(moves.declarations) > 0 {
+		if err := moves.prepare(ctx, config, projectConfig, &inspection, schemaToInspect); err != nil {
+			return nil, "", err
+		}
+	}
+
 	// managedSchema is config.Schema (not schemaToInspect): when the provider
 	// uses a temporary comparison schema, schemaToInspect is that temp
 	// schema's literal name, but config.Schema is the real schema it stands
@@ -509,13 +530,6 @@ func loadDesiredState(ctx context.Context, config *PlanConfig, provider postgres
 
 	if err := warnUnmanagedRows(ctx, warningWriter, &inspection, desiredStateIR, schemaToInspect, projectConfig.Data); err != nil {
 		return nil, "", err
-	}
-
-	// The desired state has been read. Take it down now rather than at Stop:
-	// apply runs the plan before that, and a stub role on the target's own
-	// cluster would be in the way of the role the plan creates.
-	if external, ok := provider.(*postgres.ExternalDatabase); ok {
-		external.DropDesiredState(ctx)
 	}
 
 	// Before the temporary schema is renamed: its name in a row is the trace

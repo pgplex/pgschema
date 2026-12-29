@@ -45,6 +45,7 @@
               "workflow/local-to-production",
               "workflow/tenant-schema",
               "workflow/online-ddl",
+              "workflow/renames",
               "workflow/rollback",
               "workflow/config-data",
               "workflow/data-migration",

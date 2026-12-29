@@ -223,7 +223,7 @@ INSERT INTO status_label VALUES ('active', 'Active');
 func loadDataRows(t *testing.T, config *PlanConfig, provider postgres.DesiredStateProvider, desiredSQL, table string) [][]any {
 	t.Helper()
 	projectConfig := &util.Config{Data: &ir.DataConfig{Tables: []string{table}}}
-	desired, schema, err := loadDesiredState(context.Background(), config, provider, projectConfig, desiredSQL)
+	desired, schema, err := loadDesiredState(context.Background(), config, provider, projectConfig, desiredSQL, nil)
 	require.NoError(t, err)
 	loaded := desired.Schemas[schema].Tables[table]
 	require.NotNil(t, loaded, "table %q is not in the desired state", table)
