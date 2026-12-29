@@ -186,7 +186,8 @@ func TestGlobalDefaultPrivilegesValidation(t *testing.T) {
 	db.Exec(t, `
 CREATE ROLE validation_creator;
 CREATE ROLE validation_reader;
-CREATE ROLE validation_deploy LOGIN PASSWORD 'pw';
+-- May create the unrelated role below, but cannot act as validation_creator.
+CREATE ROLE validation_deploy LOGIN CREATEROLE PASSWORD 'pw';
 `)
 	writeFile(t, "schema.sql", "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO validation_reader;")
 	_, err = db.tryPlan("public")

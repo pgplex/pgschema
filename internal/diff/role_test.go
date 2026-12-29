@@ -211,3 +211,17 @@ func TestRoleStepTypesRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestMembershipGrantor(t *testing.T) {
+	for _, name := range []string{"deployer", "a.b", `odd " GRANTED BY name`} {
+		sql := "REVOKE team FROM reader GRANTED BY " + ir.QuoteIdentifier(name) + ";"
+		if got, ok := MembershipGrantor(sql); !ok || got != name {
+			t.Errorf("MembershipGrantor(%s) = %q, %v, want %q", sql, got, ok, name)
+		}
+	}
+	for _, sql := range []string{"REVOKE team FROM reader;", `REVOKE "a GRANTED BY b" FROM reader;`, `REVOKE team FROM "a GRANTED BY b";`} {
+		if got, ok := MembershipGrantor(sql); ok {
+			t.Errorf("MembershipGrantor(%s) = %q, want none", sql, got)
+		}
+	}
+}
