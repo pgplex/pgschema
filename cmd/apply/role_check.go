@@ -22,8 +22,9 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 		plan.Step
 		owner            string
 		creator, grantee string // database-wide default privilege
+		membership       postgres.MembershipChange
 	}
-	var hasDefaults, hasRevokes bool
+	var hasDefaults, hasMemberships bool
 	var steps []checkedStep
 	var names, drops []string
 	for _, group := range p.Groups {
@@ -34,8 +35,8 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 				names = append(names, path...)
 				if step.Type == diff.DiffTypeRole.String() && step.Operation == diff.DiffOperationDrop.String() {
 					drops = append(drops, path[0])
-				} else if step.Type == diff.DiffTypeRoleMembership.String() && step.Operation == diff.DiffOperationDrop.String() {
-					hasRevokes = true
+				} else if step.Type == diff.DiffTypeRoleMembership.String() {
+					hasMemberships = true
 				}
 			} else if step.Type == diff.DiffTypeGlobalDefaultPrivilege.String() {
 				path := diff.SplitPath(step.Path)
@@ -69,15 +70,29 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 	var session string
 	var super bool
 	err = conn.QueryRow(`SELECT current_user, session_user, rolsuper, rolcreaterole, rolcreatedb,
-		rolreplication, rolbypassrls, current_setting('server_version_num')::int >= 160000,
+		rolreplication, rolbypassrls, current_setting('server_version_num')::int >= 160000, pg_catalog.pg_get_userbyid(10),
 		lower(coalesce(current_setting('createrole_self_grant', true), '')),
 		(SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_catalog.pg_database WHERE datname = current_database())
 		FROM pg_catalog.pg_roles WHERE rolname = current_user`).
-		Scan(&a.user, &session, &super, &a.createRole, &a.createDB, &a.replication, &a.bypassRLS, &a.pg16, &a.selfGrant, &a.databaseOwner)
+		Scan(&a.user, &session, &super, &a.createRole, &a.createDB, &a.replication, &a.bypassRLS, &a.pg16, &a.bootstrap, &a.selfGrant, &a.databaseOwner)
 	if err != nil {
 		return fmt.Errorf("check the applying role: %w", err)
 	}
-	for _, step := range steps {
+	for i, step := range steps {
+		if step.Type == diff.DiffTypeRoleMembership.String() {
+			path := diff.SplitPath(step.Path)
+			if len(path) != 2 {
+				return fmt.Errorf("invalid membership path %s", step.Path)
+			}
+			change, err := postgres.ParseMembershipStep(step.SQL, step.Operation, path[0], path[1], a.pg16)
+			if err != nil {
+				return fmt.Errorf("invalid membership change %s: %w. Nothing was applied", step.Path, err)
+			}
+			steps[i].membership = change
+			if change.Grantor != "" {
+				names = append(names, change.Grantor)
+			}
+		}
 		for _, role := range []string{a.user, session} {
 			if diff.IsConnectedRoleChange(step.Type, step.Operation, step.Path, role) {
 				return fmt.Errorf("the plan would %s role %s, which is the role applying it; apply as another role", step.Operation, ir.QuoteIdentifier(role))
@@ -87,7 +102,7 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 	if err := checkDropDependencies(conn, drops, schema, p); err != nil {
 		return err
 	}
-	if super && !hasDefaults && !hasRevokes {
+	if super && !hasDefaults && !hasMemberships {
 		return nil
 	}
 	if err := a.load(conn, names); err != nil {
@@ -105,28 +120,7 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 			}
 			continue
 		}
-		// Older saved plans may revoke an external administrator even
-		// when their fingerprints still match. Check the specific grantor.
-		if step.Type == diff.DiffTypeRoleMembership.String() && step.Operation == diff.DiffOperationDrop.String() {
-			path := diff.SplitPath(step.Path)
-			if len(path) != 2 {
-				return fmt.Errorf("invalid membership path %s", step.Path)
-			}
-			member := path[1]
-			grantor, named := postgres.MembershipGrantor(step.SQL)
-			if a.pg16 && !named && !super {
-				// A plain REVOKE only removes the acting grantor's row.
-				grantor = a.holder(path[0], membershipAdmin)
-				named = grantor != ""
-			}
-			for _, m := range a.parents[member] {
-				if m.Role == path[0] && m.Admin && (!a.pg16 || !named || m.Grantor == grantor) &&
-					!project.Cluster.Creates(member) && !project.Cluster.Retires(member) {
-					return fmt.Errorf("cannot revoke protected administrator membership %s. Generate a new plan. Nothing was applied", step.Path)
-				}
-			}
-		}
-		if super {
+		if super && step.Type != diff.DiffTypeRoleMembership.String() {
 			// Even a superuser needs the creator and grantee to exist.
 			// Track their lifetimes without checking role permissions.
 			if step.Type == diff.DiffTypeRole.String() {
@@ -154,13 +148,16 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 			}
 			changes = nil
 		}
-		if err := a.check(step.Step); err != nil {
+		kind := "role"
+		if step.Type == diff.DiffTypeRoleMembership.String() {
+			kind = "membership"
+			err = a.membership(step.Step, step.membership, project.Cluster, super)
+		} else {
+			err = a.check(step.Step)
+		}
+		if err != nil {
 			// A user-edited statement may include a password. Describe it
 			// using plan metadata instead of echoing the SQL.
-			kind := "role"
-			if step.Type == diff.DiffTypeRoleMembership.String() {
-				kind = "membership"
-			}
 			return fmt.Errorf("applying role %s cannot %s %s %s (%w). Nothing was applied", ir.QuoteIdentifier(a.user), step.Operation, kind, step.Path, err)
 		}
 	}
@@ -168,7 +165,7 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, schema st
 }
 
 type roleAuthority struct {
-	user, databaseOwner, selfGrant               string
+	user, databaseOwner, selfGrant, bootstrap    string
 	createRole, createDB, replication, bypassRLS bool
 	pg16                                         bool // PostgreSQL 16 and later
 	roles                                        map[string]*ir.Role
@@ -224,12 +221,6 @@ func (a *roleAuthority) check(step plan.Step) error {
 	name := names[0]
 	r := a.roles[name]
 	create := step.Operation == diff.DiffOperationCreate.String()
-	if step.Type == diff.DiffTypeRoleMembership.String() {
-		if len(names) != 2 || r == nil || a.roles[names[1]] == nil {
-			return fmt.Errorf("membership refers to a missing role")
-		}
-		return a.membership(step, r, names[1], create)
-	}
 	if !a.createRole {
 		return fmt.Errorf("requires CREATEROLE")
 	}
@@ -277,7 +268,7 @@ func (a *roleAuthority) check(step plan.Step) error {
 	if create && a.pg16 {
 		// The creator's automatic ADMIN grant alone conveys neither
 		// SET nor INHERIT. A separate createrole_self_grant can add them.
-		a.parents[a.user] = append(a.parents[a.user], ir.RoleMembership{Role: name, Admin: true})
+		a.parents[a.user] = append(a.parents[a.user], ir.RoleMembership{Role: name, Grantor: a.bootstrap, Admin: true})
 		if a.selfGrant != "" {
 			a.parents[a.user] = append(a.parents[a.user], ir.RoleMembership{
 				Role: name, Grantor: a.user, Inherit: strings.Contains(a.selfGrant, "inherit"), Set: strings.Contains(a.selfGrant, "set"),
@@ -287,39 +278,120 @@ func (a *roleAuthority) check(step plan.Step) error {
 	return nil
 }
 
-func (a *roleAuthority) membership(step plan.Step, role *ir.Role, member string, grant bool) error {
-	if role.Superuser {
+func (a *roleAuthority) membership(step plan.Step, change postgres.MembershipChange, config *ir.ClusterConfig, super bool) error {
+	path := diff.SplitPath(step.Path)
+	role, member := path[0], path[1]
+	drop := step.Operation == diff.DiffOperationDrop.String()
+	if a.roles[role] == nil || a.roles[member] == nil {
+		return fmt.Errorf("membership refers to a missing role")
+	}
+	if !super && a.roles[role].Superuser {
 		return fmt.Errorf("requires SUPERUSER")
 	}
-	grantor := a.holder(role.Name, membershipAdmin)
-	if (a.pg16 || !a.createRole) && grantor == "" {
-		if a.pg16 {
-			return fmt.Errorf("requires ADMIN OPTION on %s directly or through an inherited role", ir.QuoteIdentifier(role.Name))
+	grantor := a.bootstrap
+	if !super {
+		grantor = a.holder(role, membershipAdmin)
+		if grantor == "" && a.pg16 {
+			return fmt.Errorf("requires ADMIN OPTION on %s directly or through an inherited role", ir.QuoteIdentifier(role))
 		}
-		return fmt.Errorf("requires CREATEROLE or ADMIN OPTION on %s", ir.QuoteIdentifier(role.Name))
-	}
-	if named, explicit := postgres.MembershipGrantor(step.SQL); a.pg16 && explicit {
-		if !a.has(named, inheritedPrivileges) {
-			return fmt.Errorf("requires the privileges of grantor %s", ir.QuoteIdentifier(named))
+		if grantor == "" && !a.createRole {
+			return fmt.Errorf("requires CREATEROLE or ADMIN OPTION on %s", ir.QuoteIdentifier(role))
 		}
-		grantor = named
 	}
-	matches := func(m ir.RoleMembership) bool {
-		return m.Role == role.Name && (!a.pg16 || m.Grantor == grantor)
+	if change.Grantor != "" {
+		grantor = change.Grantor
+		if a.roles[grantor] == nil {
+			return fmt.Errorf("membership grantor no longer exists")
+		}
+		if !super && !a.has(grantor, inheritedPrivileges) {
+			return fmt.Errorf("requires the privileges of grantor %s", ir.QuoteIdentifier(grantor))
+		}
+		// Even a superuser may only grant on behalf of the bootstrap
+		// superuser or a direct administrator of this role. REVOKE
+		// can clean up a grant after its grantor has lost ADMIN.
+		if !drop && grantor != a.bootstrap && !slices.ContainsFunc(a.parents[grantor], func(m ir.RoleMembership) bool {
+			return m.Role == role && m.Admin
+		}) {
+			return fmt.Errorf("grantor %s requires ADMIN OPTION on %s", ir.QuoteIdentifier(grantor), ir.QuoteIdentifier(role))
+		}
 	}
-	if !grant {
-		a.parents[member] = slices.DeleteFunc(a.parents[member], matches)
+
+	rows := a.parents[member]
+	i := slices.IndexFunc(rows, func(m ir.RoleMembership) bool {
+		return m.Role == role && (!a.pg16 || m.Grantor == grantor)
+	})
+	if i >= 0 && rows[i].Admin && a.pg16 && rows[i].Grantor == a.bootstrap && !rows[i].Usable() {
+		return fmt.Errorf("cannot change protected administrator grant for the role creator")
+	}
+	if i >= 0 && rows[i].Admin && (drop || change.Admin != nil && !*change.Admin) {
+		if err := a.checkAdminRemoval(role, member, grantor, config, drop); err != nil {
+			return err
+		}
+	}
+	if drop {
+		if i >= 0 {
+			a.parents[member] = slices.Delete(rows, i, i+1)
+		}
 		return nil
 	}
-	// Repeating a grant from the same grantor keeps unspecified options.
-	// In particular, a plain GRANT after createrole_self_grant = 'set'
-	// does not turn on inheritance.
-	if i := slices.IndexFunc(a.parents[member], matches); i >= 0 {
-		m := &a.parents[member][i]
-		m.Inherit, m.Set = postgres.MembershipAccess(step.SQL, m.Inherit, m.Set)
-	} else {
-		inherit, set := postgres.MembershipAccess(step.SQL, a.roles[member].Inherit, true)
-		a.parents[member] = append(a.parents[member], ir.RoleMembership{Role: role.Name, Grantor: grantor, Inherit: inherit, Set: set})
+	if i < 0 && step.Operation == diff.DiffOperationAlter.String() {
+		return fmt.Errorf("grant to alter no longer exists")
+	}
+	if a.pg16 && change.Admin != nil {
+		if *change.Admin && grantor == member {
+			return fmt.Errorf("cannot grant ADMIN OPTION back to the grantor")
+		}
+		if !*change.Admin && slices.ContainsFunc(rows, func(m ir.RoleMembership) bool {
+			return m.Role == role && m.Admin && m.Grantor == a.bootstrap && !m.Usable()
+		}) {
+			return fmt.Errorf("ADMIN FALSE conflicts with the role creator's protected administrator grant")
+		}
+	}
+	// Both GRANT with options and REVOKE ADMIN OPTION FOR retain
+	// unspecified options. A new row defaults to the member's INHERIT.
+	if i < 0 {
+		i = len(rows)
+		rows = append(rows, ir.RoleMembership{Role: role, Grantor: grantor, Inherit: a.roles[member].Inherit, Set: true})
+	}
+	if change.Admin != nil {
+		rows[i].Admin = *change.Admin
+	}
+	if change.Inherit != nil {
+		rows[i].Inherit = *change.Inherit
+	}
+	if change.Set != nil {
+		rows[i].Set = *change.Set
+	}
+	a.parents[member] = rows
+	return nil
+}
+
+func (a *roleAuthority) checkAdminRemoval(role, member, grantor string, config *ir.ClusterConfig, drop bool) error {
+	// A saved plan may still match the fingerprint after an external
+	// administrator has been removed from the config.
+	if !config.Creates(member) && !config.Retires(member) {
+		if drop {
+			return fmt.Errorf("cannot revoke protected administrator membership")
+		}
+		if config == nil || !slices.ContainsFunc(config.Roles[role].Members, func(entry ir.MembershipConfig) bool {
+			return entry.Role == member && entry.Admin != nil && !*entry.Admin
+		}) {
+			return fmt.Errorf("cannot demote an external administrator without an explicit admin = false in the project configuration")
+		}
+	}
+	// An earlier GRANT may have used this administrator as its implicit
+	// grantor. Keep at least one ADMIN grant while dependents remain.
+	if !a.pg16 || slices.ContainsFunc(a.parents[member], func(m ir.RoleMembership) bool {
+		return m.Role == role && m.Admin && m.Grantor != grantor
+	}) {
+		return nil
+	}
+	for _, grants := range a.parents {
+		for _, grant := range grants {
+			if grant.Role == role && grant.Grantor == member {
+				return fmt.Errorf("another membership depends on this administrator")
+			}
+		}
 	}
 	return nil
 }

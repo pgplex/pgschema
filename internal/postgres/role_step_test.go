@@ -20,14 +20,13 @@ func TestRoleOptionKeywords(t *testing.T) {
 func TestMembershipGrantor(t *testing.T) {
 	for _, name := range []string{"deployer", "a.b", `odd " GRANTED BY name`} {
 		sql := "REVOKE team FROM reader granted /* by */ BY " + ir.QuoteIdentifier(name) + ";"
-		got, ok := MembershipGrantor(sql)
-		require.True(t, ok)
-		require.Equal(t, name, got)
+		got, err := ParseMembershipStep(sql, "drop", "team", "reader", true)
+		require.NoError(t, err)
+		require.Equal(t, name, got.Grantor)
 	}
-	for _, sql := range []string{"REVOKE team FROM reader;", `REVOKE "a GRANTED BY b" FROM reader;`, `REVOKE team FROM "a GRANTED BY b";`} {
-		_, ok := MembershipGrantor(sql)
-		require.False(t, ok, sql)
-	}
+	got, err := ParseMembershipStep(`REVOKE "a GRANTED BY b" FROM "a GRANTED BY b";`, "drop", "a GRANTED BY b", "a GRANTED BY b", true)
+	require.NoError(t, err)
+	require.Empty(t, got.Grantor)
 }
 
 func TestNewOwner(t *testing.T) {
@@ -47,17 +46,47 @@ func TestNewOwner(t *testing.T) {
 	}
 }
 
-func TestMembershipAccess(t *testing.T) {
-	existingInherit, existingSet := MembershipAccess("GRANT team TO reader;", true, false)
-	require.True(t, existingInherit)
-	require.False(t, existingSet)
-	inherit, set := MembershipAccess(`GRANT "SET FALSE" TO reader; -- INHERIT TRUE`, false, true)
-	require.False(t, inherit)
-	require.True(t, set)
-	inherit, set = MembershipAccess("grant team to reader with inherit true, set false;", false, true)
-	require.True(t, inherit)
-	require.False(t, set)
-	inherit, set = MembershipAccess("GRANT team TO reader WITH INHERIT FALSE;", true, true)
-	require.False(t, inherit)
-	require.True(t, set)
+func TestParseMembershipStep(t *testing.T) {
+	for _, tc := range []struct {
+		sql, op string
+		pg16    bool
+		want    MembershipChange
+	}{
+		{"GRANT team TO reader;", "create", false, MembershipChange{}},
+		{"GRANT team TO reader WITH ADMIN OPTION;", "create", false, MembershipChange{Admin: new(true)}},
+		{"REVOKE ADMIN /*only*/ OPTION FOR TEAM FROM reader;", "alter", false, MembershipChange{Admin: new(false)}},
+		{"GRANT team TO reader WITH INHERIT FALSE;", "create", true, MembershipChange{Inherit: new(false)}},
+		{`GRANT team TO reader WITH ADMIN FALSE, INHERIT TRUE, SET FALSE GRANTED BY "Grant""or";`, "alter", true, MembershipChange{Admin: new(false), Inherit: new(true), Set: new(false), Grantor: `Grant"or`}},
+	} {
+		got, err := ParseMembershipStep(tc.sql, tc.op, "team", "reader", tc.pg16)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got)
+	}
+	got, err := ParseMembershipStep(`GRANT "SET FALSE" TO reader; -- INHERIT TRUE`, "create", "SET FALSE", "reader", true)
+	require.NoError(t, err)
+	require.Empty(t, got)
+	for _, tc := range []struct {
+		sql, op string
+		pg16    bool
+	}{
+		{"GRANT team TO reader WITH ADMIN TRUE;", "create", false},
+		{"GRANT team TO reader WITH SET TRUE;", "create", false},
+		{"GRANT team TO reader WITH SET TRUE;", "alter", true},
+		{"GRANT team TO reader WITH SET FALSE, SET TRUE;", "create", true},
+		{"GRANT team TO reader WITH INHERIT FALSE,;", "create", true},
+		{"GRANT team TO reader WITH INHERIT NO;", "create", true},
+		{"GRANT team TO reader WITH ADMIN TRUE GRANTED BY ;", "alter", true},
+		{"GRANT team TO reader WITH ADMIN TRUE GRANTED BY CURRENT_ROLE;", "alter", true},
+		{"GRANT team TO reader WITH ADMIN TRUE GRANTED BY 'owner';", "alter", true},
+		{"GRANT team TO reader; REVOKE team FROM reader;", "create", true},
+		{"GRANT team TO other;", "create", true},
+		{"GRANT other TO reader;", "create", true},
+		{"GRANT team TO reader;", "drop", true},
+		{"REVOKE team FROM reader;", "alter", true},
+		{"REVOKE ADMIN OPTION FOR team FROM reader;", "drop", false},
+		{"REVOKE team FROM reader CASCADE;", "drop", true},
+	} {
+		_, err := ParseMembershipStep(tc.sql, tc.op, "team", "reader", tc.pg16)
+		require.Error(t, err, tc.sql)
+	}
 }

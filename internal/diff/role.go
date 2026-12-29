@@ -74,38 +74,51 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 		pair := membership.Pair()
 		rows[pair] = append(rows[pair], membership)
 	}
-	var grants []Diff
+	options := config.MembershipOptions()
+	var grants, reductions []Diff
+	demotions := make(map[ir.RoleMembershipPair]bool)
 	for _, pair := range config.Memberships() {
 		if !current.Existing[pair.Member] && !config.Creates(pair.Member) {
 			return nil, nil, fmt.Errorf("role %s is named in a membership of [cluster] but does not exist on the target database and has no cluster.roles.%s section to create it", ir.QuoteIdentifier(pair.Member), pair.Member)
 		}
 		existing := rows[pair]
 		delete(rows, pair)
+		want, explicit := options[pair]
+		if !current.MultipleGrantors && (want.Inherit != nil || want.Set != nil) {
+			return nil, nil, fmt.Errorf("membership of %s in %s: INHERIT and SET require PostgreSQL 16 or later", ir.QuoteIdentifier(pair.Member), ir.QuoteIdentifier(pair.Role))
+		}
 		if len(existing) == 0 {
-			grants = append(grants, Diff{
-				Statements: []SQLStatement{{
-					SQL:                 fmt.Sprintf("GRANT %s TO %s;", ir.QuoteIdentifier(pair.Role), ir.QuoteIdentifier(pair.Member)),
-					CanRunInTransaction: true,
-				}},
-				Type:      DiffTypeRoleMembership,
-				Operation: DiffOperationCreate,
-				Path:      Path(pair.Role, pair.Member),
-				Source:    &ir.RoleMembership{Role: pair.Role, Member: pair.Member},
-			})
+			grants = append(grants, createMembership(pair, want, current.MultipleGrantors))
 			continue
 		}
-		usable := false
-		for _, row := range existing {
-			usable = usable || row.Usable()
+		if !explicit {
+			if !slices.ContainsFunc(existing, (*ir.RoleMembership).Usable) {
+				return nil, nil, unusableMembershipError(pair, existing)
+			}
+			continue
 		}
-		if !usable {
-			return nil, nil, unusableMembershipError(pair, existing)
+		change, increases, err := alterMembership(current, pair, existing, want)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(change.Statements) == 0 {
+			continue
+		}
+		if want.Admin != nil && !*want.Admin && slices.ContainsFunc(existing, func(m *ir.RoleMembership) bool { return m.Admin }) {
+			demotions[pair] = true
+		}
+		// Keep ADMIN until any grants that depend on it have been revoked,
+		// even if the same statement also enables SET or INHERIT.
+		if increases && !demotions[pair] {
+			grants = append(grants, change)
+		} else {
+			reductions = append(reductions, change)
 		}
 	}
 
 	first = append(first, creates...)
 	first = append(first, alters...)
-	revokes, err := revokeMemberships(current, rows)
+	revokes, err := revokeMemberships(current, rows, demotions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -115,6 +128,7 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 	if err != nil {
 		return nil, nil, err
 	}
+	last = slices.Concat(reductions, last)
 	if revokeFirst {
 		first = append(first, revokes...)
 	} else {
@@ -127,16 +141,20 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 // revokeMemberships removes each unlisted pair, in catalog order except
 // where a grant depends on another member's ADMIN option. Revoke those
 // grants first. Never CASCADE into a membership the user wants to keep.
-func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*ir.RoleMembership) ([]Diff, error) {
-	if len(extra) == 0 {
+func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*ir.RoleMembership, demotions map[ir.RoleMembershipPair]bool) ([]Diff, error) {
+	if len(extra) == 0 && len(demotions) == 0 {
 		return nil, nil
 	}
 	dependents := make(map[ir.RoleMembershipPair][]ir.RoleMembershipPair)
 	if current.MultipleGrantors {
 		for _, row := range current.Memberships {
 			grantor := ir.RoleMembershipPair{Role: row.Role, Member: row.Grantor}
+			if row.Grantor == current.BootstrapSuperuser {
+				continue
+			}
 			grants := extra[grantor]
-			if len(grants) == 0 || row.Grantor == current.BootstrapSuperuser || slices.ContainsFunc(grants, current.ProtectedAdmin) {
+			losesAdmin := demotions[grantor] || (len(grants) > 0 && !slices.ContainsFunc(grants, current.ProtectedAdmin))
+			if !losesAdmin {
 				continue
 			}
 			if extra[row.Pair()] == nil || current.ProtectedAdmin(row) {
@@ -272,6 +290,6 @@ func unusableMembershipError(pair ir.RoleMembershipPair, rows []*ir.RoleMembersh
 	}
 	role, member := ir.QuoteIdentifier(pair.Role), ir.QuoteIdentifier(pair.Member)
 	return fmt.Errorf("[cluster] declares %s a member of %s, and the target has that membership%s, but without INHERIT or SET, so %s cannot use the role. "+
-		"pgschema leaves the options of an existing membership alone. To make it usable, run: GRANT %s TO %s WITH INHERIT TRUE, SET TRUE;",
+		"A name alone leaves existing options unchanged. To make it usable, run: GRANT %s TO %s WITH INHERIT TRUE, SET TRUE;",
 		member, role, grantedBy, member, role, member)
 }

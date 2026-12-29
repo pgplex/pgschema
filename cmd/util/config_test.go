@@ -602,6 +602,63 @@ members = ["bob", "bob"]
 	}
 }
 
+func TestLoadConfig_ClusterMembershipOptions(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, `
+[cluster.roles."App.Team"]
+members = [
+  "reader",
+  { role = "Mixed.Login", admin = false, inherit = true, set = false },
+  { role = "writer", set = false },
+  { role = "reader" },
+  { role = "Mixed.Login", set = false, inherit = true, admin = false },
+  { role = "admin", admin = true, inherit = false, set = false },
+]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair := func(member string) ir.RoleMembershipPair {
+		return ir.RoleMembershipPair{Role: "App.Team", Member: member}
+	}
+	pairs := []ir.RoleMembershipPair{pair("Mixed.Login"), pair("admin"), pair("reader"), pair("writer")}
+	if got := config.Cluster.Memberships(); !reflect.DeepEqual(got, pairs) {
+		t.Errorf("Memberships() = %+v, want %+v", got, pairs)
+	}
+	yes, no := true, false
+	options := map[ir.RoleMembershipPair]ir.MembershipConfig{
+		pair("Mixed.Login"): {Role: "Mixed.Login", Admin: &no, Inherit: &yes, Set: &no},
+		pair("admin"):       {Role: "admin", Admin: &yes, Inherit: &no, Set: &no},
+		pair("writer"):      {Role: "writer", Set: &no},
+	}
+	if got := config.Cluster.MembershipOptions(); !reflect.DeepEqual(got, options) {
+		t.Errorf("MembershipOptions() = %+v, want %+v", got, options)
+	}
+}
+
+func TestLoadConfig_ClusterInvalidMembershipOptions(t *testing.T) {
+	for _, tt := range []struct{ members, want string }{
+		{`[1]`, "role name or a table"},
+		{`[{ admin = true }]`, "string role"},
+		{`[{ role = false }]`, "string role"},
+		{`[{ role = " " }]`, "empty role name"},
+		{`[{ role = "bob", set = "false" }]`, "must be a boolean"},
+		{`[{ role = "bob", adimn = true }]`, `unknown key "adimn"`},
+		{`[{ role = "app", inherit = false }]`, "names the role itself"},
+		{`[{ role = "old", inherit = false }]`, "cluster.roles.old declares absent"},
+		{`[{ role = "pg_database_owner", admin = true }]`, "membership is implicit"},
+		{`["bob", { role = "bob", admin = false }]`, "conflicting membership options"},
+		{`[{ role = "bob", inherit = true }, { role = "bob", inherit = false }]`, "conflicting membership options"},
+		{`[{ role = "bob", admin = false }, { role = "bob", set = false }]`, "conflicting membership options"},
+	} {
+		t.Run(tt.members, func(t *testing.T) {
+			_, err := LoadConfig(writeConfig(t, "[cluster.roles.old]\nstate = 'absent'\n[cluster.roles.app]\nmembers = "+tt.members))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("LoadConfig() error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadConfig_ClusterInvalid(t *testing.T) {
 	tests := []struct {
 		name    string

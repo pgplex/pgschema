@@ -1,5 +1,7 @@
 package postgres
 
+import "fmt"
+
 // RoleOptionKeywords reads a CREATE or ALTER ROLE step. A saved plan may
 // have been reformatted. Match its metadata after PostgreSQL identifier
 // folding and keep quoted names, comments and literals out of the options.
@@ -20,43 +22,117 @@ func RoleOptionKeywords(sql, operation, name string) (map[string]bool, bool) {
 	return options, true
 }
 
-// MembershipGrantor reads the explicit GRANTED BY clause of a membership
-// grant or revoke, even when an identifier itself contains those words.
-func MembershipGrantor(sql string) (string, bool) {
-	return roleAfter(sql, "granted", "by")
-}
-
 // NewOwner reads the target of an ownership step, including saved plans
 // with changed capitalization or comments between the keywords.
 func NewOwner(sql string) (string, bool) {
-	return roleAfter(sql, "owner", "to")
-}
-
-func roleAfter(sql, first, second string) (string, bool) {
 	tokens := tokenize(maskNonCode(sql))
 	for i := 0; i+2 < len(tokens); i++ {
-		if tokens[i].isKeyword(first) && tokens[i+1].isKeyword(second) {
+		if tokens[i].isKeyword("owner") && tokens[i+1].isKeyword("to") {
 			return tokens[i+2].text, true
 		}
 	}
 	return "", false
 }
 
-// MembershipAccess applies options from an edited saved grant to the
-// existing membership, or to PostgreSQL's defaults for a new membership.
-func MembershipAccess(sql string, inherit, set bool) (bool, bool) {
-	tokens := tokenize(maskNonCode(sql))
-	for i := 0; i+1 < len(tokens); i++ {
-		value := tokens[i+1]
-		if !value.isKeyword("true") && !value.isKeyword("false") {
-			continue
+// MembershipChange describes one saved membership statement. A nil option
+// keeps an existing grant's value or uses PostgreSQL's default for a new row.
+type MembershipChange struct {
+	Grantor             string
+	Admin, Inherit, Set *bool
+}
+
+// ParseMembershipStep accepts the single-pair forms emitted by the planner.
+// An option-only REVOKE leaves the membership itself in place.
+func ParseMembershipStep(sql, operation, role, member string, pg16 bool) (MembershipChange, error) {
+	var change MembershipChange
+	tokens, err := roleStatementTokens(sql, "membership statement")
+	if err != nil {
+		return change, err
+	}
+	invalid := fmt.Errorf("membership statement does not match the plan step")
+	grant := tokens.take("grant")
+	direction := "to"
+	if !grant {
+		if !tokens.take("revoke") {
+			return change, invalid
 		}
-		switch {
-		case tokens[i].isKeyword("set"):
-			set = value.isKeyword("true")
-		case tokens[i].isKeyword("inherit"):
-			inherit = value.isKeyword("true")
+		direction = "from"
+		if !pg16 && tokens.take("admin", "option", "for") {
+			change.Admin = new(false)
 		}
 	}
-	return inherit, set
+	takeRole := func() string {
+		if len(tokens) == 0 {
+			return ""
+		}
+		token := tokens[0]
+		tokens = tokens[1:]
+		if !token.quoted && (!isIdentStart(token.text[0]) || pseudoRoles[token.text] || reservedRoleWord(token.text)) {
+			return ""
+		}
+		return token.text
+	}
+	if role == "" || member == "" || takeRole() != role || !tokens.take(direction) || takeRole() != member {
+		return change, invalid
+	}
+	if grant && tokens.take("with") {
+		for {
+			if len(tokens) < 2 {
+				return change, invalid
+			}
+			key, value := tokens[0], tokens[1]
+			tokens = tokens[2:]
+			adminOption := key.isKeyword("admin") && value.isKeyword("option")
+			if !pg16 && !adminOption {
+				return change, fmt.Errorf("PostgreSQL 15 only supports WITH ADMIN OPTION")
+			}
+			enabled := adminOption || value.isKeyword("true")
+			if !enabled && !value.isKeyword("false") {
+				return change, invalid
+			}
+			switch {
+			case key.isKeyword("admin") && change.Admin == nil:
+				change.Admin = &enabled
+			case key.isKeyword("inherit") && change.Inherit == nil:
+				change.Inherit = &enabled
+			case key.isKeyword("set") && change.Set == nil:
+				change.Set = &enabled
+			default:
+				return change, invalid
+			}
+			if !tokens.take(",") {
+				break
+			}
+		}
+	}
+	if pg16 && tokens.take("granted", "by") {
+		change.Grantor = takeRole()
+		if change.Grantor == "" {
+			return change, invalid
+		}
+	}
+	tokens.take(";")
+	if len(tokens) != 0 {
+		return change, invalid
+	}
+	switch operation {
+	case "create":
+		if !grant {
+			return change, invalid
+		}
+	case "drop":
+		if grant || change.Admin != nil {
+			return change, invalid
+		}
+	case "alter":
+		if change.Admin == nil && change.Inherit == nil && change.Set == nil {
+			return change, invalid
+		}
+		if pg16 && change.Grantor == "" {
+			return change, fmt.Errorf("changing membership options requires GRANTED BY on PostgreSQL 16 and later")
+		}
+	default:
+		return change, invalid
+	}
+	return change, nil
 }
