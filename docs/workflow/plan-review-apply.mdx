@@ -37,7 +37,7 @@ cat plan.txt
 
 ### Step 3: Apply the Changes
 
-Once the plan is approved, apply the changes:
+Once the plan is approved, apply it from the same project directory with the same `pgschema.toml` used for planning. This lets `apply` check the same set of managed objects for drift.
 
 ```bash
 # Apply with interactive confirmation
@@ -92,4 +92,4 @@ pgschema apply --host prod.db.com --db myapp --user postgres --plan new-plan.jso
 
 ## Online DDL
 
-`pgschema` automatically generates migration plans that use online DDL strategies to minimize downtime. When possible, operations like index creation, constraint addition, and schema modifications are executed using PostgreSQL's concurrent and non-blocking features. For detailed information about online DDL patterns and strategies, see the [Online DDL documentation](online-ddl.mdx).
+`pgschema` automatically generates migration plans that use online DDL strategies to minimize downtime. When possible, operations like index creation, constraint addition, and schema modifications are executed using PostgreSQL's concurrent and non-blocking features. For detailed information about online DDL patterns and strategies, see the [Online DDL documentation](/workflow/online-ddl).

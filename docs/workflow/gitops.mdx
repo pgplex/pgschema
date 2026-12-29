@@ -36,7 +36,11 @@ Run the plan and deployment workflows when either `schema/**` or `pgschema.toml`
   </Step>
 </Steps>
 
-To require review for drops, role changes, or ownership transfers, run the [CI/CD check](/cli/plan#cicd-integration) on the generated `plan.json` before uploading it. Keep the approved artifact protected from edits through deployment.
+For manual approval, publish `plan.json` and require approval before the deployment job runs. Review the artifact for the commit being deployed and protect it from edits. In GitHub Actions and Azure Pipelines, configure approval on the `production` environment. The GitLab example uses a manual job.
+
+Use the [blocking CI check](/cli/plan#cicd-integration) only for changes you want to prohibit. It fails the job on a match, so an approval cannot resume it.
+
+Run `plan` and `apply --plan` with the same `pgschema.toml`. The apply job uses the configuration to determine which objects to include when checking the source fingerprint.
 
 ## GitHub Actions
 
@@ -186,7 +190,7 @@ To require review for drops, role changes, or ownership transfers, run the [CI/C
           - name: Upload plan artifact
             uses: actions/upload-artifact@v4
             with:
-              name: pgschema-plan-${{ github.event.pull_request.number }}
+              name: pgschema-plan-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
               path: plan.json
               retention-days: 30
     ```
@@ -226,7 +230,7 @@ To require review for drops, role changes, or ownership transfers, run the [CI/C
             with:
               workflow: pgschema-plan.yml
               pr: ${{ github.event.pull_request.number }}
-              name: pgschema-plan-${{ github.event.pull_request.number }}
+              name: pgschema-plan-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
               path: .
           
           - name: Validate plan exists
@@ -456,6 +460,7 @@ stages:
           runOnce:
             deploy:
               steps:
+                - checkout: self
                 - task: GoTool@0
                   inputs:
                     version: '1.26'
@@ -483,6 +488,7 @@ stages:
                       --user $(DB_USER) \
                       --plan $(Pipeline.Workspace)/migration-plan/plan.json \
                       --auto-approve
+                  workingDirectory: $(Build.SourcesDirectory)
                   displayName: 'Apply migration'
                 
                 - script: echo "✅ Schema migration applied successfully"
