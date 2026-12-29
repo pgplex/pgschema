@@ -90,6 +90,34 @@ func TestExtractReferencedRoles(t *testing.T) {
 			want: []string{"app_user", "reader", "auditor"},
 		},
 		{
+			name: "quoted semicolons and role keywords",
+			sql:  `GRANT SELECT ON "t;1" TO "ops;west", CURRENT_USER, "current_user", "session_user", "current_role", "public";`,
+			want: []string{"ops;west", "current_user", "session_user", "current_role"},
+		},
+		{
+			name: "default privilege options in either order with comments",
+			sql:  `ALTER DEFAULT PRIVILEGES IN SCHEMA public FOR /* owner */ USER "ops;west" GRANT SELECT ON TABLES TO reader;`,
+			want: []string{"ops;west", "reader"},
+		},
+		{
+			name: "revoke as a grantor before the schema list",
+			sql:  `ALTER DEFAULT PRIVILEGES FOR ROLE owner_role, revoke IN SCHEMA public GRANT SELECT ON TABLES TO reader;`,
+			want: []string{"owner_role", "revoke", "reader"},
+		},
+		{
+			name: "revoke as a schema before the grantor list",
+			sql:  `ALTER DEFAULT PRIVILEGES IN SCHEMA revoke, app FOR USER owner_role REVOKE SELECT ON TABLES FROM reader;`,
+			want: []string{"owner_role", "reader"},
+		},
+		{
+			name: "a renamed policy does not name a role",
+			sql:  `ALTER POLICY p ON t RENAME TO new_name;`,
+		},
+		{
+			name: "policy as a column name",
+			sql:  `ALTER TABLE users RENAME COLUMN policy TO rules;`,
+		},
+		{
 			name: "no roles",
 			sql:  `CREATE TABLE grants (id int, policy text, to_date date);`,
 			want: nil,

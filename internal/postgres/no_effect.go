@@ -15,8 +15,8 @@ const (
 	// NoEffectGlobalDefaultPrivileges is ALTER DEFAULT PRIVILEGES without
 	// IN SCHEMA: a database-wide default ACL, not schema-level state (issue #603).
 	NoEffectGlobalDefaultPrivileges NoEffectKind = "global_default_privileges"
-	// NoEffectRole is CREATE, ALTER or DROP of a ROLE, USER or GROUP, and a
-	// GRANT or REVOKE of role membership. Roles are cluster-wide: they are
+	// NoEffectRole includes role DDL, memberships, role metadata and
+	// DROP/REASSIGN OWNED. Roles are cluster-wide: they are
 	// declared under [cluster] in pgschema.toml and compared with the target's
 	// catalogs, never read from the plan database (issue #627).
 	NoEffectRole NoEffectKind = "role"
@@ -57,7 +57,7 @@ var namedOwnerAlterKinds = map[string]bool{"schema": true, "database": true}
 var roleKinds = map[string]bool{"role": true, "user": true, "group": true}
 
 // isRoleStatement reports whether the statement creates, alters or drops a
-// role, or grants or revokes membership in one.
+// role, changes its metadata or membership, or acts on everything it owns.
 //
 // A membership GRANT or REVOKE is told from one on an object by having no ON:
 // every object form names its object after ON, and a role cannot be called
@@ -67,6 +67,19 @@ func isRoleStatement(tokens []sqlToken) bool {
 		return false
 	}
 	switch {
+	case tokens[0].isKeyword("drop") && tokens[1].isKeyword("owned"),
+		tokens[0].isKeyword("reassign") && tokens[1].isKeyword("owned"):
+		return tokens[2].isKeyword("by")
+	case tokens[0].isKeyword("comment"):
+		return tokens[1].isKeyword("on") && tokens[2].isKeyword("role")
+	case tokens[0].isKeyword("security") && tokens[1].isKeyword("label"):
+		// FOR provider is optional, and a string provider is masked.
+		for i := 2; i+1 < len(tokens); i++ {
+			if tokens[i].isKeyword("on") {
+				return tokens[i+1].isKeyword("role")
+			}
+		}
+		return false
 	case tokens[0].isKeyword("create"), tokens[0].isKeyword("alter"), tokens[0].isKeyword("drop"):
 		return roleKinds[tokens[1].text] && !tokens[1].quoted &&
 			!isUserMapping(tokens[1:])

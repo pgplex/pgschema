@@ -129,9 +129,10 @@ PostgreSQL refuses to drop a role that still owns objects or holds privileges, i
 
 ## Protected Roles
 
-- A name starting with `pg_` cannot have a section. Those names are reserved by PostgreSQL.
+- PostgreSQL reserves the names `public`, `none` and names starting with `pg_`. They cannot have a section.
+- Memberships cannot form a cycle or name `pg_database_owner`. PostgreSQL sets that membership from the database owner.
 - The superuser the cluster was initialized with (usually `postgres`) cannot have a section.
-- The role that runs `pgschema` may be declared, and may be granted a membership, but a plan that would alter or drop it is refused. Connect as another role for that change. The check runs at `plan` and again at `apply`, since a saved plan can be applied by a different role.
+- The role that runs `pgschema` may be declared, and may be granted a membership, but a plan that would alter or drop it is refused. When `SET ROLE` is in effect, this protects both the login role and the effective role. Connect as another role for that change. The check runs at `plan` and again at `apply`, since a saved plan can be applied by a different role.
 
 ## Requirements
 
@@ -158,8 +159,12 @@ Roles stay out of schema files. `plan` and `apply` print a warning for each of t
 
 - `CREATE`, `ALTER` and `DROP` of a `ROLE`, `USER` or `GROUP`
 - `GRANT role TO member` and `REVOKE role FROM member`
+- `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE`
+- `DROP OWNED` and `REASSIGN OWNED`, which can affect objects outside the managed schema
 
 Grants on objects (`GRANT SELECT ON ... TO`) are managed as before, and `CREATE USER MAPPING` is not a role statement.
+
+PostgreSQL allows a role named `"PUBLIC"` in uppercase. Avoid that name. Inspection rejects policies and object, column and default privilege grants to that role because they could otherwise grant access to everyone. The unquoted keyword `PUBLIC` still works as usual.
 
 ## Several Schemas
 
@@ -167,7 +172,7 @@ Roles belong to the cluster, but `pgschema` runs per schema. When several runs t
 
 ## Concurrent Change Detection
 
-With a `[cluster]` table, the attributes of the managed roles and the declared memberships are part of the [schema fingerprint](/cli/apply#schema-fingerprint-validation). If one changes between `plan` and `apply`, `apply` stops and asks for a new plan.
+With a `[cluster]` table, the attributes of the managed roles and the declared memberships are part of the [schema fingerprint](/cli/apply#schema-fingerprint-validation). If one changes between `plan` and `apply`, `apply` stops and asks for a new plan. This also happens if an external role named in a membership disappears before the grant.
 
 When you apply a saved plan with `--plan`, use the same `pgschema.toml` the plan was generated with.
 

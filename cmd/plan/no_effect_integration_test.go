@@ -142,3 +142,54 @@ func TestPlan_ExternalPlanDatabaseKeepsOwners(t *testing.T) {
 	require.Contains(t, out, "Warning: statement has no effect: ALTER SCHEMA public OWNER TO "+role)
 	require.Contains(t, out, "Warning: statement has no effect: ALTER SCHEMA attribute OWNER TO "+role)
 }
+
+// A plan database can share every role with the target. Neither retiring a
+// role in SQL nor setting defaults should change real objects there.
+func TestPlan_ExternalRoleAndDefaultPrivileges(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedTarget.NewDatabase(t)
+	target.Exec(t, "CREATE ROLE plan_legacy; CREATE ROLE plan_receiver; CREATE ROLE plan_reader")
+	planDB.Exec(t, `
+		CREATE TABLE public.keep_me (id integer);
+		ALTER TABLE public.keep_me OWNER TO plan_legacy;
+		CREATE TABLE public.keep_too (id integer);
+		ALTER TABLE public.keep_too OWNER TO plan_receiver;
+		COMMENT ON ROLE plan_legacy IS 'original';
+	`)
+	config := externalConfig(target, planDB, writeSchemaFile(t, `
+		DROP OWNED BY plan_receiver;
+		REASSIGN OWNED BY plan_legacy TO plan_receiver;
+		COMMENT ON ROLE plan_legacy IS 'changed';
+		ALTER DEFAULT PRIVILEGES IN /* target */ SCHEMA public
+			FOR ROLE plan_legacy GRANT SELECT ON TABLES TO plan_reader;
+	`))
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+	require.Equal(t, 1, planDB.Count(t, "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'keep_too'"))
+	require.Equal(t, 1, planDB.Count(t, "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'keep_me' AND tableowner = 'plan_legacy'"))
+	require.Equal(t, 1, target.Count(t, "SELECT count(*) FROM pg_roles WHERE rolname = 'plan_legacy' AND shobj_description(oid, 'pg_authid') = 'original'"))
+	require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 'public'::regnamespace"))
+	require.True(t, p.HasAnyChanges(), "the schema-scoped default privilege must be planned")
+}
+
+func TestPlan_ExternalDefaultPrivilegesOutsideSchema(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedPlanDB.NewDatabase(t)
+	// Both roles already exist, so PostgreSQL would execute the GRANT if
+	// the scanner mistook the grantor's name for a REVOKE action.
+	target.Exec(t, "CREATE ROLE revoke; CREATE ROLE outside_reader")
+	planDB.Exec(t, "CREATE SCHEMA other; CREATE ROLE revoke; CREATE ROLE outside_reader")
+	for _, statement := range []string{
+		"ALTER DEFAULT PRIVILEGES IN SCHEMA public, other GRANT SELECT ON TABLES TO PUBLIC;",
+		"ALTER DEFAULT PRIVILEGES FOR ROLE revoke IN SCHEMA other GRANT SELECT ON TABLES TO outside_reader;",
+	} {
+		config := externalConfig(target, planDB, writeSchemaFile(t, statement))
+		provider, err := CreateDesiredStateProvider(config)
+		require.NoError(t, err)
+		_, err = GeneratePlan(config, provider)
+		require.NoError(t, provider.Stop())
+		require.Zero(t, planDB.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 'other'::regnamespace"), statement)
+		require.ErrorContains(t, err, "outside the managed schema", statement)
+	}
+}

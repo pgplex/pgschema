@@ -3,6 +3,7 @@ package ir
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -151,6 +152,9 @@ func (cluster *ClusterConfig) Validate() error {
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("cluster.roles has a section with an empty role name")
 		}
+		if name == "public" || name == "none" {
+			return fmt.Errorf("%s: role name %q is reserved by PostgreSQL", section, name)
+		}
 		if strings.HasPrefix(name, reservedRolePrefix) {
 			return fmt.Errorf("%s: role names starting with %q belong to PostgreSQL and cannot be managed", section, reservedRolePrefix)
 		}
@@ -163,20 +167,53 @@ func (cluster *ClusterConfig) Validate() error {
 		default:
 			return fmt.Errorf("%s: state is %q, want %q or %q", section, role.State, RoleStatePresent, RoleStateAbsent)
 		}
-		if role.ConnectionLimit != nil && *role.ConnectionLimit < -1 {
-			return fmt.Errorf("%s: connection_limit is %d, want -1 (no limit) or more", section, *role.ConnectionLimit)
+		if role.ConnectionLimit != nil && (*role.ConnectionLimit < -1 || *role.ConnectionLimit > math.MaxInt32) {
+			return fmt.Errorf("%s: connection_limit is %d, want -1 (no limit) or 0 to %d", section, *role.ConnectionLimit, math.MaxInt32)
 		}
 		for key, list := range map[string][]string{"members": role.Members, "member_of": role.MemberOf} {
 			for _, other := range list {
 				switch {
 				case strings.TrimSpace(other) == "":
 					return fmt.Errorf("%s: %s has an empty role name", section, key)
+				case other == "pg_database_owner":
+					return fmt.Errorf("%s: %s names pg_database_owner, whose membership is implicit", section, key)
 				case other == name:
 					return fmt.Errorf("%s: %s names the role itself", section, key)
 				case cluster.Retires(other):
 					return fmt.Errorf("%s: %s names %s, which cluster.roles.%s declares absent", section, key, other, other)
 				}
 			}
+		}
+	}
+	return validateMemberships(cluster.Memberships())
+}
+
+// PostgreSQL rejects even indirect membership in oneself. Check the declared
+// graph in a stable order, including links declared from opposite sides.
+func validateMemberships(pairs []RoleMembershipPair) error {
+	members := make(map[string][]string)
+	for _, pair := range pairs {
+		members[pair.Role] = append(members[pair.Role], pair.Member)
+	}
+	visiting := make(map[string]bool)
+	var visit func(string) error
+	visit = func(role string) error {
+		visiting[role] = true
+		for _, member := range members[role] {
+			if visiting[member] {
+				return fmt.Errorf("membership cycle: %s cannot be a member of %s because %s is already a member of %s", QuoteIdentifier(member), QuoteIdentifier(role), QuoteIdentifier(role), QuoteIdentifier(member))
+			}
+			if err := visit(member); err != nil {
+				return err
+			}
+		}
+		delete(visiting, role)
+		delete(members, role) // already checked every path from this role
+		return nil
+	}
+	for _, pair := range pairs {
+		if err := visit(pair.Role); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -190,16 +227,21 @@ type Cluster struct {
 	Roles map[string]*Role `json:"roles,omitempty"`
 	// Memberships holds the target's rows for the declared memberships.
 	Memberships []*RoleMembership `json:"memberships,omitempty"`
+	// A plan requires all external roles in a membership to exist. If one
+	// disappears before apply, even a membership yet to be granted must
+	// change the fingerprint. Valid plans keep their original fingerprint.
+	MissingExternalRoles []string `json:"missing_external_roles,omitempty"`
 
-	// Existing is every role the config names that the target has. CurrentUser
-	// is the connected role and BootstrapSuperuser the role the cluster was
-	// initialized with. MaxNameLength is the longest name the target keeps, in
-	// bytes. None is fingerprinted: a plan may be applied by
-	// another role than the one that made it.
-	Existing           map[string]bool `json:"-"`
-	CurrentUser        string          `json:"-"`
-	BootstrapSuperuser string          `json:"-"`
-	MaxNameLength      int             `json:"-"`
+	// Existing is every role the config names that the target has.
+	Existing map[string]bool `json:"-"`
+	// SET ROLE can make CurrentUser differ from SessionUser. Neither is
+	// fingerprinted because another role may apply the plan.
+	CurrentUser string `json:"-"`
+	SessionUser string `json:"-"`
+	// BootstrapSuperuser is the role the cluster was initialized with.
+	BootstrapSuperuser string `json:"-"`
+	// MaxNameLength is the longest name the target keeps, in bytes.
+	MaxNameLength int `json:"-"`
 }
 
 // Role is a role's attributes. There is no password: rolpassword is never read.
@@ -256,9 +298,9 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 	cluster := &Cluster{Roles: make(map[string]*Role), Existing: make(map[string]bool)}
 
 	if err := i.db.QueryRowContext(ctx, `
-		SELECT current_user, COALESCE((SELECT rolname FROM pg_catalog.pg_roles WHERE oid = 10), ''),
+		SELECT current_user, session_user, COALESCE((SELECT rolname FROM pg_catalog.pg_roles WHERE oid = 10), ''),
 		       current_setting('max_identifier_length')::int`,
-	).Scan(&cluster.CurrentUser, &cluster.BootstrapSuperuser, &cluster.MaxNameLength); err != nil {
+	).Scan(&cluster.CurrentUser, &cluster.SessionUser, &cluster.BootstrapSuperuser, &cluster.MaxNameLength); err != nil {
 		return fmt.Errorf("failed to read the connected role: %w", err)
 	}
 
@@ -285,6 +327,11 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 	}
 	if err := roles.Err(); err != nil {
 		return fmt.Errorf("failed to read roles: %w", err)
+	}
+	for _, name := range referenced {
+		if _, managed := config.Roles[name]; !managed && !cluster.Existing[name] {
+			cluster.MissingExternalRoles = append(cluster.MissingExternalRoles, name)
+		}
 	}
 
 	declared := make(map[RoleMembershipPair]bool)

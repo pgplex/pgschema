@@ -791,6 +791,8 @@ func blankStringsAndComments(text string) string {
 	return string(out)
 }
 
+var schemaKeyword = regexp.MustCompile(`(?i)\bschema\b`)
+
 // replaceSchemaInDefaultPrivileges replaces schema names in ALTER DEFAULT PRIVILEGES statements.
 // This is needed because stripSchemaQualifications only handles "schema.object" patterns,
 // not "IN SCHEMA <schema>" clauses used by ALTER DEFAULT PRIVILEGES.
@@ -813,32 +815,42 @@ func replaceSchemaInDefaultPrivileges(sql string, targetSchema, tempSchema strin
 		return sql
 	}
 
-	escapedTarget := regexp.QuoteMeta(targetSchema)
-
-	// Pattern: IN SCHEMA <schema> (case insensitive for SQL keywords)
-	// Handle both quoted and unquoted schema names
-	// Pattern 1: IN SCHEMA "schema" (quoted)
-	pattern1 := fmt.Sprintf(`(?i)(IN\s+SCHEMA\s+)"%s"`, escapedTarget)
-	re1 := regexp.MustCompile(pattern1)
-
-	// Pattern 2: IN SCHEMA schema (unquoted)
-	// Use word boundary to avoid partial matches
-	pattern2 := fmt.Sprintf(`(?i)(IN\s+SCHEMA\s+)%s\b`, escapedTarget)
-	re2 := regexp.MustCompile(pattern2)
-
-	rewrite := func(text string) string {
-		text = re1.ReplaceAllString(text, fmt.Sprintf(`${1}"%s"`, tempSchema))
-		return re2.ReplaceAllString(text, fmt.Sprintf(`${1}"%s"`, tempSchema))
-	}
-
+	// Keep the historical rewrite of dollar-quoted bodies. For SQL outside
+	// them, scan identifiers so that comments can separate the keywords and
+	// quotes, punctuation and case in a schema name are significant.
+	escaped := regexp.QuoteMeta(targetSchema)
+	bodyPattern := regexp.MustCompile(`(?i)(IN\s+SCHEMA\s+)(?:"` + escaped + `"|` + escaped + `\b)`)
+	quoted := quoteIdent(tempSchema)
 	var result strings.Builder
 	result.Grow(len(sql))
 	for _, seg := range splitDollarQuotedSegments(sql) {
 		if seg.quoted {
-			result.WriteString(rewrite(seg.text))
-		} else {
-			result.WriteString(mapCodePreservingStrings(seg.text, rewrite))
+			result.WriteString(bodyPattern.ReplaceAllString(seg.text, "${1}"+quoted))
+			continue
 		}
+		if !schemaKeyword.MatchString(seg.text) {
+			result.WriteString(seg.text)
+			continue
+		}
+		tokens := tokenize(maskNonCode(seg.text))
+		last := 0
+		for i := 0; i+2 < len(tokens); i++ {
+			if !tokens[i].isKeyword("in") || !tokens[i+1].isKeyword("schema") {
+				continue
+			}
+			for i += 2; i < len(tokens); i += 2 {
+				name := tokens[i]
+				if name.text == targetSchema {
+					result.WriteString(seg.text[last:name.pos])
+					result.WriteString(quoted)
+					last = name.end
+				}
+				if i+1 == len(tokens) || !tokens[i+1].isKeyword(",") {
+					break
+				}
+			}
+		}
+		result.WriteString(seg.text[last:])
 	}
 	return result.String()
 }

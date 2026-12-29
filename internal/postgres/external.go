@@ -270,11 +270,19 @@ func (ed *ExternalDatabase) ApplySchema(ctx context.Context, schema string, sql 
 	// Stop; a pre-existing role is never touched. ALTER DEFAULT PRIVILEGES FOR
 	// ROLE additionally requires the plan user to be a member of the grantor
 	// (issue #553), which we can only arrange for roles we created.
+	refs := scanRoleReferences(schemaAgnosticSQL)
+	// An IN SCHEMA list can include real schemas of the plan database.
+	// Dropping the temporary schema would leave those ACLs behind.
+	for _, name := range refs.defaultSchemas {
+		if name != ed.tempSchema {
+			return fmt.Errorf("ALTER DEFAULT PRIVILEGES names schema %q outside the managed schema %q", name, schema)
+		}
+	}
 	adpGrantors := make(map[string]bool)
-	for _, role := range ExtractDefaultPrivilegeRoles(schemaAgnosticSQL) {
+	for _, role := range refs.grantors {
 		adpGrantors[role] = true
 	}
-	for _, role := range ExtractReferencedRoles(schemaAgnosticSQL) {
+	for _, role := range refs.roles {
 		created, err := createRoleIfMissing(ctx, conn, role)
 		if err != nil {
 			return err

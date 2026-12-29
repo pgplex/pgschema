@@ -42,7 +42,7 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			if !exists {
 				continue
 			}
-			if name == current.CurrentUser {
+			if name == current.CurrentUser || name == current.SessionUser {
 				return nil, nil, connectedRoleError("drop", name)
 			}
 			last = append(last, roleStep(DiffOperationDrop, existing, fmt.Sprintf("DROP ROLE %s;", ir.QuoteIdentifier(name))))
@@ -57,7 +57,7 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			if len(options) == 0 {
 				continue
 			}
-			if name == current.CurrentUser {
+			if name == current.CurrentUser || name == current.SessionUser {
 				return nil, nil, connectedRoleError("alter", name)
 			}
 			alters = append(alters, roleStep(DiffOperationAlter, existing,
