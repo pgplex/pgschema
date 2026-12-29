@@ -130,6 +130,8 @@ PGAPPNAME=pgschema
 
 - `postgres.go` - Shared test utilities for setting up embedded PostgreSQL
 - `shared_postgres.go` - One server per test package (`SharedPostgres`) and a database per test (`NewDatabase`)
+- `flags.go` - `ResetFlags` gives a command's flags their defaults back between runs
+- `session_settings.go` - A schema and settings (`SessionSettingsSchema`, `SessionSettings`, `Database.SetDefault`) to check that inspection does not depend on the session
 - `skip_list.go` - PostgreSQL version-specific test skip lists
 
 ### Key Architecture Patterns
