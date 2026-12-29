@@ -330,6 +330,12 @@ func TestDiffTableData_IdentityAndSelection(t *testing.T) {
 	same, err := diffRows(old, table("1"), dataTypes{}, "public")
 	require.NoError(t, err)
 	require.Nil(t, same)
+	// An integer reads the same under every integer type.
+	retyped := table("1")
+	retyped.Columns[1].DataType = "bigint"
+	same, err = diffRows(old, retyped, dataTypes{}, "public")
+	require.NoError(t, err)
+	require.Nil(t, same)
 
 	for _, state := range []struct{ managed, external bool }{{false, false}, {true, true}} {
 		desired.DataManaged, desired.IsExternal = state.managed, state.external
@@ -358,6 +364,219 @@ func TestDiffTableData_CompositeChanges(t *testing.T) {
 	types.new["public.pair"] = compositeType("pair", "a", "text", "c", "text", "b", "text")
 	_, err = diff()
 	require.ErrorContains(t, err, "attributes are (a, c, b) in the schema files and (a, b, c) in the database")
+}
+
+// changedColumns returns the columns that the one row of the table is updated
+// in, by name.
+func changedColumns(t *testing.T, before, after *ir.Table, types dataTypes) []string {
+	t.Helper()
+	d, err := diffRows(before, after, types, "public")
+	require.NoError(t, err)
+	if d == nil {
+		return nil
+	}
+	require.Len(t, d.Updates, 1)
+	var names []string
+	for _, i := range d.Updates[0].changes {
+		names = append(names, after.DataColumns()[i].Name)
+	}
+	return names
+}
+
+// A column that the plan adds is written for a row that wants NULL unless the
+// row is known to get NULL there.
+func TestDiffTableData_AddedColumnWantsNull(t *testing.T) {
+	types := dataTypes{new: typesByName(
+		&ir.Type{Schema: "public", Name: "region", Kind: ir.TypeKindDomain, BaseType: "text", Default: "'Unknown'::text"},
+		&ir.Type{Schema: "public", Name: "plain", Kind: ir.TypeKindDomain, BaseType: "text"},
+	)}
+	written := []string{"region"}
+	for name, tc := range map[string]struct {
+		dataType string
+		change   func(table *ir.Table)
+		want     []string
+	}{
+		"no default":                 {dataType: "text"},
+		"default of the column":      {"text", func(table *ir.Table) { table.Columns[1].DefaultValue = new("'Unknown'::text") }, written},
+		"default of the domain":      {dataType: "public.region", want: written},
+		"domain without a default":   {dataType: "public.plain"},
+		"array of the domain":        {dataType: "public.region[]"},
+		"type of another schema":     {dataType: "other.region", want: written},
+		"quoted names, other schema": {dataType: `"Other Schema"."region.name"`, want: written},
+		// It is one that an extension owns, and is taken to have no default.
+		"type that is not in the IR": {dataType: `public."region.name"`},
+		// The rows get the default of the parent, which the child may drop.
+		"INHERITS child": {"text", func(table *ir.Table) { table.Inherits = []ir.TableRef{{Schema: "public", Name: "place"}} }, written},
+	} {
+		t.Run(name, func(t *testing.T) {
+			columns := textColumns("code", "region")
+			columns[1].DataType = tc.dataType
+			after := dataTestTable("country", columns, []string{"code"}, []string{"US", "\x00"})
+			if tc.change != nil {
+				tc.change(after)
+			}
+			before := dataTestTable("country", textColumns("code"), []string{"code"}, []string{"US"})
+			require.Equal(t, tc.want, changedColumns(t, before, after, types))
+		})
+	}
+
+	// A column that was generated is not new, and its values were not read:
+	// after DROP EXPRESSION the rows keep them.
+	before := dataTestTable("country", textColumns("code"), []string{"code"}, []string{"US"})
+	before.Columns = append(before.Columns, &ir.Column{Name: "region", DataType: "text", IsNullable: true, IsGenerated: true, Position: 2})
+	after := dataTestTable("country", textColumns("code", "region"), []string{"code"}, []string{"US", "\x00"})
+	require.Equal(t, written, changedColumns(t, before, after, dataTypes{}))
+}
+
+// The modifier is part of the type of a column: under another one the rows may
+// read differently. A key column is never written, and only gets longer.
+func TestDiffTableData_TypeModifiers(t *testing.T) {
+	table := func(length, precision int) *ir.Table {
+		columns := textColumns("code", "ratio")
+		columns[0].DataType, columns[0].MaxLength = "varchar", &length
+		columns[1].DataType, columns[1].Precision, columns[1].Scale = "numeric", &precision, new(1)
+		return dataTestTable("rate", columns, []string{"code"}, []string{"a", "1.1"})
+	}
+	require.Empty(t, changedColumns(t, table(3, 10), table(5, 10), dataTypes{}))
+	require.Equal(t, []string{"ratio"}, changedColumns(t, table(3, 10), table(3, 12), dataTypes{}))
+}
+
+// A value is rewritten where the plan changes how its type reads, which of the
+// changes to a type that is in use is one to a composite type, at any depth.
+func TestDiffTableData_ColumnOfChangedType(t *testing.T) {
+	dims := func(attributes ...string) *ir.Type { return compositeType("dims", attributes...) }
+	wrap := func(kind ir.TypeKind, inner string) *ir.Type {
+		typ := &ir.Type{Schema: "public", Name: "wrap", Kind: kind}
+		switch kind {
+		case ir.TypeKindDomain:
+			typ.BaseType = inner
+		case ir.TypeKindRange:
+			typ.Subtype = inner
+		case ir.TypeKindComposite:
+			typ.Columns = []*ir.TypeColumn{{Name: "inner", DataType: inner, Position: 1}}
+		}
+		return typ
+	}
+	enum := func(labels ...string) *ir.Type {
+		return &ir.Type{Schema: "public", Name: "wrap", Kind: ir.TypeKindEnum, EnumValues: labels}
+	}
+	list := func(types ...*ir.Type) []*ir.Type { return types }
+	one, two := dims("w", "integer"), dims("w", "integer", "h", "integer")
+	written := []string{"value"}
+	for _, tc := range []struct {
+		name, dataType string
+		old, new       []*ir.Type
+		want           []string
+	}{
+		{"unchanged", "public.dims", list(two), list(two), nil},
+		{"loses its last attribute", "public.dims", list(two), list(one), written},
+		{"last attribute renamed", "public.dims", list(two), list(dims("w", "integer", "d", "integer")), written},
+		{"attribute retyped", "public.dims", list(two), list(dims("w", "integer", "h", "bigint")), written},
+		{"array", "public.dims[]", list(one), list(two), written},
+		{"quoted name", `public."Odd Type"`, list(compositeType("Odd Type", "w", "integer")), list(compositeType("Odd Type", "w", "integer", "h", "integer")), written},
+		{"inside a composite", "public.wrap", list(one, wrap(ir.TypeKindComposite, "public.dims[]")), list(two, wrap(ir.TypeKindComposite, "public.dims[]")), written},
+		{"inside a domain", "public.wrap", list(one, wrap(ir.TypeKindDomain, "public.dims")), list(two, wrap(ir.TypeKindDomain, "public.dims")), written},
+		{"inside a range", "public.wrap", list(one, wrap(ir.TypeKindRange, "public.dims")), list(two, wrap(ir.TypeKindRange, "public.dims")), written},
+		// The plan has no statement for these, or none that changes a value.
+		{"range over another subtype", "public.wrap", list(wrap(ir.TypeKindRange, "real")), list(wrap(ir.TypeKindRange, "double precision")), nil},
+		{"domain over another type", "public.wrap", list(wrap(ir.TypeKindDomain, "real")), list(wrap(ir.TypeKindDomain, "double precision")), nil},
+		{"another kind of type", "public.dims", list(&ir.Type{Schema: "public", Name: "dims", Kind: ir.TypeKindDomain, BaseType: "text"}), list(one), nil},
+		{"enum labels", "public.wrap", list(enum("sad", "ok")), list(enum("ok", "great")), nil},
+		{"type of another schema", "other.dims", list(one), list(two), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			columns := textColumns("id", "value")
+			columns[1].DataType = tc.dataType
+			table := dataTestTable("thing", columns, []string{"id"}, []string{"1", "(1,2)"})
+			require.Equal(t, tc.want, changedColumns(t, table, table, dataTypes{old: typesByName(tc.old...), new: typesByName(tc.new...)}))
+		})
+	}
+
+	// The text of a key must mean the same row in both states.
+	columns := textColumns("id")
+	columns[0].DataType = "public.dims"
+	key := dataTestTable("thing", columns, []string{"id"}, []string{"(1,2)"})
+	_, err := diffRows(key, key, dataTypes{old: typesByName(one), new: typesByName(two)}, "public")
+	require.ErrorContains(t, err, `the plan changes the definition of type public.dims, the type of primary key column "id"`)
+
+	// Both spellings of a schema that needs quoting name its types.
+	mine := func(typ ir.Type) map[string]*ir.Type {
+		typ.Schema = "My Schema"
+		return typesByName(&typ)
+	}
+	for _, dataType := range []string{`My Schema.dims`, `"My Schema".dims[]`} {
+		columns := textColumns("id", "value")
+		columns[1].DataType = dataType
+		table := dataTestTable("thing", columns, []string{"id"}, []string{"1", "(1,2)"})
+		table.Schema = "My Schema"
+		require.Equal(t, written, changedColumns(t, table, table, dataTypes{old: mine(*one), new: mine(*two)}), dataType)
+	}
+}
+
+// A composite value is written by position, and the plan can only add an
+// attribute at the end. Where the order in the database would differ from the
+// schema files there is no plan, even if no row reads differently.
+func TestDiffTableData_CompositeAttributeOrder(t *testing.T) {
+	dims := func(names ...string) *ir.Type {
+		var attributes []string
+		for _, name := range names {
+			attributes = append(attributes, name, "integer")
+		}
+		return compositeType("dims", attributes...)
+	}
+	wrap := &ir.Type{Schema: "public", Name: "wrap", Kind: ir.TypeKindDomain, BaseType: "public.dims"}
+	table := func(dataType string, rows ...[]string) *ir.Table {
+		columns := textColumns("id", "value")
+		columns[1].DataType = dataType
+		return dataTestTable("thing", columns, []string{"id"}, rows...)
+	}
+	row := []string{"1", "(1,2)"}
+	for _, tc := range []struct {
+		name, dataType string
+		old, new       []*ir.Type
+		want           string
+	}{
+		{"moved", "public.dims", []*ir.Type{dims("a", "b")}, []*ir.Type{dims("b", "a")}, "(b, a) in the schema files and (a, b) in the database"},
+		{"first one renamed", "public.dims", []*ir.Type{dims("a", "b")}, []*ir.Type{dims("z", "b")}, "(z, b) in the schema files and (b, z) in the database"},
+		{"dropped and moved", "public.dims[]", []*ir.Type{dims("a", "b", "c")}, []*ir.Type{dims("c", "a")}, "(c, a) in the schema files and (a, c) in the database"},
+		// The plan creates the domain, around a type that is there.
+		{"inside a new type", "public.wrap", []*ir.Type{dims("a", "b")}, []*ir.Type{dims("b", "a"), wrap}, "(b, a) in the schema files and (a, b) in the database"},
+		{"new type", "public.dims", nil, []*ir.Type{dims("b", "a")}, ""},
+		{"added last", "public.dims", []*ir.Type{dims("a", "b")}, []*ir.Type{dims("a", "b", "x")}, ""},
+		{"middle one dropped", "public.dims", []*ir.Type{dims("a", "b", "c")}, []*ir.Type{dims("a", "c")}, ""},
+		{"last one renamed", "public.dims", []*ir.Type{dims("a", "b")}, []*ir.Type{dims("a", "z")}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			types := dataTypes{old: typesByName(tc.old...), new: typesByName(tc.new...)}
+			desired := map[string]*ir.Table{"public.thing": table(tc.dataType, row)}
+			for state, current := range map[string]map[string]*ir.Table{
+				"no row change": desired,
+				"only inserts":  {"public.thing": table(tc.dataType)},
+				"new table":     {},
+			} {
+				_, err := diffTableData(current, desired, types, "public")
+				if tc.want == "" {
+					require.NoError(t, err, state)
+				} else {
+					require.ErrorContains(t, err, tc.want+" once this plan has run", state)
+				}
+			}
+		})
+	}
+
+	// Only the columns whose values are written count.
+	types := dataTypes{old: typesByName(dims("a", "b")), new: typesByName(dims("b", "a"))}
+	for name, change := range map[string]func(table *ir.Table){
+		"ignored":    func(table *ir.Table) { table.IgnoredDataColumns = []string{"value"} },
+		"generated":  func(table *ir.Table) { table.Columns[1].IsGenerated = true },
+		"not listed": func(table *ir.Table) { table.DataManaged, table.Rows = false, nil },
+	} {
+		thing := table("public.dims", []string{"1"})
+		change(thing)
+		tables := map[string]*ir.Table{"public.thing": thing}
+		_, err := diffTableData(tables, tables, types, "public")
+		require.NoError(t, err, name)
+	}
 }
 
 func TestDataOrder_DomainKeys(t *testing.T) {
