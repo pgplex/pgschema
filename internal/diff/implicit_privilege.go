@@ -134,10 +134,15 @@ func (d *ddlDiff) globalExceptions(database *ir.Database, desired map[string][]*
 		key := grant{c.ObjectType, c.GranteeName(), c.Privilege}
 		access[key] = max(access[key], c.Access)
 	}
-	add := func(kind ir.PrivilegeObjectType, name string) {
+	add := func(kind ir.PrivilegeObjectType, name, owner string) {
 		created[string(kind)+":"+name] = true
 		for key, level := range access {
 			if key.kind != defaultObjectKind(kind) || (!dump && level != ir.DefaultGrantOption) {
+				continue
+			}
+			// The inspector omits owner grants. Their absence is not a
+			// reason to revoke the owner's privileges on restore.
+			if key.grantee == owner && key.grantee != "PUBLIC" {
 				continue
 			}
 			p := &ir.Privilege{ObjectType: kind, ObjectName: name, Grantee: key.grantee, Privileges: []string{key.privilege}}
@@ -151,22 +156,22 @@ func (d *ddlDiff) globalExceptions(database *ir.Database, desired map[string][]*
 		}
 	}
 	for _, t := range d.addedTables {
-		add(ir.PrivilegeObjectTypeTable, t.Name)
+		add(ir.PrivilegeObjectTypeTable, t.Name, t.Owner)
 	}
 	for _, v := range d.addedViews {
-		add(ir.PrivilegeObjectTypeView, v.Name)
+		add(ir.PrivilegeObjectTypeView, v.Name, v.Owner)
 	}
 	for _, seq := range d.addedSequences {
-		add(ir.PrivilegeObjectTypeSequence, seq.Name)
+		add(ir.PrivilegeObjectTypeSequence, seq.Name, seq.Owner)
 	}
 	for _, t := range d.addedTypes {
-		add(ir.PrivilegeObjectTypeType, t.Name)
+		add(ir.PrivilegeObjectTypeType, t.Name, t.Owner)
 	}
 	for _, f := range d.addedFunctions {
-		add(ir.PrivilegeObjectTypeFunction, functionPrivilegeObjectName(f))
+		add(ir.PrivilegeObjectTypeFunction, functionPrivilegeObjectName(f), f.Owner)
 	}
 	for _, p := range d.addedProcedures {
-		add(ir.PrivilegeObjectTypeProcedure, procedurePrivilegeObjectName(p))
+		add(ir.PrivilegeObjectTypeProcedure, procedurePrivilegeObjectName(p), p.Owner)
 	}
 	slices.SortStableFunc(exceptions, func(a, b *ir.Privilege) int {
 		if order := strings.Compare(a.GetObjectKey(), b.GetObjectKey()); order != 0 {

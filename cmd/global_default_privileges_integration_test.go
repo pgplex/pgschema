@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/pgplex/pgschema/testutil"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -309,5 +310,35 @@ ALTER DEFAULT PRIVILEGES FOR ROLE parity_creator GRANT CREATE ON SCHEMAS TO pari
 `
 	db.Exec(t, sql)
 	writeFile(t, "schema.sql", sql)
+	db.requireNoChanges(t, "public")
+}
+
+func TestGlobalDefaultsPreserveViewOwner(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, "CREATE ROLE default_view_owner")
+	writeFile(t, "pgschema.toml", `[database]
+default_privileges = ["`+db.User+`"]
+[schema]
+owner = "default_view_owner"`)
+	writeFile(t, "schema.sql", `
+ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` GRANT SELECT ON TABLES TO default_view_owner;
+CREATE VIEW owner_view AS SELECT 1::integer AS n;`)
+	db.apply(t, "public", db.plan(t, "public"))
+	dump, err := db.cli(t, "dump")
+	require.NoError(t, err)
+	require.NotContains(t, dump, "OWNER TO")
+	const revoke = "REVOKE SELECT ON TABLE owner_view FROM default_view_owner;"
+	assert.NotContains(t, dump, revoke)
+	// A previously dumped or hand-written exception must also be filtered
+	// out when the view is dropped, recreated and transferred to its owner.
+	writeFile(t, "schema.sql", `
+ALTER DEFAULT PRIVILEGES FOR ROLE `+db.User+` GRANT SELECT ON TABLES TO default_view_owner;
+CREATE VIEW owner_view AS SELECT 1::bigint AS n;
+`+revoke)
+	p := db.plan(t, "public")
+	require.Contains(t, sqlOf(p), "ALTER VIEW owner_view OWNER TO default_view_owner;")
+	assert.NotContains(t, sqlOf(p), revoke)
+	db.apply(t, "public", p)
+	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege('default_view_owner','owner_view','SELECT')::int"))
 	db.requireNoChanges(t, "public")
 }
