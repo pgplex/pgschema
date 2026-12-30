@@ -1,0 +1,63 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "aa36afd2275061966fd81129dd4e27fb3d6e202742825ee1f990a3101c8d8457"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP VIEW IF EXISTS account_ids RESTRICT;",
+          "can_run_in_transaction": true,
+          "type": "view",
+          "operation": "recreate",
+          "path": "public.account_ids"
+        },
+        {
+          "sql": "DROP MATERIALIZED VIEW IF EXISTS account_count RESTRICT;",
+          "can_run_in_transaction": true,
+          "type": "materialized_view",
+          "operation": "recreate",
+          "path": "public.account_count"
+        },
+        {
+          "sql": "DROP VIEW IF EXISTS account_base CASCADE;",
+          "can_run_in_transaction": true,
+          "type": "view",
+          "operation": "drop",
+          "path": "public.account_base"
+        },
+        {
+          "sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS account_count AS\n SELECT count(*) AS n\n   FROM account;",
+          "can_run_in_transaction": true,
+          "type": "materialized_view",
+          "operation": "create",
+          "path": "public.account_count"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW account_ids AS\n SELECT id\n   FROM account;",
+          "can_run_in_transaction": true,
+          "type": "view",
+          "operation": "create",
+          "path": "public.account_ids"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW account_first AS\n SELECT min(id) AS id\n   FROM account_ids;",
+          "can_run_in_transaction": true,
+          "type": "view",
+          "operation": "create",
+          "path": "public.account_first"
+        },
+        {
+          "sql": "GRANT SELECT ON TABLE account_ids TO cascade_reader;",
+          "can_run_in_transaction": true,
+          "type": "privilege",
+          "operation": "create",
+          "path": "privileges.VIEW.account_ids.cascade_reader"
+        }
+      ]
+    }
+  ]
+}

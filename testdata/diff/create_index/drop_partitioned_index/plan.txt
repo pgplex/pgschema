@@ -1,0 +1,13 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ z_event
+    - z_event_id_idx (index)
+
+SQL to be executed:
+--------------------------------------------------
+
+DROP INDEX IF EXISTS z_event_id_idx;

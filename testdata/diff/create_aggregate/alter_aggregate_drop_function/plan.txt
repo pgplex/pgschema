@@ -1,0 +1,35 @@
+Plan: 2 to add, 2 to drop.
+
+Summary by type:
+  functions: 1 to add, 1 to drop
+  aggregates: 1 to add, 1 to drop
+
+Functions:
+  + add_new
+  - add_old
+
+Aggregates:
+  - total
+  + total
+
+SQL to be executed:
+--------------------------------------------------
+
+DROP AGGREGATE IF EXISTS total(integer);
+
+DROP FUNCTION IF EXISTS add_old(integer, integer);
+
+CREATE OR REPLACE FUNCTION add_new(
+    integer,
+    integer
+)
+RETURNS integer
+LANGUAGE sql
+VOLATILE
+AS $_$select $1 + $2
+$_$;
+
+CREATE AGGREGATE total(integer) (
+    SFUNC = add_new,
+    STYPE = integer
+);
