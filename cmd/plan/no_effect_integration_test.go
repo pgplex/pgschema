@@ -68,6 +68,52 @@ func TestPlan_WarnsAboutNoEffectStatements(t *testing.T) {
 	require.Contains(t, out, "Warning: statement has no effect: ALTER DATABASE absent_database OWNER TO absent_role")
 }
 
+// The plan database's login owns every desired object, so an object grant to
+// it never reaches the comparison. Say so instead of planning nothing in
+// silence. Column grants are recorded for an owner and stay compared.
+func TestPlan_WarnsAboutGrantsToPlanLogin(t *testing.T) {
+	ctx := context.Background()
+	conn, host, port, dbname, user, password := sharedTarget.CreateDatabase(t)
+	_, err := conn.ExecContext(ctx, `
+		CREATE ROLE plan_login_reader;
+		CREATE TABLE item (id integer PRIMARY KEY);
+		GRANT SELECT ON item TO plan_login_reader;
+		GRANT UPDATE (id) ON item TO `+user+`;
+	`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = conn.ExecContext(ctx, "DROP OWNED BY plan_login_reader; DROP ROLE IF EXISTS plan_login_reader")
+	})
+
+	file := filepath.Join(t.TempDir(), "schema.sql")
+	require.NoError(t, os.WriteFile(file, []byte(`
+		CREATE TABLE item (id integer PRIMARY KEY);
+		GRANT SELECT ON TABLE item TO plan_login_reader, `+user+`;
+		GRANT UPDATE (id) ON TABLE item TO `+user+`;
+	`), 0644))
+
+	var warnings bytes.Buffer
+	warningWriter = &warnings
+	defer func() { warningWriter = os.Stderr }()
+
+	config := &PlanConfig{
+		Host: host, Port: port, DB: dbname, User: user, Password: password,
+		Schema: "public", File: file, ApplicationName: "pgschema-test",
+	}
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+	require.False(t, p.HasAnyChanges(), "plan should be empty, got:\n%s", p.HumanColored(false))
+
+	out := warnings.String()
+	require.Contains(t, out, "Warning: the grant to "+user+" has no effect: GRANT SELECT ON TABLE item TO plan_login_reader, "+user)
+	require.Contains(t, out, "cli/owner#privileges")
+	require.NotContains(t, out, "GRANT UPDATE (id)")
+}
+
 // TestPlan_ExternalPlanDatabaseKeepsOwners verifies that planning changes no
 // owner. ALTER DATABASE and ALTER SCHEMA name their object, so on an external
 // plan database they reach past the temporary schema: with the plan database on

@@ -1,7 +1,7 @@
 package diff
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/pgplex/pgschema/ir"
@@ -42,13 +42,44 @@ func membershipSQL(grant *ir.RoleMembership, options ir.MembershipConfig, pg16 b
 	return SQLStatement{SQL: sql + ";", CanRunInTransaction: true}
 }
 
-func createMembership(current *ir.Cluster, pair ir.RoleMembershipPair, want ir.MembershipConfig) Diff {
+// plainGrantDefaults fills the options an entry leaves out with those of a
+// plain GRANT role TO member: no ADMIN, SET allowed, and INHERIT following
+// the member's own attribute. An entry therefore describes the whole grant,
+// like a role section describes every attribute. Before PostgreSQL 16 a grant
+// has only ADMIN.
+func plainGrantDefaults(config *ir.ClusterConfig, current *ir.Cluster, member string, want ir.MembershipConfig) ir.MembershipConfig {
+	if want.Admin == nil {
+		want.Admin = new(false)
+	}
+	if !current.MultipleGrantors {
+		return want
+	}
+	if want.Set == nil {
+		want.Set = new(true)
+	}
+	if want.Inherit == nil {
+		inherit := !slices.Contains(current.ExternalNoInherit, member)
+		if role, managed := config.Roles[member]; managed {
+			inherit = role.Inherit == nil || *role.Inherit
+		}
+		want.Inherit = &inherit
+	}
+	return want
+}
+
+// createMembership writes the options as declared, so PostgreSQL supplies
+// the rest. protected means the member holds only the automatic creator
+// grant on an existing role.
+func createMembership(current *ir.Cluster, pair ir.RoleMembershipPair, want ir.MembershipConfig, protected bool) Diff {
 	grant := &ir.RoleMembership{Role: pair.Role, Member: pair.Member}
-	creator := current.Roles[pair.Role] == nil && pair.Member == current.CurrentUser && !current.CurrentUserSuperuser
-	if current.MultipleGrantors && creator && want.Admin != nil && *want.Admin {
+	// Only a role with a section is created, and only if it is missing.
+	creating := current.Roles[pair.Role] == nil && !current.Existing[pair.Role]
+	creator := creating && pair.Member == current.CurrentUser && !current.CurrentUserSuperuser
+	if current.MultipleGrantors && (protected || creator && want.Admin != nil && *want.Admin) {
 		// CREATE ROLE supplies ADMIN to a non-superuser creator. Grant
 		// only access, naming the creator so preflight also verifies that
-		// ADMIN exists when a different login applies a saved plan.
+		// ADMIN exists when a different login applies a saved plan. A
+		// grant from the bootstrap superuser would edit the protected row.
 		want.Admin = nil
 		grant.Grantor = pair.Member
 	}
@@ -64,7 +95,9 @@ func createMembership(current *ir.Cluster, pair ir.RoleMembershipPair, want ir.M
 // takes one grant. Disabling it requires changing every row that supplies it.
 // Enable access before schema work and defer reductions until after any
 // dependent revokes. Both phases describe one change to the membership.
-func alterMembership(current *ir.Cluster, pair ir.RoleMembershipPair, rows []*ir.RoleMembership, want ir.MembershipConfig) (Diff, Diff, error) {
+// want has every option of the server's version, and rows has a grant besides
+// the protected creator's, which is left as it is.
+func alterMembership(current *ir.Cluster, pair ir.RoleMembershipPair, rows []*ir.RoleMembership, want ir.MembershipConfig) (Diff, Diff) {
 	increase := Diff{
 		Type: DiffTypeRoleMembership, Operation: DiffOperationAlter,
 		Path: Path(pair.Role, pair.Member), Source: rows[0],
@@ -77,9 +110,6 @@ func alterMembership(current *ir.Cluster, pair ir.RoleMembershipPair, rows []*ir
 		inherit = inherit || row.Inherit
 		set = set || row.Set
 		if current.CreatorAdmin(row) {
-			if want.Admin != nil && !*want.Admin {
-				return Diff{}, Diff{}, fmt.Errorf("cannot remove the automatic creator ADMIN grant for %s in %s", ir.QuoteIdentifier(pair.Member), ir.QuoteIdentifier(pair.Role))
-			}
 			continue
 		}
 		if target == nil || row.Grantor == current.BootstrapSuperuser {
@@ -99,9 +129,6 @@ func alterMembership(current *ir.Cluster, pair ir.RoleMembershipPair, rows []*ir
 		Set:     enable(want.Set, set),
 	}
 	if access.Admin != nil || access.Inherit != nil || access.Set != nil {
-		if target == nil {
-			return Diff{}, Diff{}, fmt.Errorf("cannot change the automatic creator grant for %s in %s; grant a separate membership first", ir.QuoteIdentifier(pair.Member), ir.QuoteIdentifier(pair.Role))
-		}
 		increase.Statements = []SQLStatement{membershipSQL(target, access, current.MultipleGrantors)}
 		reduction.Continuation = true
 	}
@@ -112,6 +139,9 @@ func alterMembership(current *ir.Cluster, pair ir.RoleMembershipPair, rows []*ir
 		return nil
 	}
 	for _, row := range rows {
+		if current.CreatorAdmin(row) {
+			continue
+		}
 		remove := ir.MembershipConfig{
 			Admin:   disable(want.Admin, row.Admin),
 			Inherit: disable(want.Inherit, row.Inherit),
@@ -121,5 +151,5 @@ func alterMembership(current *ir.Cluster, pair ir.RoleMembershipPair, rows []*ir
 			reduction.Statements = append(reduction.Statements, membershipSQL(row, remove, current.MultipleGrantors))
 		}
 	}
-	return increase, reduction, nil
+	return increase, reduction
 }

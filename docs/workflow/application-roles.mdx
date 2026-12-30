@@ -41,10 +41,10 @@ owner = "app_owner"
 owner = "app_owner"
 ```
 
-Both application roles default to `NOLOGIN`. Membership in `app_owner` lets `deployer` transfer the database and schema and continue making changes after the transfer. The `app_runtime` section grants membership to `app_login`. A name alone preserves existing membership options. On PostgreSQL 16 and later, specify [membership options](/cli/roles#membership-options) if you need to enforce inheritance or restrict `SET ROLE`.
+Both application roles default to `NOLOGIN`. Membership in `app_owner` lets `deployer` transfer the database and schema and continue making changes after the transfer. The `app_runtime` section grants membership to `app_login`. A name alone means a plain membership without `ADMIN OPTION`. On PostgreSQL 16 and later it allows `SET ROLE` and inherits if the login has `INHERIT`. Specify [membership options](/cli/roles#membership-options) to declare anything else, such as restricting `SET ROLE`.
 
 <Warning>
-  Before adopting existing roles, review their attributes and direct members. Omitted attributes reset to PostgreSQL defaults. Unlisted members can lose access, including administrators. List every member you intend to keep.
+  Before adopting existing roles, review their attributes and direct members. Omitted attributes reset to PostgreSQL defaults. Unlisted members can lose access, including administrators. List every member you intend to keep. A member listed by name alone loses `ADMIN OPTION`.
 </Warning>
 
 The two owner settings cover the database and schema only. Existing objects keep their owners. Objects created or recreated by `deployer` belong to `deployer`. Check that this is the intended execution role for any `SECURITY DEFINER` functions.
@@ -81,7 +81,7 @@ SELECT pg_has_role('app_login', 'app_runtime', 'MEMBER') AS member,
        has_table_privilege('app_login', 'public.documents', 'INSERT') AS can_write;
 ```
 
-All three results should be true. If a membership already existed with inheritance disabled, membership alone will not give the login access.
+All three results should be true. If a membership already existed with inheritance disabled, the plan enables it, because `app_login` has `INHERIT`.
 
 ## Check and repair drift
 
@@ -105,7 +105,7 @@ To rebuild the original setup, use the revision of both files from before offboa
 
 To retire the application roles, first revoke access as above. Set both `owner` keys back to `"deployer"` or another existing role taking over the database and schema. Apply and verify that transfer before removing the old role sections. Remove the owner keys too if pgschema should stop managing ownership.
 
-Removing a section stops management. It leaves the PostgreSQL role and its remaining members in place. If you need to delete a role, check its dependencies across the cluster, including any default privileges it owns, and [drop it separately](/cli/roles#dropping-a-role).
+Removing a section stops management. It leaves the PostgreSQL role and its remaining members in place. A member that keeps its own section stays in the role only if its `member_of` lists it, so remove the group's section together with its members' sections, or add the group to their `member_of`. If you need to delete a role, check its dependencies across the cluster, including any default privileges it owns, and [drop it separately](/cli/roles#dropping-a-role).
 
 ## Optional database-wide defaults
 

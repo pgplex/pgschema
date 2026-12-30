@@ -145,13 +145,16 @@ GRANT team TO manager, deploy WITH ADMIN OPTION;`)
 	if version >= 16 {
 		demote.SQL = "GRANT team TO manager WITH ADMIN FALSE GRANTED BY " + ir.QuoteIdentifier(db.User) + ";"
 	}
-	t.Run("saved demotion requires explicit configuration", func(t *testing.T) {
+	t.Run("saved demotion conflicts with admin = true", func(t *testing.T) {
 		target := &util.ConnectionConfig{Host: db.Host, Port: db.Port, Database: db.Name, User: db.User, Password: db.Password}
 		p := &plan.Plan{Groups: []plan.ExecutionGroup{{Steps: []plan.Step{demote}}}}
 		require.NoError(t, checkRolePermissions(p, target, project()))
 		cfg := project()
+		// An entry without the option also means no ADMIN.
 		cfg.Cluster.Roles["team"].Members[0].Admin = nil
-		require.ErrorContains(t, checkRolePermissions(p, target, cfg), "explicit admin = false")
+		require.NoError(t, checkRolePermissions(p, target, cfg))
+		cfg.Cluster.Roles["team"].Members[0].Admin = new(true)
+		require.ErrorContains(t, checkRolePermissions(p, target, cfg), "lists with admin = true")
 		cfg.Cluster = nil
 		require.ErrorContains(t, checkRolePermissions(p, target, cfg), "outside the configured")
 	})

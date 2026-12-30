@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -61,6 +62,9 @@ func roleFlags(step Step) []string {
 		} else if flags["no"+flag] {
 			options = append(options, "NO"+strings.ToUpper(flag))
 		}
+	}
+	if limit, ok := postgres.RoleConnectionLimit(step.SQL, step.Operation, path[0]); ok {
+		options = append(options, fmt.Sprintf("CONNECTION LIMIT %d", limit))
 	}
 	return options
 }

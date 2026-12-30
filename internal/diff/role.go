@@ -58,7 +58,8 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 
 	rows := make(map[ir.RoleMembershipPair][]*ir.RoleMembership)
 	for _, membership := range current.Memberships {
-		if !config.Creates(membership.Role) {
+		// A grant between two roles without a section is not managed.
+		if !config.Creates(membership.Role) && !config.Creates(membership.Member) {
 			continue
 		}
 		pair := membership.Pair()
@@ -68,33 +69,42 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 	var grants, reductions []Diff
 	demotions := make(map[ir.RoleMembershipPair]bool)
 	for _, pair := range config.Memberships() {
-		if !current.Existing[pair.Member] && !config.Creates(pair.Member) {
-			return nil, nil, fmt.Errorf("role %s is named in a membership of [cluster] but does not exist on the target database and has no cluster.roles.%s section to create it", ir.QuoteIdentifier(pair.Member), pair.Member)
+		for _, name := range []string{pair.Member, pair.Role} {
+			if !current.Existing[name] && !config.Creates(name) {
+				return nil, nil, fmt.Errorf("role %s is named in a membership of [cluster] but does not exist on the target database and has no cluster.roles.%s section to create it", ir.QuoteIdentifier(name), name)
+			}
 		}
 		existing := rows[pair]
 		delete(rows, pair)
-		want, explicit := options[pair]
-		if !current.MultipleGrantors && (want.Inherit != nil || want.Set != nil) {
+		declared := options[pair]
+		if !current.MultipleGrantors && (declared.Inherit != nil || declared.Set != nil) {
 			return nil, nil, fmt.Errorf("membership of %s in %s: INHERIT and SET require PostgreSQL 16 or later", ir.QuoteIdentifier(pair.Member), ir.QuoteIdentifier(pair.Role))
 		}
 		if len(existing) == 0 {
-			grants = append(grants, createMembership(current, pair, want))
+			grants = append(grants, createMembership(current, pair, declared, false))
 			continue
 		}
-		if !explicit {
-			// A name alone requires membership and leaves all options intact.
+		// The creator's automatic ADMIN grant is never edited.
+		protected := slices.ContainsFunc(existing, current.CreatorAdmin)
+		if protected && declared.Admin != nil && !*declared.Admin {
+			return nil, nil, fmt.Errorf("cannot remove the automatic creator ADMIN grant for %s in %s", ir.QuoteIdentifier(pair.Member), ir.QuoteIdentifier(pair.Role))
+		}
+		want := plainGrantDefaults(config, current, pair.Member, declared)
+		if !slices.ContainsFunc(existing, func(row *ir.RoleMembership) bool { return !current.CreatorAdmin(row) }) {
+			// That grant alone gives no access. Access takes a grant of
+			// its own. A manual ADMIN-only grant looks the same.
+			if *want.Inherit || *want.Set {
+				grants = append(grants, createMembership(current, pair, declared, true))
+			}
 			continue
 		}
-		increase, reduction, err := alterMembership(current, pair, existing, want)
-		if err != nil {
-			return nil, nil, err
-		}
+		increase, reduction := alterMembership(current, pair, existing, want)
 		if len(increase.Statements) > 0 {
 			grants = append(grants, increase)
 		}
 		if len(reduction.Statements) > 0 {
 			reductions = append(reductions, reduction)
-			if want.Admin != nil && !*want.Admin && slices.ContainsFunc(existing, func(m *ir.RoleMembership) bool { return m.Admin }) {
+			if !*want.Admin && slices.ContainsFunc(existing, func(m *ir.RoleMembership) bool { return m.Admin && !current.CreatorAdmin(m) }) {
 				demotions[pair] = true
 			}
 		}
@@ -124,14 +134,15 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 
 // revokeMemberships removes each unlisted pair, in catalog order except
 // where a grant depends on another member's ADMIN option. Revoke those
-// grants first. Never CASCADE into a membership the user wants to keep.
+// grants first. Never CASCADE into a membership the user wants to keep,
+// or into one between two roles without a section.
 func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*ir.RoleMembership, demotions map[ir.RoleMembershipPair]bool) ([]Diff, error) {
 	if len(extra) == 0 && len(demotions) == 0 {
 		return nil, nil
 	}
 	dependents := make(map[ir.RoleMembershipPair][]ir.RoleMembershipPair)
 	if current.MultipleGrantors {
-		for _, row := range current.Memberships {
+		for _, row := range slices.Concat(current.Memberships, current.Dependents) {
 			grantor := ir.RoleMembershipPair{Role: row.Role, Member: row.Grantor}
 			if row.Grantor == current.BootstrapSuperuser {
 				continue
@@ -142,6 +153,10 @@ func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*i
 				continue
 			}
 			if extra[row.Pair()] == nil || current.CreatorAdmin(row) {
+				if demotions[grantor] {
+					return nil, fmt.Errorf("cannot remove ADMIN OPTION on %s from %s: the grant to %s depends on that administrator. List %s with admin = true, or move the grant to another administrator first",
+						ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Grantor), ir.QuoteIdentifier(row.Member), ir.QuoteIdentifier(row.Grantor))
+				}
 				return nil, fmt.Errorf("cannot revoke %s from %s: the grant to %s depends on that administrator. Move the grant to another administrator before removing %s",
 					ir.QuoteIdentifier(row.Role), ir.QuoteIdentifier(row.Grantor), ir.QuoteIdentifier(row.Member), ir.QuoteIdentifier(row.Grantor))
 			}

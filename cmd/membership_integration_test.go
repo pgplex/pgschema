@@ -19,7 +19,7 @@ GRANT "option.team" TO option_plain WITH ADMIN OPTION;`)
 	writeFile(t, "schema.sql", "")
 	configure := func(options string) {
 		writeFile(t, "pgschema.toml", `[cluster.roles."option.team"]
-members = ["option_plain", {role = "member.one", `+options+`}]`)
+members = [{role = "option_plain", admin = true}, {role = "member.one", `+options+`}]`)
 	}
 
 	configure("admin = true")
@@ -43,10 +43,10 @@ members = ["option_plain", {role = "member.one", `+options+`}]`)
 	require.Contains(t, saved.HumanColored(false), "  ~ member.one in option.team (ADMIN FALSE)\n")
 	require.Equal(t, `"option.team"."member.one"`, step.Path)
 	require.Contains(t, saved.HumanColored(false), "memberships: 1 to modify")
-	// The saved plan still matches the catalog, but the project no longer
-	// explicitly requests a demotion of this external administrator.
+	// The saved plan still matches the catalog, but the project now keeps
+	// this external administrator.
 	configure("admin = true")
-	require.ErrorContains(t, db.tryApply("public", saved), "explicit admin = false")
+	require.ErrorContains(t, db.tryApply("public", saved), "lists with admin = true")
 	db.requireNoChanges(t, "public")
 	configure("admin = false")
 	// A grant option changing between plan and apply invalidates the plan.
@@ -67,17 +67,18 @@ members = ["option_plain", {role = "member.one", `+options+`}]`)
 		return
 	}
 
-	// Only explicitly configured flags change.
+	// Options left out take the values of a plain grant.
 	db.Exec(t, `GRANT "option.team" TO "member.one" WITH INHERIT FALSE, SET TRUE`)
 	configure("set = false")
 	db.apply(t, "public", reload(t, db.plan(t, "public")))
 	db.requireNoChanges(t, "public")
 	require.Equal(t, 1, db.Count(t, `SELECT count(*) FROM pg_auth_members
 		WHERE roleid='"option.team"'::regrole AND member='"member.one"'::regrole
-		AND NOT inherit_option AND NOT set_option AND NOT admin_option`))
-	configure("admin = true, inherit = true, set = false")
+		AND inherit_option AND NOT set_option AND NOT admin_option`))
+	configure("admin = true, inherit = false, set = false")
 	repair := reload(t, db.plan(t, "public"))
-	require.Equal(t, `GRANT "option.team" TO "member.one" WITH ADMIN TRUE, INHERIT TRUE GRANTED BY `+db.User+";", strings.TrimSpace(sqlOf(repair)))
+	require.Contains(t, sqlOf(repair), `GRANT "option.team" TO "member.one" WITH ADMIN TRUE GRANTED BY `+db.User+";")
+	require.Contains(t, sqlOf(repair), `GRANT "option.team" TO "member.one" WITH INHERIT FALSE GRANTED BY `+db.User+";")
 	db.apply(t, "public", repair)
 	db.requireNoChanges(t, "public")
 }
@@ -97,7 +98,7 @@ GRANT options_team TO options_login WITH INHERIT FALSE, SET TRUE;
 GRANT options_team TO options_login WITH INHERIT TRUE, SET TRUE GRANTED BY "options.admin";`)
 	writeFile(t, "schema.sql", "")
 	writeFile(t, "pgschema.toml", `[cluster.roles.options_team]
-members = ["options.admin", {role = "options_login", set = false, inherit = true}]`)
+members = [{role = "options.admin", admin = true, set = false}, {role = "options_login", set = false, inherit = true}]`)
 	saved := reload(t, db.plan(t, "public"))
 	require.Equal(t, saved.Groups, db.plan(t, "public").Groups)
 	require.Len(t, saved.Groups, 1)
@@ -115,7 +116,7 @@ members = ["options.admin", {role = "options_login", set = false, inherit = true
 	// Re-enabling SET takes just one grant, even though a different
 	// grantor supplies INHERIT.
 	writeFile(t, "pgschema.toml", `[cluster.roles.options_team]
-members = ["options.admin", {role = "options_login", set = true, inherit = true}]`)
+members = [{role = "options.admin", admin = true, set = false}, {role = "options_login", set = true, inherit = true}]`)
 	enable := reload(t, db.plan(t, "public"))
 	require.Equal(t, "GRANT options_team TO options_login WITH SET TRUE GRANTED BY "+db.User+";", strings.TrimSpace(sqlOf(enable)))
 	db.apply(t, "public", enable)
@@ -184,7 +185,7 @@ GRANT mixed_issuer TO mixed_deploy WITH INHERIT TRUE;
 GRANT mixed_team TO mixed_deploy WITH ADMIN TRUE, INHERIT FALSE, SET FALSE GRANTED BY mixed_issuer;
 GRANT mixed_team TO mixed_old GRANTED BY mixed_deploy;`)
 	writeFile(t, "pgschema.toml", `[cluster.roles.mixed_team]
-members = [{role = "mixed_deploy", admin = false, inherit = true}]
+members = [{role = "mixed_deploy", admin = false, inherit = true, set = false}]
 [database]
 default_privileges = ["mixed_team"]`)
 	writeFile(t, "schema.sql", "ALTER DEFAULT PRIVILEGES FOR ROLE mixed_team REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;")
