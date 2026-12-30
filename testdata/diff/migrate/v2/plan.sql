@@ -34,6 +34,7 @@ ADD CONSTRAINT employee_gender_check CHECK (gender IN ('M'::text, 'F'::text)) NO
 
 ALTER TABLE employee VALIDATE CONSTRAINT employee_gender_check;
 
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_employee_hire_date ON employee (hire_date);
 
 -- pgschema:wait
@@ -57,6 +58,7 @@ ADD CONSTRAINT salary_emp_no_fkey FOREIGN KEY (emp_no) REFERENCES employee (emp_
 
 ALTER TABLE salary VALIDATE CONSTRAINT salary_emp_no_fkey;
 
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_salary_amount ON salary (amount);
 
 -- pgschema:wait

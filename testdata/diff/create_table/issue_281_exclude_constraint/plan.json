@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE test_table\nADD CONSTRAINT excl_no_overlap EXCLUDE USING gist (range_col WITH &&);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.test_table.excl_no_overlap"

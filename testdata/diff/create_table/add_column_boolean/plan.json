@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE orders ADD COLUMN is_paid boolean;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.orders.is_paid"

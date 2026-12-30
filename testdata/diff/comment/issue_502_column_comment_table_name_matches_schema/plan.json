@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "COMMENT ON COLUMN public.public.id IS 'Primary key';",
+          "can_run_in_transaction": true,
           "type": "table.column.comment",
           "operation": "alter",
           "path": "public.public.id"
         },
         {
           "sql": "COMMENT ON COLUMN public.public.name IS 'Display name';",
+          "can_run_in_transaction": true,
           "type": "table.column.comment",
           "operation": "alter",
           "path": "public.public.name"

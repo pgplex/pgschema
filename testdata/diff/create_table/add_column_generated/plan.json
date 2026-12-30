@@ -10,18 +10,21 @@
       "steps": [
         {
           "sql": "ALTER TABLE merge_request\nADD COLUMN iid integer GENERATED ALWAYS AS (((data ->> 'iid'::text))::integer) STORED CONSTRAINT pk_merge_request_iid PRIMARY KEY;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.merge_request.iid"
         },
         {
           "sql": "ALTER TABLE merge_request ADD COLUMN title text GENERATED ALWAYS AS ((data ->> 'title'::text)) STORED;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.merge_request.title"
         },
         {
           "sql": "ALTER TABLE merge_request ADD COLUMN cleaned_title varchar(255) GENERATED ALWAYS AS (lower((data ->> 'title'::text))) STORED NOT NULL;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.merge_request.cleaned_title"

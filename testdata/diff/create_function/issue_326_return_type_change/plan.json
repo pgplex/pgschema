@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "DROP FUNCTION IF EXISTS somefunction(text);",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.somefunction"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION somefunction(\n    param1 text\n)\nRETURNS integer\nLANGUAGE sql\nVOLATILE\nAS $$ SELECT length(param1);\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.somefunction",
@@ -23,6 +25,7 @@
         },
         {
           "sql": "COMMENT ON FUNCTION somefunction(text) IS 'Returns text based on param1';",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.somefunction"

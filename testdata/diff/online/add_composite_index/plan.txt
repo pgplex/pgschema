@@ -12,6 +12,7 @@ SQL to be executed:
 --------------------------------------------------
 
 -- Transaction Group #1
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email_include ON users (email) INCLUDE (username);
 
 -- Transaction Group #2
@@ -30,6 +31,7 @@ WHERE c.relname = 'idx_users_email_include'
   AND n.nspname = 'public';
 
 -- Transaction Group #3
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email_status ON users (email, status DESC);
 
 -- Transaction Group #4

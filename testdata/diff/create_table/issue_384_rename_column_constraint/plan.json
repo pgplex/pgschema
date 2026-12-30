@@ -10,18 +10,21 @@
       "steps": [
         {
           "sql": "ALTER TABLE a DROP COLUMN revision;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.a.revision"
         },
         {
           "sql": "ALTER TABLE a ADD COLUMN current_revision bigint;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.a.current_revision"
         },
         {
           "sql": "ALTER TABLE a\nADD CONSTRAINT a_revision_fkey FOREIGN KEY (current_revision) REFERENCES b (id) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.a.a_revision_fkey"
@@ -32,6 +35,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE a VALIDATE CONSTRAINT a_revision_fkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.a.a_revision_fkey",

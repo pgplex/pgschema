@@ -10,30 +10,35 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE FUNCTION random_id()\nRETURNS bigint\nLANGUAGE sql\nVOLATILE\nAS $$\n    SELECT CAST(1000000000 + floor(random() * 9000000000) AS bigint);\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.random_id"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS x (\n    id bigint GENERATED ALWAYS AS IDENTITY,\n    public_id text DEFAULT random_id() NOT NULL,\n    name text NOT NULL,\n    flag boolean DEFAULT false NOT NULL,\n    CONSTRAINT x_pkey PRIMARY KEY (id),\n    CONSTRAINT x_name_key UNIQUE (name),\n    CONSTRAINT x_public_id_key UNIQUE (public_id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.x"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION x_check(\n    row_x x\n)\nRETURNS boolean\nLANGUAGE plpgsql\nVOLATILE\nAS $$\nBEGIN\n    RETURN row_x.flag;\nEND;\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.x_check"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION x_is_flagged(\n    id bigint\n)\nRETURNS boolean\nLANGUAGE sql\nSTABLE\nAS $$\n    SELECT x.flag FROM x WHERE x.id = id;\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.x_is_flagged"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION first_is_flagged()\nRETURNS boolean\nLANGUAGE sql\nSTABLE\nAS $$\n    SELECT x_is_flagged(1);\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "create",
           "path": "public.first_is_flagged"

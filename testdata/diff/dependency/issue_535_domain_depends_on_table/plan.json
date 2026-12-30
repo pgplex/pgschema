@@ -10,12 +10,14 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS x (\n\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.x"
         },
         {
           "sql": "CREATE DOMAIN y AS x;",
+          "can_run_in_transaction": true,
           "type": "domain",
           "operation": "create",
           "path": "public.y"

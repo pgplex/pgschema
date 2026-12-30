@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE order_items\nADD CONSTRAINT fk_order_items_order FOREIGN KEY (customer_id, order_id) REFERENCES orders (customer_id, order_id) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.order_items.fk_order_items_order"
@@ -20,6 +21,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE order_items VALIDATE CONSTRAINT fk_order_items_order;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.order_items.fk_order_items_order",

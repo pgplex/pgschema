@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "GRANT SELECT ON TABLE products TO admin_role WITH GRANT OPTION;",
+          "can_run_in_transaction": true,
           "type": "privilege",
           "operation": "create",
           "path": "privileges.TABLE.products.admin_role"

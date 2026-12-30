@@ -10,18 +10,21 @@
       "steps": [
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT INSERT, UPDATE ON TABLES TO app_user WITH GRANT OPTION;",
+          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "alter",
           "path": "default_privileges.testuser.TABLES.app_user"
         },
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public REVOKE SELECT ON TABLES FROM app_user;",
+          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "alter",
           "path": "default_privileges.testuser.TABLES.app_user"
         },
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT SELECT ON TABLES TO app_user WITH GRANT OPTION;",
+          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "alter",
           "path": "default_privileges.testuser.TABLES.app_user"

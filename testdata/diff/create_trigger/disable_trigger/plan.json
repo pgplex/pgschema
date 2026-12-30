@@ -10,48 +10,56 @@
       "steps": [
         {
           "sql": "CREATE OR REPLACE TRIGGER employees_new_replica_trigger\n    BEFORE UPDATE ON employees\n    FOR EACH ROW\n    EXECUTE FUNCTION update_last_modified();",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "create",
           "path": "public.employees.employees_new_replica_trigger"
         },
         {
           "sql": "ALTER TABLE employees ENABLE REPLICA TRIGGER employees_new_replica_trigger;",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_new_replica_trigger"
         },
         {
           "sql": "ALTER TABLE employees ENABLE ALWAYS TRIGGER employees_always_trigger;",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_always_trigger"
         },
         {
           "sql": "ALTER TABLE employees DISABLE TRIGGER employees_last_modified_trigger;",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_last_modified_trigger"
         },
         {
           "sql": "CREATE OR REPLACE TRIGGER employees_recreate_trigger\n    BEFORE INSERT OR UPDATE ON employees\n    FOR EACH ROW\n    EXECUTE FUNCTION update_last_modified();",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_recreate_trigger"
         },
         {
           "sql": "ALTER TABLE employees ENABLE ALWAYS TRIGGER employees_recreate_trigger;",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_recreate_trigger"
         },
         {
           "sql": "ALTER TABLE employees ENABLE REPLICA TRIGGER employees_replica_trigger;",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_replica_trigger"
         },
         {
           "sql": "ALTER TABLE employees ENABLE TRIGGER employees_reset_trigger;",
+          "can_run_in_transaction": true,
           "type": "table.trigger",
           "operation": "alter",
           "path": "public.employees.employees_reset_trigger"

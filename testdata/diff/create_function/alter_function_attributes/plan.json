@@ -10,30 +10,35 @@
       "steps": [
         {
           "sql": "ALTER FUNCTION calculate_total(numeric, numeric) PARALLEL SAFE;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.calculate_total"
         },
         {
           "sql": "ALTER FUNCTION calculate_total(numeric, numeric) LEAKPROOF;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.calculate_total"
         },
         {
           "sql": "ALTER FUNCTION process_data(text) PARALLEL SAFE;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.process_data"
         },
         {
           "sql": "ALTER FUNCTION process_data(text) LEAKPROOF;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.process_data"
         },
         {
           "sql": "CREATE OR REPLACE FUNCTION secure_lookup(\n    id integer\n)\nRETURNS text\nLANGUAGE plpgsql\nVOLATILE\nSET search_path = pg_catalog\nAS $$\nBEGIN\n    RETURN 'result';\nEND;\n$$;",
+          "can_run_in_transaction": true,
           "type": "function",
           "operation": "alter",
           "path": "public.secure_lookup"

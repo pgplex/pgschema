@@ -15,6 +15,38 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func TestCanRetryGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		step plan.Step
+		want bool
+	}{
+		{"non-transactional step", plan.Step{SQL: "VACUUM items;", CanRunInTransaction: false}, false},
+		{"identifier", plan.Step{SQL: "ALTER TABLE items ADD COLUMN concurrently_updated boolean;", CanRunInTransaction: true}, true},
+		{"literal", plan.Step{SQL: "COMMENT ON TABLE items IS 'CREATE INDEX CONCURRENTLY';", CanRunInTransaction: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			group := plan.ExecutionGroup{Steps: []plan.Step{{SQL: "SELECT 1;", CanRunInTransaction: true}, tc.step}}
+			if got := canRetryGroup(group); got != tc.want {
+				t.Errorf("canRetryGroup() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCanRetryGroupWithHandAddedStep(t *testing.T) {
+	p, err := plan.FromJSON([]byte(`{"groups":[{"steps":[
+		{"sql":"SELECT 1;", "can_run_in_transaction":true},
+		{"sql":"SELECT 2;"}
+	]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canRetryGroup(p.Groups[0]) {
+		t.Error("a step without can_run_in_transaction must disable retries for the whole group")
+	}
+}
+
 func TestApplyCommand(t *testing.T) {
 	// Test that the command is properly configured
 	if ApplyCmd.Use != "apply" {

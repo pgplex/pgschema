@@ -38,6 +38,7 @@
       "steps": [
         {
           "sql": "INSERT INTO country (code, name) VALUES ('FR', 'France');",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "create",
           "path": "public.country.FR",
@@ -49,6 +50,7 @@
         },
         {
           "sql": "UPDATE country SET name = 'State of Israel' WHERE code = 'IL';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.country.IL",
@@ -67,6 +69,7 @@
         },
         {
           "sql": "UPDATE plan_tier SET internal_note = 'new note' WHERE id = 'free';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "alter",
           "path": "public.plan_tier.free",
@@ -85,6 +88,7 @@
         },
         {
           "sql": "DELETE FROM country WHERE code = 'XX';",
+          "can_run_in_transaction": true,
           "type": "table.data",
           "operation": "drop",
           "path": "public.country.XX",

@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "ALTER DEFAULT PRIVILEGES FOR ROLE testuser IN SCHEMA public GRANT SELECT, USAGE ON SEQUENCES TO app_user;",
+          "can_run_in_transaction": true,
           "type": "default_privilege",
           "operation": "create",
           "path": "default_privileges.testuser.SEQUENCES.app_user"

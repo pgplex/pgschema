@@ -10,108 +10,126 @@
       "steps": [
         {
           "sql": "ALTER TABLE fleet_boats NO INHERIT fleet;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "no_inherit",
           "path": "public.fleet_boats"
         },
         {
           "sql": "ALTER TABLE moving_child NO INHERIT base_a;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "no_inherit",
           "path": "public.moving_child"
         },
         {
           "sql": "ALTER TABLE multi_child NO INHERIT multi_b;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "no_inherit",
           "path": "public.multi_child"
         },
         {
           "sql": "ALTER TABLE orphan NO INHERIT old_parent;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "no_inherit",
           "path": "public.orphan"
         },
         {
           "sql": "DROP TABLE IF EXISTS old_parent CASCADE;",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "drop",
           "path": "public.old_parent"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS pages (\n    pager text\n) INHERITS (events);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.pages"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS runs (\n    started_at timestamptz\n) INHERITS (batches);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.runs"
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS trucks (\n    payload numeric\n) INHERITS (vehicles);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.trucks"
         },
         {
           "sql": "ALTER TABLE a_base DROP COLUMN common;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.a_base.common"
         },
         {
           "sql": "ALTER TABLE archived_gauge_readings DROP CONSTRAINT gauge_readings_value_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.archived_gauge_readings.gauge_readings_value_check"
         },
         {
           "sql": "ALTER TABLE ONLY batches ALTER COLUMN priority SET DEFAULT 3;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.batches.priority"
         },
         {
           "sql": "ALTER TABLE ONLY runs ALTER COLUMN priority SET DEFAULT 3;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.runs.priority"
         },
         {
           "sql": "ALTER TABLE ONLY calibrated_samples ALTER COLUMN scaled SET EXPRESSION AS ((raw * 4));",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.calibrated_samples.scaled"
         },
         {
           "sql": "ALTER TABLE check_a DROP CONSTRAINT shared_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.check_a.shared_check"
         },
         {
           "sql": "ALTER TABLE contacts ALTER COLUMN phone DROP NOT NULL;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.contacts.phone"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN priority integer DEFAULT 1;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.priority"
         },
         {
           "sql": "ALTER TABLE events ADD COLUMN country text DEFAULT 'US' NOT NULL;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.events.country"
         },
         {
           "sql": "ALTER TABLE alerts ADD CONSTRAINT alerts_priority_not_null NOT NULL priority NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.alerts.priority"
@@ -122,6 +140,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE alerts VALIDATE CONSTRAINT alerts_priority_not_null;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.alerts.priority",
@@ -133,18 +152,21 @@
       "steps": [
         {
           "sql": "ALTER TABLE ONLY alerts ALTER COLUMN priority SET DEFAULT 2;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.alerts.priority"
         },
         {
           "sql": "ALTER TABLE ONLY pages ALTER COLUMN priority SET DEFAULT 3;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.pages.priority"
         },
         {
           "sql": "ALTER TABLE events\nADD CONSTRAINT events_pop_check CHECK (population >= 0::double precision) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pop_check"
@@ -155,6 +177,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE events VALIDATE CONSTRAINT events_pop_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.events.events_pop_check",
@@ -166,6 +189,7 @@
       "steps": [
         {
           "sql": "COMMENT ON COLUMN alerts.priority IS 'Paging priority for this alert';",
+          "can_run_in_transaction": true,
           "type": "table.column.comment",
           "operation": "alter",
           "path": "public.alerts.priority"
@@ -176,6 +200,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS alerts_country_idx ON alerts (country);",
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "create",
           "path": "public.alerts.alerts_country_idx"
@@ -186,6 +211,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'alerts_country_idx'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index alerts_country_idx"
@@ -201,132 +227,154 @@
       "steps": [
         {
           "sql": "ALTER TABLE ONLY fleet DROP COLUMN wheels;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.fleet.wheels"
         },
         {
           "sql": "ALTER TABLE fleet_boats DROP COLUMN wheels;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.fleet_boats.wheels"
         },
         {
           "sql": "ALTER TABLE moving_child DROP COLUMN label_a;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.moving_child.label_a"
         },
         {
           "sql": "ALTER TABLE moving_child ADD COLUMN label_b text;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.moving_child.label_b"
         },
         {
           "sql": "ALTER TABLE multi_a ADD COLUMN added text;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.multi_a.added"
         },
         {
           "sql": "ALTER TABLE multi_child DROP COLUMN label_b;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.multi_child.label_b"
         },
         {
           "sql": "ALTER TABLE orphan DROP CONSTRAINT old_parent_pop_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.orphan.old_parent_pop_check"
         },
         {
           "sql": "ALTER TABLE products DROP CONSTRAINT products_price_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.products.products_price_check"
         },
         {
           "sql": "ALTER TABLE products DROP COLUMN legacy_code;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.products.legacy_code"
         },
         {
           "sql": "ALTER TABLE queue_events ADD COLUMN priority integer DEFAULT 1;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.queue_events.priority"
         },
         {
           "sql": "ALTER TABLE readings ALTER COLUMN scaled SET EXPRESSION AS ((raw * 4));",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.readings.scaled"
         },
         {
           "sql": "ALTER TABLE ONLY scaled_readings ALTER COLUMN scaled SET EXPRESSION AS ((raw * 3));",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.scaled_readings.scaled"
         },
         {
           "sql": "ALTER TABLE regions DROP CONSTRAINT regions_pop_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.regions.regions_pop_check"
         },
         {
           "sql": "ALTER TABLE regions DROP COLUMN elevation;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.regions.elevation"
         },
         {
           "sql": "ALTER TABLE regions ALTER COLUMN population TYPE bigint USING population::bigint;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.regions.population"
         },
         {
           "sql": "ALTER TABLE ONLY root_docs DROP COLUMN legacy;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.root_docs.legacy"
         },
         {
           "sql": "ALTER TABLE shared_a DROP COLUMN shared;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.shared_a.shared"
         },
         {
           "sql": "ALTER TABLE shared_b DROP COLUMN shared;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.shared_b.shared"
         },
         {
           "sql": "ALTER TABLE tickets ALTER COLUMN priority SET DEFAULT 2;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.tickets.priority"
         },
         {
           "sql": "ALTER TABLE ONLY incidents ALTER COLUMN priority SET DEFAULT 9;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.incidents.priority"
         },
         {
           "sql": "ALTER TABLE ONLY outages ALTER COLUMN priority SET DEFAULT 9;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.outages.priority"
         },
         {
           "sql": "ALTER TABLE users ADD CONSTRAINT users_email_not_null NOT NULL email NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.users.email"
@@ -337,6 +385,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE users VALIDATE CONSTRAINT users_email_not_null;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.users.email",
@@ -348,12 +397,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE ONLY vehicles DROP COLUMN wheels;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.vehicles.wheels"
         },
         {
           "sql": "ALTER TABLE villages ADD CONSTRAINT villages_population_not_null NOT NULL population NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.villages.population"
@@ -364,6 +415,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE villages VALIDATE CONSTRAINT villages_population_not_null;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.villages.population",
@@ -375,24 +427,28 @@
       "steps": [
         {
           "sql": "ALTER TABLE ONLY villages ALTER COLUMN population SET DEFAULT 1;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.villages.population"
         },
         {
           "sql": "ALTER TABLE ONLY villages ALTER COLUMN elevation DROP DEFAULT;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "alter",
           "path": "public.villages.elevation"
         },
         {
           "sql": "ALTER TABLE z_base DROP COLUMN common;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.z_base.common"
         },
         {
           "sql": "ALTER TABLE z_root ADD COLUMN region text;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.z_root.region"
@@ -403,6 +459,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS a_leaf_region_idx ON a_leaf (region);",
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "create",
           "path": "public.a_leaf.a_leaf_region_idx"
@@ -413,6 +470,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'a_leaf_region_idx'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index a_leaf_region_idx"
@@ -428,12 +486,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE z_hub ADD COLUMN region text;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "create",
           "path": "public.z_hub.region"
         },
         {
           "sql": "ALTER TABLE a_spoke\nADD CONSTRAINT a_spoke_uid_key UNIQUE (uid);",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.a_spoke.a_spoke_uid_key"
@@ -444,6 +504,7 @@
       "steps": [
         {
           "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS a_spoke_region_idx ON a_spoke (region);",
+          "can_run_in_transaction": false,
           "type": "table.index",
           "operation": "create",
           "path": "public.a_spoke.a_spoke_region_idx"
@@ -454,6 +515,7 @@
       "steps": [
         {
           "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nJOIN pg_namespace n ON c.relnamespace = n.oid\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'a_spoke_region_idx'\n  AND n.nspname = 'public';",
+          "can_run_in_transaction": true,
           "directive": {
             "type": "wait",
             "message": "Creating index a_spoke_region_idx"
@@ -469,54 +531,63 @@
       "steps": [
         {
           "sql": "ALTER TABLE boats DROP COLUMN wheels;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.boats.wheels"
         },
         {
           "sql": "ALTER TABLE books DROP COLUMN legacy_code;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.books.legacy_code"
         },
         {
           "sql": "ALTER TABLE m_middle DROP COLUMN common;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.m_middle.common"
         },
         {
           "sql": "ALTER TABLE ONLY mid_docs DROP COLUMN legacy;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.mid_docs.legacy"
         },
         {
           "sql": "ALTER TABLE shared_child DROP COLUMN shared;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.shared_child.shared"
         },
         {
           "sql": "ALTER TABLE trucks DROP COLUMN wheels;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.trucks.wheels"
         },
         {
           "sql": "ALTER TABLE g_leaf DROP COLUMN common;",
+          "can_run_in_transaction": true,
           "type": "table.column",
           "operation": "drop",
           "path": "public.g_leaf.common"
         },
         {
           "sql": "ALTER TABLE books DROP CONSTRAINT products_price_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "drop",
           "path": "public.books.products_price_check"
         },
         {
           "sql": "ALTER TABLE archived_gauge_readings\nADD CONSTRAINT gauge_readings_value_check CHECK (value > 10) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.archived_gauge_readings.gauge_readings_value_check"
@@ -527,6 +598,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE archived_gauge_readings VALIDATE CONSTRAINT gauge_readings_value_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.archived_gauge_readings.gauge_readings_value_check",
@@ -538,12 +610,14 @@
       "steps": [
         {
           "sql": "ALTER TABLE archived_gauge_readings INHERIT gauge_readings;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "inherit",
           "path": "public.archived_gauge_readings"
         },
         {
           "sql": "ALTER TABLE attach_child\nADD CONSTRAINT attach_parent_pop_check CHECK (population >= 0::double precision) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.attach_child.attach_parent_pop_check"
@@ -554,6 +628,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE attach_child VALIDATE CONSTRAINT attach_parent_pop_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.attach_child.attach_parent_pop_check",
@@ -565,18 +640,21 @@
       "steps": [
         {
           "sql": "ALTER TABLE attach_child INHERIT attach_parent;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "inherit",
           "path": "public.attach_child"
         },
         {
           "sql": "ALTER TABLE join_child INHERIT join_b;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "inherit",
           "path": "public.join_child"
         },
         {
           "sql": "ALTER TABLE moving_child\nADD CONSTRAINT base_b_id_check CHECK (id > 0) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.moving_child.base_b_id_check"
@@ -587,6 +665,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE moving_child VALIDATE CONSTRAINT base_b_id_check;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.moving_child.base_b_id_check",
@@ -598,18 +677,21 @@
       "steps": [
         {
           "sql": "ALTER TABLE moving_child INHERIT base_b;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "inherit",
           "path": "public.moving_child"
         },
         {
           "sql": "ALTER TABLE queue_alerts INHERIT queue_events;",
+          "can_run_in_transaction": true,
           "type": "table.inherit",
           "operation": "inherit",
           "path": "public.queue_alerts"
         },
         {
           "sql": "ALTER TABLE z_hub\nADD CONSTRAINT z_hub_favorite_uid_fkey FOREIGN KEY (favorite_uid) REFERENCES a_spoke (uid) NOT VALID;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.z_hub.z_hub_favorite_uid_fkey"
@@ -620,6 +702,7 @@
       "steps": [
         {
           "sql": "ALTER TABLE z_hub VALIDATE CONSTRAINT z_hub_favorite_uid_fkey;",
+          "can_run_in_transaction": true,
           "type": "table.constraint",
           "operation": "create",
           "path": "public.z_hub.z_hub_favorite_uid_fkey",

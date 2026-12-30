@@ -1,3 +1,4 @@
+-- pgschema:non_transactional=true
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-95791dbc_pgschema_new" ON entries (b);
 
 -- pgschema:wait

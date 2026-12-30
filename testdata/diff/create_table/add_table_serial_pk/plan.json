@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS users (\n    id SERIAL,\n    name text,\n    email text,\n    CONSTRAINT users_pkey PRIMARY KEY (id)\n);",
+          "can_run_in_transaction": true,
           "type": "table",
           "operation": "create",
           "path": "public.users"

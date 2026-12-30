@@ -10,6 +10,7 @@
       "steps": [
         {
           "sql": "COMMENT ON TABLE inventory IS NULL;",
+          "can_run_in_transaction": true,
           "type": "table.comment",
           "operation": "alter",
           "path": "public.inventory"
