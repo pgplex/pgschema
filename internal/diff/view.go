@@ -900,6 +900,22 @@ func viewDependsOnTable(view *ir.View, tableSchema, tableName string) bool {
 	return false
 }
 
+// viewReadsDroppedRelation reports whether a view's definition reads one of
+// the tables or views a migration drops.
+func viewReadsDroppedRelation(view *ir.View, tables []*ir.Table, views []*ir.View) bool {
+	for _, table := range tables {
+		if viewDependsOnTable(view, table.Schema, table.Name) {
+			return true
+		}
+	}
+	for _, dropped := range views {
+		if viewDependsOnTable(view, dropped.Schema, dropped.Name) {
+			return true
+		}
+	}
+	return false
+}
+
 // buildModifiedTableAddedColumnLookup returns a map of lowercased schema.tableName
 // to a set of column names being added by ALTER TABLE on that table. Column
 // names keep their spelling: containsIdentifier matches a name that needs

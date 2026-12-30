@@ -298,21 +298,6 @@ func TestTenantApplyLeavesPublicAlone(t *testing.T) {
 			`CREATE TABLE item (id int, b bigint); CREATE VIEW a_v AS SELECT id, b FROM item; CREATE VIEW b_v AS SELECT b FROM a_v; CREATE MATERIALIZED VIEW c_mv AS SELECT b FROM b_v; CREATE INDEX c_mv_b ON c_mv (b);`},
 	}
 
-	// These plans do not apply to public either: a statement comes after the
-	// one that already removed its object, or before the one it needs. Here
-	// they only have to leave public as it was.
-	failsInAnySchema := map[string]bool{
-		"partitioned_index_changed_under_the_same_names":        true,
-		"partitioned_index_dropped_after_its_partition":         true,
-		"dropped_table_typed_column":                            true,
-		"materialized_view_off_dropped_view":                    true,
-		"materialized_view_off_view_off_dropped_view":           true,
-		"view_replaced_off_dropped_view_read_by_new_view":       true,
-		"aggregate_restated_off_dropped_table":                  true,
-		"dropped_table_typed_column_with_index":                 true,
-		"dropped_table_typed_array_column_of_partitioned_table": true,
-	}
-
 	// What public holds, as pgschema dumps it and as the catalogs list it.
 	snapshot := func(t *testing.T, db *targetDB) string {
 		dump, err := db.cli(t, "dump", "--schema", "public")
@@ -353,9 +338,6 @@ SELECT coalesce(string_agg(x, E'\n' ORDER BY x), '') FROM (
 			err := db.tryApply("tenant", p)
 
 			require.Equal(t, before, snapshot(t, db), "apply to tenant changed public; plan:\n%s", sqlOf(p))
-			if failsInAnySchema[tc.name] {
-				return
-			}
 			require.NoError(t, err, "plan:\n%s", sqlOf(p))
 			db.requireNoChanges(t, "tenant")
 		})

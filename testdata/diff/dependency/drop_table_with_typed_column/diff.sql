@@ -1,0 +1,7 @@
+DROP TABLE IF EXISTS point_pair CASCADE;
+
+ALTER TABLE shape DROP COLUMN IF EXISTS corner;
+
+ALTER TABLE shape DROP COLUMN IF EXISTS corners;
+
+DROP INDEX IF EXISTS shape_corner_idx;

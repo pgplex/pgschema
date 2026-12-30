@@ -905,10 +905,21 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	newAggregates := schemaObjects(newIR, func(s *ir.Schema) map[string]*ir.Aggregate { return s.Aggregates }, func(o *ir.Aggregate) string { return o.Schema })
 	var keptAggregates []oldNew[*ir.Aggregate]
 	diff.addedAggregates, diff.droppedAggregates, keptAggregates = splitByKey(oldAggregates, newAggregates)
+	// An aggregate depends on its support functions, and a dropped function
+	// goes in the drop phase, ahead of the modify phase that would replace the
+	// aggregate. An aggregate changed away from a dropped function is
+	// therefore dropped there too, before the function, and created again.
+	droppedFunctionLookup := buildFunctionLookup(diff.droppedFunctions)
 	for _, aggregate := range keptAggregates {
-		if !aggregatesEqual(aggregate.Old, aggregate.New) {
-			diff.modifiedAggregates = append(diff.modifiedAggregates, &aggregateDiff{Old: aggregate.Old, New: aggregate.New})
+		if aggregatesEqual(aggregate.Old, aggregate.New) {
+			continue
 		}
+		if aggregateUsesFunction(aggregate.Old, droppedFunctionLookup) {
+			diff.droppedAggregates = append(diff.droppedAggregates, aggregate.Old)
+			diff.addedAggregates = append(diff.addedAggregates, aggregate.New)
+			continue
+		}
+		diff.modifiedAggregates = append(diff.modifiedAggregates, &aggregateDiff{Old: aggregate.Old, New: aggregate.New})
 	}
 
 	// Compare types across all schemas
@@ -941,8 +952,11 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// The live (old) definition is what holds the dependency.
 			// Likewise for a view that calls a function being dropped and
 			// created again, e.g. for a return type change (#601).
+			// And for a view that reads a table or a view being dropped:
+			// DROP ... CASCADE of that relation takes the view with it.
 			dependsOnRecreated := viewDependsOnRecreatedColumn(oldView, diff.modifiedTables) ||
-				referencesNewFunction(oldView.Definition, oldView.Schema, recreatedFunctionLookup)
+				referencesNewFunction(oldView.Definition, oldView.Schema, recreatedFunctionLookup) ||
+				viewReadsDroppedRelation(oldView, diff.droppedTables, diff.droppedViews)
 			// Check if the view definition itself changed (excluding options).
 			// This is used to decide if materialized views need DROP+CREATE:
 			// option-only changes should use ALTER VIEW SET/RESET, not recreation.
@@ -1921,6 +1935,10 @@ func (d *ddlDiff) collectMigrationSQL(targetSchema string, collector *diffCollec
 	// This must happen BEFORE table operations to avoid dependency errors
 	d.generatePreDropMaterializedViewsSQL(targetSchema, collector, preDroppedViews)
 
+	// Likewise the kept views that read a view being dropped: DROP VIEW ...
+	// CASCADE would take them, and their own drop would then find nothing.
+	d.preDropViewsWithDependents(d.recreatedViewsReadingDroppedViews(preDroppedViews), targetSchema, collector, preDroppedViews)
+
 	// Release sequences whose owning column is about to be dropped, so the
 	// drop does not cascade to a sequence the desired state still needs.
 	for _, seq := range d.releasedSequenceOwners {
@@ -2039,6 +2057,20 @@ func (d *ddlDiff) generatePreDropMaterializedViewsSQL(targetSchema string, colle
 			}
 		}
 	}
+}
+
+// recreatedViewsReadingDroppedViews returns the old definitions of the views
+// marked RequiresRecreate, and not dropped yet, that read a view this
+// migration drops.
+func (d *ddlDiff) recreatedViewsReadingDroppedViews(preDropped map[string]bool) []*ir.View {
+	var views []*ir.View
+	for _, vd := range d.modifiedViews {
+		if vd.RequiresRecreate && !preDropped[vd.Old.Schema+"."+vd.Old.Name] &&
+			viewReadsDroppedRelation(vd.Old, nil, d.droppedViews) {
+			views = append(views, vd.Old)
+		}
+	}
+	return views
 }
 
 // generatePreDropRecreatedRegularViewsSQL pre-drops regular (non-materialized)

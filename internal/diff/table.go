@@ -831,6 +831,8 @@ func generateModifyTablesSQL(diffs []*tableDiff, droppedTables []*ir.Table, fkPr
 		preDroppedFKSet[constraintPathKey(fk)] = true
 	}
 
+	leaveOutAttachedIndexDrops(diffs)
+
 	// Diffs are already sorted by the Diff operation
 	for _, diff := range diffs {
 		// Build a set of columns being dropped (DROP COLUMN will remove dependent constraints)
@@ -1531,6 +1533,32 @@ func indexReferencesColumns(index *ir.Index, columns map[string]bool) bool {
 	return index.IsPartial && exprReferencesAnyColumn(index.Where, columns)
 }
 
+// leaveOutAttachedIndexDrops removes the dropped indexes that are attached to
+// a partitioned index this migration drops as well. PostgreSQL drops them with
+// it, and refuses to drop them on their own while they are attached. A
+// partition this migration detaches takes its indexes along, so those keep
+// their drop.
+func leaveOutAttachedIndexDrops(diffs []*tableDiff) {
+	dropped := make(map[ir.IndexRef]bool)
+	for _, td := range diffs {
+		for _, index := range td.DroppedIndexes {
+			dropped[ir.IndexRef{Schema: index.Schema, Name: index.Name}] = true
+		}
+	}
+	for _, td := range diffs {
+		if td.PartitionChanged && td.OldPartitionOf != "" {
+			continue
+		}
+		var remaining []*ir.Index
+		for _, index := range td.DroppedIndexes {
+			if index.ParentIndex == "" || !dropped[ir.IndexRef{Schema: index.ParentIndexSchema, Name: index.ParentIndex}] {
+				remaining = append(remaining, index)
+			}
+		}
+		td.DroppedIndexes = remaining
+	}
+}
+
 // generateAlterTableStatements generates SQL statements for table modifications
 // Note: DroppedTriggers are skipped here because they are already processed in the DROP phase
 // (see generateDropTriggersFromModifiedTables in trigger.go)
@@ -1623,7 +1651,17 @@ func (td *tableDiff) generateAlterTableStatements(targetSchema string, collector
 		if td.DropColumnOnly[column.Name] {
 			tableName = "ONLY " + tableName
 		}
-		sql := fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", tableName, ir.QuoteIdentifier(column.Name))
+		// DROP TABLE ... CASCADE of the table a column is typed on has
+		// already taken the column.
+		ifExists := ""
+		rowType := extractBaseTypeName(column.DataType)
+		if !strings.Contains(rowType, ".") {
+			rowType = td.Table.Schema + "." + rowType
+		}
+		if droppedTableSet[rowType] {
+			ifExists = "IF EXISTS "
+		}
+		sql := fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s%s;", tableName, ifExists, ir.QuoteIdentifier(column.Name))
 
 		context := &diffContext{
 			Type:                DiffTypeTableColumn,
