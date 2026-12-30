@@ -34,6 +34,10 @@ When using an external database:
 4. **Comparison**: The desired state is compared with your target database's current state
 5. **Cleanup**: The temporary schema is dropped (best effort) after plan generation
 
+A statement in your schema files that changes an object named without a schema only ever means an object of the temporary schema. This covers `ALTER`, `DROP`, `COMMENT ON`, `GRANT`, `REVOKE`, `CREATE INDEX ... ON` and the like, as well as `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE`. If your files do not create that object, or create it further down, the statement fails with `does not exist`, or does nothing when it says `IF EXISTS`. It never changes an object of that name in the plan database's `public` schema.
+
+Names that a statement only reads, such as the type of a column or the table a foreign key references, are still looked up in `public` after the temporary schema. That is how extension types resolve.
+
 ## Basic Usage
 
 ### With Plan Command
@@ -76,9 +80,11 @@ Extension-owned objects are also unmanaged. `dump` omits their definitions and
 privileges, and `plan` leaves them alone. This includes privileges changed after
 installation, such as a custom grant on `spatial_ref_sys` or a revoked `PUBLIC`
 grant on an extension function. Manage those privileges separately; do not put
-extension-member `GRANT`/`REVOKE` statements in the desired schema. In an external
-plan database those statements can affect the preinstalled extension itself,
-outside the temporary schema, without representing a managed change.
+extension-member `GRANT`/`REVOKE` statements in the desired schema. An external
+plan database refuses one that names the object without a schema, or with the
+managed schema: your schema files do not create that object. Written with another
+schema, the statement changes the preinstalled extension itself, outside the
+temporary schema, without representing a managed change.
 
 Application objects that use extension types or functions remain managed,
 including their privileges. Membership is determined from PostgreSQL's dependency

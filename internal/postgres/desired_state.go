@@ -1061,6 +1061,23 @@ func enhanceApplyError(err error, sql string) error {
 	return fmt.Errorf("%w\n\nError location (line %d, column %d):\n%s", err, line, col, snippet.String())
 }
 
+// droppedRelationMissing is how PostgreSQL reports a DROP of a relation that
+// is not there. Unlike every other statement, it leaves the schema out.
+var droppedRelationMissing = regexp.MustCompile(`^(table|sequence|view|materialized view|index|foreign table) ".*" does not exist$`)
+
+// hintMissingTarget reports, with the error it gives the hint to, whether the
+// error says that the temporary schema lacks an object. Only a statement whose
+// target was named there fails so (qualifyWriteTargets, qualifyDDLTargets):
+// the schema files change something they do not create, or not before.
+func hintMissingTarget(err error, tempSchema string) (error, bool) {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || !slices.Contains([]string{"42P01", "42704", "42883"}, pgErr.Code) ||
+		!strings.Contains(pgErr.Message, tempSchema) && !droppedRelationMissing.MatchString(pgErr.Message) {
+		return err, false
+	}
+	return fmt.Errorf("%w\nHint: the schema files do not create this object before the statement that changes it. A statement about an object that names no schema means one of the schema files, never one that already exists in the plan database. Move the statement after the CREATE, or remove it", err), true
+}
+
 // hintOnSQLState appends hint when the error (or a wrapped error) is a
 // PostgreSQL error whose SQLSTATE is one of codes.
 func hintOnSQLState(err error, hint string, codes ...string) error {

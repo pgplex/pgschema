@@ -152,6 +152,7 @@ PGAPPNAME=pgschema
 - Validates major version compatibility with target database (exact match required)
 - Cleans up temporary schemas after use (best effort)
 - Useful for environments where embedded postgres has limitations (ARM architectures, containerized environments)
+- Its `public` schema is real and on the search path, so a statement of the schema files must not find its target there. `qualifyWriteTargets` (both providers) names the temporary schema in the target of DML. `qualifyDDLTargets` (`internal/postgres/ddl_targets.go`, external only) does the same for the object of `ALTER`, `DROP`, `COMMENT`, `SECURITY LABEL`, `GRANT`, `REVOKE` and `REFRESH`, an attached or detached partition, and the table of `CREATE INDEX`, `TRIGGER`, `POLICY`, `RULE` and `STATISTICS`. Names that are only read stay on the search path. `hintMissingTarget` explains the `does not exist` that results. Bodies of `DO` blocks and functions are not rewritten
 
 ## Common Development Workflows
 
