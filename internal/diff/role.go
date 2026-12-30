@@ -8,6 +8,13 @@ import (
 	"github.com/pgplex/pgschema/ir"
 )
 
+// MissingRoleError is the error for a role that the target lacks and that no
+// [cluster.roles] section creates. use says where the role is named, as in
+// "is the [schema] owner in pgschema.toml".
+func MissingRoleError(name, use string) error {
+	return fmt.Errorf("role %s %s but does not exist on the target database; create it on the target first, or add a [cluster.roles] section for it in pgschema.toml, see https://www.pgschema.com/cli/roles", ir.QuoteIdentifier(name), use)
+}
+
 // GenerateClusterMigration compares the [cluster] table with the target's
 // roles and memberships. Unlike the schema, the desired side is the config
 // itself: role attributes and memberships compare directly with the catalogs,
@@ -71,7 +78,7 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 	for _, pair := range config.Memberships() {
 		for _, name := range []string{pair.Member, pair.Role} {
 			if !current.Existing[name] && !config.Creates(name) {
-				return nil, nil, fmt.Errorf("role %s is named in a membership of [cluster] but does not exist on the target database and has no cluster.roles.%s section to create it", ir.QuoteIdentifier(name), name)
+				return nil, nil, MissingRoleError(name, "is named in a membership under [cluster] in pgschema.toml")
 			}
 		}
 		existing := rows[pair]

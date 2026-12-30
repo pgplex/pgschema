@@ -102,7 +102,7 @@ RESET ROLE;`)
 	require.ErrorContains(t, err, "list mo_reporting under cluster.roles.mo_team members")
 	configure(`member_of = ["mo_absent"]`)
 	_, err = db.tryPlan("public")
-	require.ErrorContains(t, err, "mo_absent is named in a membership")
+	require.ErrorContains(t, err, "role mo_absent is named in a membership under [cluster] in pgschema.toml but does not exist on the target database; create it on the target first, or add a [cluster.roles] section for it in pgschema.toml")
 
 	// Omitted means none. The grant in the managed role is not affected.
 	configure("")

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/ir"
 )
 
@@ -27,7 +28,7 @@ func validateOwner(ctx context.Context, cfg *util.ConnectionConfig, table, owner
 	var found int
 	err = conn.QueryRowContext(ctx, "SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1", owner).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("role %s is the [%s] owner in pgschema.toml but does not exist on the target database; create it on the target first, or declare it under [cluster] in pgschema.toml", ir.QuoteIdentifier(owner), table)
+		return diff.MissingRoleError(owner, fmt.Sprintf("is the [%s] owner in pgschema.toml", table))
 	}
 	if err != nil {
 		return fmt.Errorf("check the %s owner: %w", table, err)

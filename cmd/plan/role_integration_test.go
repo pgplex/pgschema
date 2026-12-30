@@ -82,7 +82,6 @@ func TestEmbeddedPlanDB_StubsReferencedRoles(t *testing.T) {
 			GRANT SELECT ON users TO ghost_role;
 		`)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "ghost_role")
-		require.Contains(t, err.Error(), "does not exist on the target database")
+		require.Contains(t, err.Error(), "role ghost_role is referenced by the schema but does not exist on the target database; create it on the target first, or add a [cluster.roles] section for it in pgschema.toml")
 	})
 }

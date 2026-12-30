@@ -183,7 +183,7 @@ func TestGlobalDefaultPrivilegesValidation(t *testing.T) {
 	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = [\"validation_creator\"]")
 	writeFile(t, "schema.sql", "")
 	_, err := db.tryPlan("public")
-	require.ErrorContains(t, err, "validation_creator does not exist")
+	require.ErrorContains(t, err, "role validation_creator is a [database] default_privileges creator in pgschema.toml but does not exist on the target database; create it on the target first, or add a [cluster.roles] section for it in pgschema.toml")
 	db.Exec(t, `
 CREATE ROLE validation_creator;
 CREATE ROLE validation_reader;

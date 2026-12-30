@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/pgplex/pgschema/cmd/util"
+	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/internal/postgres"
 	"github.com/pgplex/pgschema/ir"
 )
@@ -56,15 +57,18 @@ func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, de
 	var missing []string
 	for _, role := range referenced {
 		if !existing[role] && !cluster.Creates(role) {
-			missing = append(missing, ir.QuoteIdentifier(role))
+			missing = append(missing, role)
 		}
 	}
 	switch len(missing) {
 	case 0:
 		return nil
 	case 1:
-		return fmt.Errorf("role %s is referenced by the schema but does not exist on the target database; create it on the target first, or declare it under [cluster] in pgschema.toml, see https://www.pgschema.com/cli/roles", missing[0])
+		return diff.MissingRoleError(missing[0], "is referenced by the schema")
 	default:
-		return fmt.Errorf("roles %s are referenced by the schema but do not exist on the target database; create them on the target first, or declare them under [cluster] in pgschema.toml, see https://www.pgschema.com/cli/roles", strings.Join(missing, ", "))
+		for i, role := range missing {
+			missing[i] = ir.QuoteIdentifier(role)
+		}
+		return fmt.Errorf("roles %s are referenced by the schema but do not exist on the target database; create them on the target first, or add a [cluster.roles] section for each in pgschema.toml, see https://www.pgschema.com/cli/roles", strings.Join(missing, ", "))
 	}
 }

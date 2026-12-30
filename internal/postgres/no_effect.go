@@ -9,8 +9,10 @@ import (
 type NoEffectKind string
 
 const (
-	// NoEffectOwner is ALTER <object> ... OWNER TO: ownership follows the
-	// pg_dump --no-owner model and is never compared (issue #602).
+	// NoEffectOwner is ALTER <object> ... OWNER TO, for every kind of object:
+	// ownership follows the pg_dump --no-owner model and is never compared
+	// (issue #602). A language, a server or a publication is not in the
+	// temporary schema, so the statement would change a real owner.
 	NoEffectOwner NoEffectKind = "owner"
 	// NoEffectGlobalDefaultPrivileges is ALTER DEFAULT PRIVILEGES without
 	// IN SCHEMA: a database-wide default ACL, not schema-level state (issue #603).
@@ -50,16 +52,6 @@ type NoEffectStatement struct {
 	// Partial is set when only one action of the statement has no effect: an
 	// OWNER TO sharing an ALTER TABLE with other actions. The rest still plans.
 	Partial bool
-}
-
-// ownerAlterKinds are the ALTER targets whose OWNER TO is reported, mapped to the
-// keyword that must follow for two-word kinds. ALTER FOREIGN DATA WRAPPER and
-// the like are left alone.
-var ownerAlterKinds = map[string]string{
-	"table": "", "view": "", "index": "", "sequence": "",
-	"function": "", "procedure": "", "routine": "", "aggregate": "",
-	"type": "", "domain": "",
-	"materialized": "view", "foreign": "table",
 }
 
 // namedKinds are the objects a statement names from outside the temporary
@@ -174,16 +166,18 @@ func isUserMapping(tokens []sqlToken) bool {
 }
 
 // ownerNameIntroducers precede an identifier, so an `owner` that follows one is
-// a column, attribute or constraint being renamed, not the OWNER TO action.
+// a column, attribute or constraint being renamed, or the last part of a
+// setting's name (SET app.owner TO ...), not the OWNER TO action.
 var ownerNameIntroducers = map[string]bool{
-	"rename": true, "column": true, "attribute": true, "constraint": true,
+	"rename": true, "column": true, "attribute": true, "constraint": true, ".": true,
 }
 
 // StripNoEffectStatements removes statements that cannot be applied in the
 // plan schema. Global default privileges can be planned separately, directly
 // from the target catalogs. On an external plan database a global ALTER DEFAULT
-// PRIVILEGES would otherwise persist and a schema or database OWNER TO would
-// change a real owner; an OWNER TO role is not stubbed there either. So would
+// PRIVILEGES would otherwise persist and an OWNER TO on a schema, a database,
+// a language or another object outside the temporary schema would change a
+// real owner; an OWNER TO role is not stubbed there either. So would
 // any other statement that names a schema or a database: a grant on one, its
 // comment, a database setting. A statement on a tablespace changes one of the
 // plan database's whole cluster.
@@ -258,10 +252,6 @@ func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial b
 		return NoEffectGlobalDefaultPrivileges, whole, false
 	}
 
-	second, ok := ownerAlterKinds[tokens[1].text]
-	if !ok || tokens[1].quoted || (second != "" && !tokens[2].isKeyword(second)) {
-		return "", span{}, false
-	}
 	isComma := func(i int) bool {
 		return i < len(tokens) && tokens[i].depth == 0 && tokens[i].isKeyword(",")
 	}
