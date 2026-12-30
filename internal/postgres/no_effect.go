@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -318,4 +319,71 @@ func tokenize(s string) []sqlToken {
 		i++
 	}
 	return tokens
+}
+
+// unmanagedGrantTargets follow ON in grants pgschema does not compare for any
+// grantee.
+var unmanagedGrantTargets = map[string]bool{
+	"schema": true, "database": true, "language": true, "tablespace": true,
+	"foreign": true, "large": true, "parameter": true,
+}
+
+// sessionRoles are the grantee keywords that resolve to the login running the
+// statement.
+var sessionRoles = map[string]bool{"current_user": true, "current_role": true, "session_user": true}
+
+// GrantsToRole returns the object GRANT statements in sql that name role as a
+// grantee, with whitespace collapsed. role is the login that loads the schema
+// file into the plan database. It owns every object there, and PostgreSQL
+// records no grant to an owner, so these grants never reach the comparison.
+// The statements stay in the SQL: other grantees in them are still compared.
+//
+// A grant of column privileges alone is left out, because PostgreSQL records
+// those for an owner too. The scan is textual, like StripNoEffectStatements.
+func GrantsToRole(sql, role string) []string {
+	if role == "" {
+		return nil
+	}
+	masked := maskNonCode(sql)
+	var found []string
+	for _, span := range splitStatementSpans(masked) {
+		tokens := tokenize(masked[span.start:span.end])
+		if len(tokens) < 6 || !tokens[0].isKeyword("grant") {
+			continue
+		}
+		top := func(i int, keyword string) bool { return tokens[i].depth == 0 && tokens[i].isKeyword(keyword) }
+		on := slices.IndexFunc(tokens, func(t sqlToken) bool { return t.depth == 0 && t.isKeyword("on") })
+		if on < 0 || on+1 >= len(tokens) || unmanagedGrantTargets[tokens[on+1].text] && !tokens[on+1].quoted {
+			continue
+		}
+		// Every privilege with a column list is a column grant.
+		objectLevel, columns := false, false
+		for i := 1; i <= on; i++ {
+			switch {
+			case i == on || top(i, ","):
+				objectLevel = objectLevel || !columns
+				columns = false
+			case tokens[i].text == "(":
+				columns = true
+			}
+		}
+		if !objectLevel {
+			continue
+		}
+		to := on + 1
+		for to < len(tokens) && !top(to, "to") {
+			to++
+		}
+		for i := to + 1; i < len(tokens) && !top(i, "with") && !top(i, "granted"); i++ {
+			grantee := tokens[i]
+			if grantee.depth != 0 || grantee.isKeyword(",") || grantee.isKeyword("group") {
+				continue
+			}
+			if grantee.text == role || !grantee.quoted && sessionRoles[grantee.text] {
+				found = append(found, strings.Join(strings.Fields(masked[span.start+tokens[0].pos:span.end]), " "))
+				break
+			}
+		}
+	}
+	return found
 }

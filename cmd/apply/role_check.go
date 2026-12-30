@@ -24,6 +24,7 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *
 		membership       postgres.MembershipChange
 	}
 	var hasDefaults, hasMemberships bool
+	declared := project.Cluster.MembershipOptions()
 	var steps []checkedStep
 	var names []string
 	for _, group := range p.Groups {
@@ -41,16 +42,16 @@ func checkRolePermissions(p *plan.Plan, target *util.ConnectionConfig, project *
 				if (membership && len(path) != 2) || (!membership && len(path) != 1) {
 					return fmt.Errorf("invalid %s path %s", step.Type, step.Path)
 				}
-				if !project.Cluster.Creates(path[0]) {
+				// A grant in a role without a section belongs to the member's
+				// member_of list.
+				if !project.Cluster.Creates(path[0]) && !(membership && project.Cluster.Creates(path[1])) {
 					return fmt.Errorf("saved plan changes role %s outside the configured [cluster.roles]. Regenerate the plan. Nothing was applied", ir.QuoteIdentifier(path[0]))
 				}
 				if membership {
-					listed := slices.ContainsFunc(project.Cluster.Roles[path[0]].Members, func(m ir.MembershipConfig) bool {
-						return m.Role == path[1]
-					})
+					_, listed := declared[ir.RoleMembershipPair{Role: path[0], Member: path[1]}]
 					wantListed := step.Operation != diff.DiffOperationDrop.String()
 					if listed != wantListed {
-						return fmt.Errorf("saved plan conflicts with the configured members for %s. Regenerate the plan. Nothing was applied", step.Path)
+						return fmt.Errorf("saved plan conflicts with the configured members and member_of for %s. Regenerate the plan. Nothing was applied", step.Path)
 					}
 					hasMemberships = true
 				}
@@ -365,12 +366,11 @@ func (a *roleAuthority) membership(step plan.Step, change postgres.MembershipCha
 }
 
 func (a *roleAuthority) checkAdminRemoval(role, member, grantor string, config *ir.ClusterConfig, drop bool) error {
-	// Removing ADMIN while retaining the member requires an explicit
-	// option. An omitted member instead loses the entire membership.
-	if !drop && !slices.ContainsFunc(config.Roles[role].Members, func(entry ir.MembershipConfig) bool {
-		return entry.Role == member && entry.Admin != nil && !*entry.Admin
-	}) {
-		return fmt.Errorf("cannot demote an administrator without an explicit admin = false in the project configuration")
+	// A listed member keeps ADMIN only when its entry says admin = true.
+	// An omitted member instead loses the entire membership.
+	entry := config.MembershipOptions()[ir.RoleMembershipPair{Role: role, Member: member}]
+	if !drop && entry.Admin != nil && *entry.Admin {
+		return fmt.Errorf("cannot demote an administrator the project configuration lists with admin = true")
 	}
 	// An earlier GRANT may have used this administrator as its implicit
 	// grantor. Keep at least one ADMIN grant while dependents remain.

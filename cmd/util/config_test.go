@@ -582,6 +582,34 @@ owner = "app_owner"
 }
 
 // Duplicate names declare a single membership.
+func TestLoadConfig_ClusterMemberOf(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, `
+[cluster.roles.app_reporting]
+member_of = ["pg_read_all_data", { role = "Analytics.Readers", set = false }]
+
+[cluster.roles.app_runtime]
+members = ["app_reporting", "app_login"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cluster := config.Cluster
+	var pairs []string
+	for _, pair := range cluster.Memberships() {
+		pairs = append(pairs, pair.Member+" in "+pair.Role)
+	}
+	if got, want := strings.Join(pairs, ", "), "app_reporting in Analytics.Readers, app_login in app_runtime, app_reporting in app_runtime, app_reporting in pg_read_all_data"; got != want {
+		t.Errorf("Memberships() = %s, want %s", got, want)
+	}
+	if got, want := strings.Join(cluster.ReferencedRoles(), ","), "Analytics.Readers,app_login,app_reporting,app_runtime,pg_read_all_data"; got != want {
+		t.Errorf("ReferencedRoles() = %s, want %s", got, want)
+	}
+	entry, listed := cluster.MembershipOptions()[ir.RoleMembershipPair{Role: "Analytics.Readers", Member: "app_reporting"}]
+	if !listed || entry.Set == nil || *entry.Set || entry.Admin != nil {
+		t.Errorf("options of the member_of entry = %+v, %v", entry, listed)
+	}
+}
+
 func TestLoadConfig_ClusterMembershipDeclaredTwice(t *testing.T) {
 	config, err := LoadConfig(writeConfig(t, `
 [cluster.roles.team]
@@ -622,7 +650,9 @@ members = [
 	options := map[ir.RoleMembershipPair]ir.MembershipConfig{
 		pair("Mixed.Login"): {Role: "Mixed.Login", Admin: &no, Inherit: &yes, Set: &no},
 		pair("admin"):       {Role: "admin", Admin: &yes, Inherit: &no, Set: &no},
-		pair("writer"):      {Role: "writer", Set: &no},
+		// A bare name is an entry too: its options are those of a plain grant.
+		pair("reader"): {Role: "reader"},
+		pair("writer"): {Role: "writer", Set: &no},
 	}
 	if got := config.Cluster.MembershipOptions(); !reflect.DeepEqual(got, options) {
 		t.Errorf("MembershipOptions() = %+v, want %+v", got, options)
@@ -666,7 +696,12 @@ func TestLoadConfig_ClusterInvalid(t *testing.T) {
 		{name: "implicit membership", content: "[cluster.roles.app]\nmembers = [\"pg_database_owner\"]\n", want: "membership is implicit"},
 		{name: "indirect membership cycle", content: "[cluster.roles.a]\nmembers = [\"b\"]\n[cluster.roles.b]\nmembers = [\"c\"]\n[cluster.roles.c]\nmembers = [\"a\"]\n", want: "membership cycle"},
 		{name: "connection limit overflow", content: "[cluster.roles.app]\nconnection_limit = 2147483648\n", want: "connection_limit is 2147483648"},
-		{name: "removed member_of", content: "[cluster.roles.app]\nmember_of = [\"old\"]\n", want: "use members on the granted role"},
+		{name: "member_of a managed role", content: "[cluster.roles.app]\nmember_of = [\"team\"]\n[cluster.roles.team]\n", want: "list app under cluster.roles.team members"},
+		{name: "member_of itself", content: "[cluster.roles.app]\nmember_of = [\"app\"]\n", want: "member_of names the role itself"},
+		{name: "member_of the database owner", content: "[cluster.roles.app]\nmember_of = [\"pg_database_owner\"]\n", want: "membership is implicit"},
+		{name: "member_of options conflict", content: "[cluster.roles.app]\nmember_of = [\"ext\", {role = \"ext\", admin = true}]\n", want: "conflicting membership options"},
+		{name: "member_of unknown option", content: "[cluster.roles.app]\nmember_of = [{role = \"ext\", login = true}]\n", want: "unknown key"},
+		{name: "cycle through member_of", content: "[cluster.roles.app]\nmember_of = [\"ext\"]\nmembers = [\"ext\"]\n", want: "membership cycle"},
 		{name: "member of itself", content: "[cluster.roles.app]\nmembers = [\"app\"]\n", want: "names the role itself"},
 		{name: "empty member", content: "[cluster.roles.app]\nmembers = [\"\"]\n", want: "empty role name"},
 		{name: "connection limit below -1", content: "[cluster.roles.app]\nconnection_limit = -2\n", want: "connection_limit is -2"},

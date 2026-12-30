@@ -54,3 +54,16 @@ func splitPlanStatements(w io.Writer, desiredSQL string, creators []string) (str
 	}
 	return stripped, rules, nil
 }
+
+// warnPlanRoleGrants reports the object grants to planRole, the login that
+// loads the schema file into the plan database. keepPlanRoleGrants leaves
+// them out of the comparison, so without this they would do nothing in silence.
+func warnPlanRoleGrants(w io.Writer, desiredSQL, planRole string) {
+	if planRole == "PUBLIC" {
+		return
+	}
+	for _, statement := range postgres.GrantsToRole(desiredSQL, planRole) {
+		fmt.Fprintf(w, "Warning: the grant to %s has no effect: %s\n  %s loads the schema file into the plan database and owns every object there, so its object grants are not compared; manage them in PostgreSQL or grant to a group role, see https://www.pgschema.com/cli/owner#privileges\n",
+			ir.QuoteIdentifier(planRole), statement, ir.QuoteIdentifier(planRole))
+	}
+}

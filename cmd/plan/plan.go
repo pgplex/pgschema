@@ -315,6 +315,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if err != nil {
 		return nil, err
 	}
+	warnPlanRoleGrants(warningWriter, desiredState, config.providerConnection(provider).User)
 
 	// Get current state from target database
 	target := config.TargetConfig()

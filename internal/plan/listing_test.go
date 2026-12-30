@@ -101,13 +101,23 @@ func TestListing_RoleFlags(t *testing.T) {
 		{Type: "role", Operation: "alter", Path: "retired", SQL: "ALTER ROLE retired WITH NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOLOGIN NOREPLICATION NOBYPASSRLS;"},
 		{Type: "role", Operation: "create", Path: "plain", SQL: "CREATE ROLE plain;"},
 		{Type: "role", Operation: "create", Path: `"user.SUPERUSER"`, SQL: `CREATE ROLE "user.SUPERUSER" /* LOGIN */ WITH CONNECTION LIMIT 5 PASSWORD 'BYPASSRLS';`},
+		// The limit is the only attribute that is not a flag.
+		{Type: "role", Operation: "alter", Path: "limited", SQL: "ALTER ROLE limited WITH CONNECTION LIMIT 12;"},
+		{Type: "role", Operation: "alter", Path: "unlimited", SQL: "alter role unlimited with nologin connection /* 3 */ limit\n  -1;"},
+		// Nothing but a number is ever printed from the statement.
+		{Type: "role", Operation: "alter", Path: "edited", SQL: "ALTER ROLE edited WITH LOGIN CONNECTION LIMIT many;"},
+		{Type: "role", Operation: "alter", Path: `"connection limit 9"`, SQL: `ALTER ROLE "connection limit 9" WITH LOGIN PASSWORD 'CONNECTION LIMIT 7';`},
 	}}}}
 	assertLines(t, listingOf(t, humanBothWays(t, p), "Roles:"), []string{
+		"  ~ connection limit 9 (LOGIN)",
+		"  ~ edited (LOGIN)",
+		"  ~ limited (CONNECTION LIMIT 12)",
 		"  ~ operator (SUPERUSER, CREATEDB, CREATEROLE, INHERIT, LOGIN, REPLICATION, BYPASSRLS)",
 		"  + plain",
 		"  + reporting (LOGIN, BYPASSRLS)",
 		"  ~ retired (NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOLOGIN, NOREPLICATION, NOBYPASSRLS)",
-		"  + user.SUPERUSER",
+		"  ~ unlimited (NOLOGIN, CONNECTION LIMIT -1)",
+		"  + user.SUPERUSER (CONNECTION LIMIT 5)",
 	})
 }
 

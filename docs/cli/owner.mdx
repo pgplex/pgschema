@@ -74,7 +74,11 @@ Manage object grants to the schema owner like grants to any other role. For exam
 GRANT SELECT ON TABLE documents TO app_owner;
 ```
 
-Object grants to the role that loads your schema file into the [plan database](/cli/plan-db) are the exception. With the embedded plan database this is the target user. With an external one it is `--plan-user`. That role owns every object there, and PostgreSQL does not record a grant to an owner. pgschema therefore leaves this role's grants on other roles' objects as they are. It neither adds nor revokes them. Manage them in PostgreSQL, or grant the access to a group role instead. Column grants are compared as usual.
+Object grants to the role that loads your schema file into the [plan database](/cli/plan-db) are the exception. With the embedded plan database this is the target user. With an external one it is `--plan-user`. That role owns every object there, and PostgreSQL does not record a grant to an owner. pgschema therefore leaves this role's grants on other roles' objects as they are. It neither adds nor revokes them, and `plan` prints a warning for each such `GRANT` in your schema files. Manage them in PostgreSQL, or grant the access to a group role instead. Column grants are compared as usual.
+
+```text
+Warning: the grant to deployer has no effect: GRANT SELECT ON TABLE documents TO deployer
+```
 
 ## Concurrent Change Detection
 

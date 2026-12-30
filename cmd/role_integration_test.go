@@ -82,7 +82,7 @@ owner = "role_it_owner"
 	for _, summary := range []string{first.HumanColored(false), loaded.HumanColored(false)} {
 		require.Contains(t, summary, "roles: 3 to add\n")
 		require.Contains(t, summary, "memberships: 3 to add\n")
-		require.Contains(t, summary, "  + role_it_report (LOGIN)\n")
+		require.Contains(t, summary, "  + role_it_report (LOGIN, CONNECTION LIMIT 5)\n")
 		require.Contains(t, summary, "  + role_it_login in role_it_runtime\n")
 	}
 	db.apply(t, "public", loaded)
@@ -99,24 +99,34 @@ owner = "role_it_owner"
 	second := db.plan(t, "public")
 	require.Equal(t, "ALTER ROLE role_it_report WITH NOCREATEDB CONNECTION LIMIT 5;", strings.TrimSpace(sqlOf(second)))
 	require.Contains(t, second.HumanColored(false), "roles: 1 to modify\n")
-	require.Contains(t, second.HumanColored(false), "  ~ role_it_report (NOCREATEDB)\n")
+	require.Contains(t, second.HumanColored(false), "  ~ role_it_report (NOCREATEDB, CONNECTION LIMIT 5)\n")
 	db.apply(t, "public", second)
 	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_report' AND NOT rolcreatedb AND rolconnlimit = 5"))
 	db.requireNoChanges(t, "public")
 
-	// Removing the role sections leaves the grants of those roles alone,
-	// even when their recipients still have sections.
-	writeFile(t, "pgschema.toml", `
+	// Removing the role sections stops managing those roles. The grants
+	// that roles with a section hold in them are now those roles' member_of,
+	// and are revoked unless listed there.
+	withoutSections := func(memberOf string) {
+		writeFile(t, "pgschema.toml", `
 [cluster.roles.role_it_login]
 login = true
-
+`+memberOf+`
 [cluster.roles.role_it_report]
 login = true
 connection_limit = 5
-
+`+memberOf+`
 [schema]
 owner = "role_it_owner"
 `)
+	}
+	withoutSections("")
+	unlisted := db.plan(t, "public")
+	require.Contains(t, unlisted.HumanColored(false), "memberships: 2 to drop\n")
+	require.Contains(t, sqlOf(unlisted), "REVOKE role_it_runtime FROM role_it_login")
+	require.Contains(t, sqlOf(unlisted), "REVOKE role_it_runtime FROM role_it_report")
+	require.NotContains(t, sqlOf(unlisted), "role_it_owner FROM")
+	withoutSections(`member_of = ["role_it_runtime"]`)
 	db.requireNoChanges(t, "public")
 	require.True(t, roleExists("role_it_runtime"))
 	require.True(t, roleExists("role_it_runtime_old"))
@@ -182,21 +192,59 @@ connection_limit = 3
 	cradmin.apply(t, "public", cradmin.plan(t, "public"))
 	cradmin.requireNoChanges(t, "public")
 
-	// A bare name preserves even a grant with neither INHERIT nor SET.
+	// A bare name means a plain grant. A grant that gives no access, or
+	// more than a plain one would, is drift.
 	if majorVersion >= 16 {
 		exec("CREATE ROLE role_it_team")
 		exec("CREATE ROLE role_it_bob")
+		exec("CREATE ROLE role_it_loner NOINHERIT")
 		exec("GRANT role_it_team TO role_it_bob WITH INHERIT FALSE, SET FALSE")
-		writeFile(t, "pgschema.toml", "[cluster.roles.role_it_team]\nmembers = [\"role_it_bob\"]\n")
+		exec("GRANT role_it_team TO role_it_loner WITH ADMIN TRUE, INHERIT TRUE")
+		writeFile(t, "pgschema.toml", "[cluster.roles.role_it_team]\nmembers = [\"role_it_bob\", \"role_it_loner\"]\n")
+		repair := db.plan(t, "public")
+		require.Contains(t, sqlOf(repair), "GRANT role_it_team TO role_it_bob WITH INHERIT TRUE, SET TRUE GRANTED BY "+db.User+";")
+		// An external member's own INHERIT attribute decides the default.
+		require.Contains(t, sqlOf(repair), "GRANT role_it_team TO role_it_loner WITH ADMIN FALSE, INHERIT FALSE GRANTED BY "+db.User+";")
+		// The repair spells that attribute out, so a saved plan is stale
+		// once the member's attribute changes.
+		exec("ALTER ROLE role_it_bob NOINHERIT")
+		require.ErrorContains(t, db.tryApply("public", reload(t, repair)), "schema fingerprint mismatch")
+		exec("ALTER ROLE role_it_bob INHERIT")
+		db.apply(t, "public", repair)
 		db.requireNoChanges(t, "public")
-
-		// The creator's automatic ADMIN grant also counts.
+		// The creator's automatic ADMIN grant gives no access, so the plan
+		// adds a grant of its own in the creator's name.
 		asCreator, err := util.Connect(cradmin.connection())
 		require.NoError(t, err)
 		_, err = asCreator.Exec("CREATE ROLE role_it_made")
 		require.NoError(t, err)
 		require.NoError(t, asCreator.Close())
 		writeFile(t, "pgschema.toml", "[cluster.roles.role_it_made]\nmembers = [\"role_it_cradmin\"]\n")
+		access := db.plan(t, "public")
+		require.Equal(t, "GRANT role_it_made TO role_it_cradmin GRANTED BY role_it_cradmin;", strings.TrimSpace(sqlOf(access)))
+		db.apply(t, "public", access)
+		db.requireNoChanges(t, "public")
+		cradmin.requireNoChanges(t, "public")
+		require.Equal(t, 1, db.Count(t, `SELECT count(*) FROM pg_auth_members
+			WHERE roleid='role_it_made'::regrole AND member='role_it_cradmin'::regrole
+			AND grantor=10 AND admin_option AND NOT inherit_option AND NOT set_option`))
+		// ADMIN cannot be taken from the creator, so a bare name leaves the
+		// ADMIN another grantor gave it as well.
+		db.Exec(t, `CREATE ROLE role_it_second;
+GRANT role_it_made TO role_it_second WITH ADMIN TRUE;
+SET ROLE role_it_second;
+GRANT role_it_made TO role_it_cradmin WITH ADMIN TRUE;
+RESET ROLE;`)
+		writeFile(t, "pgschema.toml", "[cluster.roles.role_it_made]\nmembers = [\"role_it_cradmin\", {role = \"role_it_second\", admin = true}]\n")
+		db.requireNoChanges(t, "public")
+	} else {
+		exec("CREATE ROLE role_it_team")
+		exec("CREATE ROLE role_it_bob")
+		exec("GRANT role_it_team TO role_it_bob WITH ADMIN OPTION")
+		writeFile(t, "pgschema.toml", "[cluster.roles.role_it_team]\nmembers = [\"role_it_bob\"]\n")
+		demote := db.plan(t, "public")
+		require.Equal(t, "REVOKE ADMIN OPTION FOR role_it_team FROM role_it_bob;", strings.TrimSpace(sqlOf(demote)))
+		db.apply(t, "public", demote)
 		db.requireNoChanges(t, "public")
 	}
 }
@@ -563,6 +611,7 @@ func TestClusterRoles_ReverseViaExternalRole(t *testing.T) {
 [cluster.roles.chain_a]
 [cluster.roles.chain_b]
 members = ["chain_a"]
+member_of = ["chain_middle"]
 `)
 	saved := reload(t, db.plan(t, "public"))
 	// Removing the external link changes the required order, invalidating
@@ -583,7 +632,21 @@ members = ["chain_a"]
 members = ["chain_external"]
 [cluster.roles.chain_b]
 members = ["chain_a"]
+member_of = ["chain_middle"]
 `)
 	_, err := db.tryPlan("public")
 	require.ErrorContains(t, err, "membership cycle")
+
+	// Without member_of the link to chain_middle is revoked, and the cycle
+	// goes with it once that revoke runs first.
+	writeFile(t, "pgschema.toml", `
+[cluster.roles.chain_a]
+members = ["chain_external"]
+[cluster.roles.chain_b]
+members = ["chain_a"]
+`)
+	reversed := reload(t, db.plan(t, "public"))
+	require.Less(t, strings.Index(sqlOf(reversed), "REVOKE chain_middle FROM chain_b"), strings.Index(sqlOf(reversed), "GRANT chain_a TO chain_external"))
+	db.apply(t, "public", reversed)
+	db.requireNoChanges(t, "public")
 }

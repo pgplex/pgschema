@@ -326,3 +326,40 @@ ALTER DATABASE "it's" OWNER TO next_owner;`,
 		})
 	}
 }
+
+func TestGrantsToRole(t *testing.T) {
+	sql := `
+CREATE TABLE item (id integer);
+-- GRANT SELECT ON item TO deployer;
+GRANT SELECT ON TABLE item TO deployer;
+grant select, update (id) on item to reader, Deployer with grant option;
+GRANT USAGE ON SEQUENCE item_id_seq TO GROUP deployer GRANTED BY admin;
+GRANT EXECUTE ON FUNCTION total(integer) TO CURRENT_USER;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO session_user;
+GRANT UPDATE (id), SELECT (id) ON item TO deployer;
+GRANT SELECT ON item TO "Deployer";
+GRANT SELECT ON item TO reader;
+GRANT SELECT ON item TO reader GRANTED BY deployer;
+GRANT USAGE ON SCHEMA public TO deployer;
+GRANT deployer TO reader;
+REVOKE SELECT ON item FROM deployer;
+COMMENT ON TABLE item IS 'GRANT SELECT ON item TO deployer';
+`
+	want := []string{
+		"GRANT SELECT ON TABLE item TO deployer",
+		"grant select, update (id) on item to reader, Deployer with grant option",
+		"GRANT USAGE ON SEQUENCE item_id_seq TO GROUP deployer GRANTED BY admin",
+		"GRANT EXECUTE ON FUNCTION total(integer) TO CURRENT_USER",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA public TO session_user",
+	}
+	if got := GrantsToRole(sql, "deployer"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	// A name that needs quotes only matches when quoted.
+	if got := GrantsToRole(sql, "Deployer"); !reflect.DeepEqual(got[0], `GRANT EXECUTE ON FUNCTION total(integer) TO CURRENT_USER`) || got[2] != `GRANT SELECT ON item TO "Deployer"` || len(got) != 3 {
+		t.Errorf("quoted name: got %q", got)
+	}
+	if got := GrantsToRole(sql, ""); got != nil {
+		t.Errorf("no role: got %q", got)
+	}
+}

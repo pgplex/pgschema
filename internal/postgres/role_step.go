@@ -1,6 +1,10 @@
 package postgres
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // RoleOptionKeywords reads a CREATE or ALTER ROLE step. A saved plan may
 // have been reformatted. Match its metadata after PostgreSQL identifier
@@ -20,6 +24,33 @@ func RoleOptionKeywords(sql, operation, name string) (map[string]bool, bool) {
 		}
 	}
 	return options, true
+}
+
+// RoleConnectionLimit reads the CONNECTION LIMIT of a CREATE or ALTER ROLE
+// step, matched like RoleOptionKeywords. Only a number counts as a limit.
+func RoleConnectionLimit(sql, operation, name string) (int, bool) {
+	masked := maskNonCode(sql)
+	tokens := tokenize(masked)
+	if len(tokens) < 3 || !tokens[0].isKeyword(operation) || !tokens[1].isKeyword("role") || tokens[2].text != name {
+		return 0, false
+	}
+	for i := 3; i+1 < len(tokens) && !tokens[i].isKeyword(";"); i++ {
+		if !tokens[i].isKeyword("connection") || !tokens[i+1].isKeyword("limit") {
+			continue
+		}
+		// The tokenizer splits a number into digits.
+		number := strings.TrimLeft(masked[tokens[i+1].end:], " \t\r\n")
+		end := 0
+		if strings.HasPrefix(number, "-") || strings.HasPrefix(number, "+") {
+			end = 1
+		}
+		for end < len(number) && number[end] >= '0' && number[end] <= '9' {
+			end++
+		}
+		limit, err := strconv.Atoi(number[:end])
+		return limit, err == nil
+	}
+	return 0, false
 }
 
 // NewOwner reads the target of an ownership step, including saved plans

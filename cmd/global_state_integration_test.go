@@ -237,7 +237,7 @@ func TestClusterRoles_ExternalAdministrator(t *testing.T) {
 	writeFile(t, "pgschema.toml", team+"members = []")
 	saved := reload(t, db.plan(t, "public"))
 	require.Contains(t, sqlOf(saved), `REVOKE ext_runtime FROM "external.admin"`)
-	writeFile(t, "pgschema.toml", team+`members = ["external.admin"]`)
+	writeFile(t, "pgschema.toml", listed)
 	require.ErrorContains(t, db.tryApply("public", saved), "configured members")
 	require.Equal(t, 1, db.Count(t, grants+" AND admin_option"))
 	db.requireNoChanges(t, "public")
