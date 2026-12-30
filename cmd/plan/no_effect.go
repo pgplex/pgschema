@@ -16,6 +16,7 @@ var noEffectReasons = map[postgres.NoEffectKind]string{
 	postgres.NoEffectRole:                    "roles and memberships are not read from schema files; declare them under [cluster] in pgschema.toml, see https://www.pgschema.com/cli/roles",
 	postgres.NoEffectSchema:                  "pgschema does not manage privileges, comments or names of a schema itself; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#schemas-and-databases",
 	postgres.NoEffectDatabase:                "pgschema does not manage privileges, comments or settings of a database; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#schemas-and-databases",
+	postgres.NoEffectPrivilege:               "pgschema manages privileges on tables, sequences, routines and types only; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#other-privileges",
 	postgres.NoEffectGlobalDefaultPrivileges: "list the creator in [database] default_privileges in pgschema.toml to manage database-wide defaults, see https://www.pgschema.com/syntax/unsupported#global-default-privileges",
 }
 

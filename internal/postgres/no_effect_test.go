@@ -281,6 +281,50 @@ ALTER DATABASE app RENAME TO owner;`,
 			gone: []string{"app_runtime", "the app", "search_path", "alice", "RESET", "LIMIT", "RENAME"},
 		},
 		{
+			// pgschema compares no privileges on these, and each names an
+			// object of the plan database or of its whole cluster.
+			name: "grants on objects outside the schema",
+			sql: `GRANT SET, ALTER SYSTEM ON PARAMETER work_mem, app.flag TO app_runtime;
+REVOKE CREATE ON TABLESPACE pg_default FROM app_runtime;
+REVOKE USAGE ON LANGUAGE plpgsql FROM PUBLIC;
+GRANT USAGE ON FOREIGN DATA WRAPPER files_fdw TO app_runtime;
+grant usage on foreign server files to app_runtime with grant option;
+GRANT SELECT, UPDATE ON LARGE OBJECT 16401, 16402 TO app_runtime;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectPrivilege, SQL: `GRANT SET, ALTER SYSTEM ON PARAMETER work_mem, app.flag TO app_runtime`},
+				{Kind: NoEffectPrivilege, SQL: `REVOKE CREATE ON TABLESPACE pg_default FROM app_runtime`},
+				{Kind: NoEffectPrivilege, SQL: `REVOKE USAGE ON LANGUAGE plpgsql FROM PUBLIC`},
+				{Kind: NoEffectPrivilege, SQL: `GRANT USAGE ON FOREIGN DATA WRAPPER files_fdw TO app_runtime`},
+				{Kind: NoEffectPrivilege, SQL: `grant usage on foreign server files to app_runtime with grant option`},
+				{Kind: NoEffectPrivilege, SQL: `GRANT SELECT, UPDATE ON LARGE OBJECT 16401, 16402 TO app_runtime`},
+			},
+			gone: []string{"app_runtime", "PUBLIC", "work_mem", "pg_default", "plpgsql", "files", "16401"},
+		},
+		{
+			// The words are unreserved, so each can name a table or a schema.
+			// Other statements on these objects are not grants.
+			name: "objects named like an unmanaged grant target are kept",
+			sql: `GRANT SELECT ON language TO app_runtime;
+GRANT SELECT ON parameter, tablespace TO app_runtime;
+REVOKE SELECT ON large.item FROM app_runtime;
+GRANT SELECT ON TABLE parameter TO app_runtime;
+GRANT SELECT ON "language" TO app_runtime;
+GRANT USAGE ON TYPE language TO app_runtime;
+COMMENT ON LANGUAGE plpgsql IS 'procedural';
+CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;`,
+			want: nil,
+			kept: []string{
+				"GRANT SELECT ON language TO app_runtime;",
+				"GRANT SELECT ON parameter, tablespace TO app_runtime;",
+				"REVOKE SELECT ON large.item FROM app_runtime;",
+				"GRANT SELECT ON TABLE parameter TO app_runtime;",
+				`GRANT SELECT ON "language" TO app_runtime;`,
+				"GRANT USAGE ON TYPE language TO app_runtime;",
+				"COMMENT ON LANGUAGE plpgsql IS 'procedural';",
+				"CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;",
+			},
+		},
+		{
 			// schema and database are unreserved, so a table or a schema can
 			// have either name. Objects inside a schema are schema-level state.
 			name: "objects named schema or database are kept",

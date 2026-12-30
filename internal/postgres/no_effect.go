@@ -28,6 +28,11 @@ const (
 	// NoEffectDatabase is the same for a database: its privileges, its comment
 	// and every ALTER DATABASE form but OWNER TO.
 	NoEffectDatabase NoEffectKind = "database"
+	// NoEffectPrivilege is a GRANT or REVOKE on a kind of object whose
+	// privileges are never compared: a parameter or tablespace of the whole
+	// cluster, or a language, foreign-data object or large object of the
+	// database.
+	NoEffectPrivilege NoEffectKind = "privilege"
 )
 
 // NoEffectStatement is a statement removed before loading the plan database.
@@ -68,14 +73,15 @@ func namedKind(token sqlToken) NoEffectKind {
 }
 
 // afterName are the tokens that can follow the name of a relation in a GRANT
-// or REVOKE. Both words are unreserved, so ON schema TO reader is a grant on a
-// table called schema, while ON SCHEMA app TO reader names a schema.
+// or REVOKE. The object kinds are unreserved words, so ON schema TO reader is a
+// grant on a table called schema, while ON SCHEMA app TO reader names a schema.
 var afterName = map[string]bool{"to": true, "from": true, ",": true, ".": true}
 
 // namedStatementKind reports whether the statement is about a schema or a
 // database itself rather than an object inside the schema: GRANT, REVOKE,
 // COMMENT and SECURITY LABEL on one, and ALTER of one. OWNER TO has its own
-// kind, since pgschema.toml can manage it.
+// kind, since pgschema.toml can manage it. A GRANT or REVOKE on any other kind
+// of object that pgschema compares no privileges for is reported too.
 func namedStatementKind(tokens []sqlToken) NoEffectKind {
 	switch {
 	case tokens[0].isKeyword("alter"):
@@ -93,10 +99,17 @@ func namedStatementKind(tokens []sqlToken) NoEffectKind {
 	case tokens[0].isKeyword("grant"), tokens[0].isKeyword("revoke"), tokens[0].isKeyword("security"):
 		for i := 1; i+2 < len(tokens); i++ {
 			if tokens[i].depth == 0 && tokens[i].isKeyword("on") {
+				target := tokens[i+1]
 				if afterName[tokens[i+2].text] && !tokens[i+2].quoted {
 					return ""
 				}
-				return namedKind(tokens[i+1])
+				if kind := namedKind(target); kind != "" {
+					return kind
+				}
+				if !tokens[0].isKeyword("security") && unmanagedGrantTargets[target.text] && !target.quoted {
+					return NoEffectPrivilege
+				}
+				return ""
 			}
 		}
 	}
@@ -368,7 +381,8 @@ func tokenize(s string) []sqlToken {
 }
 
 // unmanagedGrantTargets follow ON in grants pgschema does not compare for any
-// grantee.
+// grantee. FOREIGN starts FOREIGN DATA WRAPPER and FOREIGN SERVER, and LARGE
+// starts LARGE OBJECT.
 var unmanagedGrantTargets = map[string]bool{
 	"schema": true, "database": true, "language": true, "tablespace": true,
 	"foreign": true, "large": true, "parameter": true,

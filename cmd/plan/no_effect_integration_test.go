@@ -331,3 +331,50 @@ func TestPlan_SchemaAndDatabaseStatements(t *testing.T) {
 	})
 	require.Equal(t, 2, strings.Count(warnings.String(), "Warning: statement has no effect"))
 }
+
+// A grant on a parameter or a tablespace reaches the plan database's whole
+// cluster, one on a language its database. pgschema compares none of them, nor
+// grants on foreign-data objects and large objects.
+func TestPlan_UnmanagedGrants(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedTarget.NewDatabase(t)
+	target.Exec(t, "CREATE ROLE plan_grantee")
+	t.Cleanup(func() {
+		_, _ = planDB.Conn.Exec("DROP OWNED BY plan_grantee")
+		_, _ = target.Conn.Exec("DROP OWNED BY plan_grantee; DROP ROLE plan_grantee")
+	})
+	state := func() string {
+		t.Helper()
+		var found string
+		require.NoError(t, planDB.Conn.QueryRow(`
+			SELECT concat_ws(' | ',
+				(SELECT string_agg(parname || paracl::text, ',') FROM pg_parameter_acl),
+				(SELECT spcacl::text FROM pg_tablespace WHERE spcname = 'pg_default'),
+				(SELECT lanacl::text FROM pg_language WHERE lanname = 'plpgsql'))`).Scan(&found))
+		return found
+	}
+	before := state()
+
+	var warnings bytes.Buffer
+	warningWriter = &warnings
+	defer func() { warningWriter = os.Stderr }()
+
+	// The last three name objects that do not exist, so loading them fails.
+	statements := []string{
+		"GRANT SET ON PARAMETER work_mem TO plan_grantee",
+		"GRANT CREATE ON TABLESPACE pg_default TO plan_grantee",
+		"REVOKE USAGE ON LANGUAGE plpgsql FROM PUBLIC",
+		"GRANT USAGE ON FOREIGN DATA WRAPPER plan_missing_fdw TO plan_grantee",
+		"GRANT USAGE ON FOREIGN SERVER plan_missing_server TO plan_grantee",
+		"GRANT SELECT ON LARGE OBJECT 4000000001 TO plan_grantee",
+	}
+	config := externalConfig(target, planDB, writeSchemaFile(t, "CREATE TABLE item (id integer);\n"+strings.Join(statements, ";\n")+";"))
+	p := generateTestPlan(t, config)
+	require.Equal(t, "CREATE TABLE IF NOT EXISTS item (\n    id integer\n);", strings.TrimSpace(p.ToSQL(internalplan.SQLFormatRaw)))
+	require.Equal(t, before, state(), "plan changed the plan database's cluster")
+
+	out := warnings.String()
+	for _, statement := range statements {
+		require.Contains(t, out, "Warning: statement has no effect: "+statement+"\n")
+	}
+	require.Equal(t, len(statements), strings.Count(out, "pgschema manages privileges on tables, sequences, routines and types only"))
+}
