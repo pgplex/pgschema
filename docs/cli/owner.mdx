@@ -39,10 +39,10 @@ If an earlier version transferred objects to the schema owner, they stay with th
 
 ## Running as Another Role
 
-To have new objects belong to a role other than the login, such as a `NOLOGIN` owner role, pass `--set-role`:
+To have new objects belong to a role other than the login, such as a `NOLOGIN` owner role, pass `--role`:
 
 ```bash
-pgschema plan --user deployer --set-role app_owner --file schema.sql --output-json plan.json
+pgschema plan --user deployer --role app_owner --file schema.sql --output-json plan.json
 pgschema apply --user deployer --plan plan.json
 ```
 
@@ -50,16 +50,16 @@ pgschema apply --user deployer --plan plan.json
 
 pgschema runs `SET ROLE` on every session it opens on the target database, never on the [plan database](/cli/plan-db), where the role need not exist. Pass the flag to `plan`, `apply` and `dump` alike. Each of them reads the target as that role.
 
-A saved plan records the role, and `apply --plan` runs as that role without the flag. It refuses a `--set-role` that differs from the plan's, including one given for a plan that was made without the flag. The plan's summary names the role:
+A saved plan records the role, and `apply --plan` runs as that role without the flag. It refuses a `--role` that differs from the plan's, including one given for a plan that was made without the flag. The plan's summary names the role:
 
 ```text
-Runs as role app_owner (--set-role), which owns the objects it creates.
+Runs as role app_owner (--role), which owns the objects it creates.
 ```
 
 The role is set for the whole run, which has two consequences:
 
 - The role must exist before the run. A run cannot create it from [`[cluster.roles]`](/cli/roles) and then switch to it.
-- Role changes under `[cluster]` need `CREATEROLE`, and the role given to `--set-role` has to hold it, not the login. Without it `apply` refuses the plan before anything is applied. Make role changes in a run of their own without `--set-role`, while no schema change is pending.
+- Role changes under `[cluster]` need `CREATEROLE`, and the role given to `--role` has to hold it, not the login. Without it `apply` refuses the plan before anything is applied. Make role changes in a run of their own without `--role`, while no schema change is pending.
 
 `SET ROLE`, `SET SESSION AUTHORIZATION` and `RESET ROLE` in a schema file have no effect. A schema file is only loaded into the plan database, so `plan` prints a warning for each and skips it.
 
@@ -69,7 +69,7 @@ Objects the login created earlier stay with the login. The session role cannot a
 ALTER TABLE orders OWNER TO app_owner;
 ```
 
-`SET ROLE` is session state, so `--set-role` needs a connection that keeps it: a direct connection, or a pooler in session mode.
+`SET ROLE` is session state, so `--role` needs a connection that keeps it: a direct connection, or a pooler in session mode.
 
 There are two other ways to set the role. Neither is recorded in a saved plan, so use the same one for `plan` and `apply`.
 

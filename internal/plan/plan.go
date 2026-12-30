@@ -82,9 +82,9 @@ type Plan struct {
 	// Source database fingerprint when plan was created
 	SourceFingerprint *fingerprint.SchemaFingerprint `json:"source_fingerprint,omitempty"`
 
-	// SetRole is the role the plan was made as (--set-role). The target was
+	// Role is the role the plan was made as (--role). The target was
 	// read as that role sees it, and apply creates the objects as that role.
-	SetRole string `json:"set_role,omitempty"`
+	Role string `json:"role,omitempty"`
 
 	// DataGuards are checked in the transaction that runs the row steps.
 	DataGuards []DataGuard `json:"data_guards,omitempty"`
@@ -356,8 +356,8 @@ func (p *Plan) HumanColored(enableColor bool) string {
 
 	// Write header with overall summary (colored like Terraform)
 	summary.WriteString(c.FormatPlanHeader(summaryData.Add, summaryData.Change, summaryData.Destroy) + "\n\n")
-	if p.SetRole != "" {
-		summary.WriteString("Runs as role " + ir.QuoteIdentifier(p.SetRole) + " (--set-role), which owns the objects it creates.\n\n")
+	if p.Role != "" {
+		summary.WriteString("Runs as role " + ir.QuoteIdentifier(p.Role) + " (--role), which owns the objects it creates.\n\n")
 	}
 
 	// Write summary by type with colors

@@ -498,6 +498,6 @@ func TestPlan_SetRoleStatements(t *testing.T) {
 	for _, statement := range statements {
 		require.Contains(t, out, "Warning: statement has no effect: "+statement+"\n")
 	}
-	require.Contains(t, out, "pass --set-role to plan, apply and dump")
+	require.Contains(t, out, "pass --role to plan, apply and dump")
 	require.Equal(t, len(statements), strings.Count(out, "Warning:"))
 }

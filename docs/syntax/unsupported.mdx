@@ -54,7 +54,7 @@ An `OWNER TO` statement in your schema files has no effect on the plan. `plan` a
 
 Configure [ownership](/cli/owner) of the schema itself and the database independently in `pgschema.toml`. Objects created by `apply` belong to the role that creates them. Neither key transfers those objects.
 
-`SET ROLE`, `SET SESSION AUTHORIZATION` and their `RESET` in a schema file are skipped with the same warning. A schema file is only loaded into the plan database, so the switch never reaches the target. To create objects as another role, pass [`--set-role`](/cli/owner#running-as-another-role).
+`SET ROLE`, `SET SESSION AUTHORIZATION` and their `RESET` in a schema file are skipped with the same warning. A schema file is only loaded into the plan database, so the switch never reaches the target. To create objects as another role, pass [`--role`](/cli/owner#running-as-another-role).
 
 ```toml
 [schema]

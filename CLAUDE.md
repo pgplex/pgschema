@@ -201,7 +201,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 - **Target database connection**: `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`
 - **Target session settings**: `PGOPTIONS` (e.g. `-c role=app_owner`) reaches the target only. `ConnectionConfig.Options` carries it, `util.parseConfig` drops it from plan database connections, and `startWithoutTargetOptions` keeps it out of the environment while embedded-postgres starts
-- **Running as another role**: `--set-role` on `dump`, `plan` and `apply`. `ConnectionConfig.Role` makes `pinSessionSettings` run `SET ROLE` on every target session, never on the plan database. `Plan.SetRole` records it, and `roleForPlan` (`cmd/apply/apply.go`) applies a saved plan as that role and refuses another. `TestSetRole` covers it
+- **Running as another role**: `--role` on `dump`, `plan` and `apply`. `ConnectionConfig.Role` makes `pinSessionSettings` run `SET ROLE` on every target session, never on the plan database. `Plan.Role` records it, and `roleForPlan` (`cmd/apply/apply.go`) applies a saved plan as that role and refuses another. `TestSetRole` covers it
 - **Plan database connection** (optional - for external database instead of embedded postgres):
   - `PGSCHEMA_PLAN_HOST` - If set, uses external database for plan generation
   - `PGSCHEMA_PLAN_PORT` - Plan database port (default: 5432)
@@ -269,7 +269,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - Plan and apply both refuse to alter the role running them. Before the first group, `cmd/apply/role_check.go` checks authority in plan order. Check SET access to each new owner, inherited privileges of each current owner and the applying role's `CREATE` privilege on the database for schema transfers or `CREATEDB` for database transfers. For database-wide defaults, check creator membership on PostgreSQL 15 and inheritance on 16+.
 - Never plan `DROP ROLE`. Before the first group, reject legacy saved `role` steps with operation `drop`. Membership revokes still use `role.membership` with operation `drop`.
 - Role statements in schema files are stripped with a warning by `internal/postgres/no_effect.go` (`NoEffectRole`), like `OWNER TO` on any kind of object (`NoEffectOwner`)
-- So is a switch of the session role (`NoEffectSetRole`: `SET ROLE`, `SET SESSION AUTHORIZATION`, either as a setting, and their `RESET`), which only ever ran on the plan database; the warning names `--set-role`
+- So is a switch of the session role (`NoEffectSetRole`: `SET ROLE`, `SET SESSION AUTHORIZATION`, either as a setting, and their `RESET`), which only ever ran on the plan database; the warning names `--role`
 - A role the target lacks and no `[cluster.roles]` section creates is reported with `diff.MissingRoleError`, one wording for owners, default privilege creators, memberships and roles the schema files grant to
 - So are statements on a schema or a database itself (`NoEffectSchema`, `NoEffectDatabase`): `GRANT`/`REVOKE`/`COMMENT`/`SECURITY LABEL ... ON SCHEMA` or `ON DATABASE`, `ALTER SCHEMA ... RENAME` and every `ALTER DATABASE`. They are not managed, and on an external plan database they would change a real schema or database. `NoEffectPrivilege` covers `GRANT`/`REVOKE` on the other kinds in `unmanagedGrantTargets` (parameter, tablespace, language, foreign-data wrapper or server, large object), and `NoEffectTablespace` every `CREATE`, `ALTER`, `DROP`, `COMMENT` and `SECURITY LABEL` on a tablespace
 
