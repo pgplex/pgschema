@@ -218,11 +218,12 @@ func TestTable_DataFieldsAreNotSerialized(t *testing.T) {
 	}
 }
 
-// Each setting is written once. The three lists are made of them: what a read
-// of rows pins, what the load of the schema files pins, and what the
-// transaction that changes rows pins, which is all of it.
+// Each setting is written once. The lists are made of them: what a read of
+// rows pins, what the load of the schema files pins, what the transaction
+// that changes rows pins, which is all of it, and what the sessions that
+// inspect a schema pin.
 func TestDataSettings(t *testing.T) {
-	type lists struct{ read, load, write bool }
+	type lists struct{ read, load, write, inspect bool }
 	for setting, want := range map[string]lists{
 		// How the text that dump writes is read back, where nothing else in
 		// the schema files depends on the setting.
@@ -230,14 +231,15 @@ func TestDataSettings(t *testing.T) {
 		"lc_monetary = 'C'":        {read: true, load: true, write: true},
 		"xmloption = content":      {load: true, write: true},
 		"array_nulls = on":         {load: true, write: true},
+		// Which rows there are to print.
+		"row_security = off": {read: true, write: true},
 		// How a value is printed, and what a literal in a CREATE TABLE means
 		// too: left to the plan database while the schema files are loaded.
-		"row_security = off":         {read: true, write: true},
-		"TimeZone = 'UTC'":           {read: true, write: true},
-		"DateStyle = 'ISO, MDY'":     {read: true, write: true},
-		"IntervalStyle = 'postgres'": {read: true, write: true},
-		"bytea_output = 'hex'":       {read: true, write: true},
-		"extra_float_digits = 3":     {read: true, write: true},
+		"TimeZone = 'UTC'":           {read: true, write: true, inspect: true},
+		"DateStyle = 'ISO, MDY'":     {read: true, write: true, inspect: true},
+		"IntervalStyle = 'postgres'": {read: true, write: true, inspect: true},
+		"bytea_output = 'hex'":       {read: true, write: true, inspect: true},
+		"extra_float_digits = 3":     {read: true, write: true, inspect: true},
 	} {
 		name := strings.Fields(setting)[0]
 		for _, list := range []struct {
@@ -247,6 +249,7 @@ func TestDataSettings(t *testing.T) {
 			{"DataSessionSettings", DataSessionSettings, "SET LOCAL " + setting, want.read},
 			{"DataLoadSettings", DataLoadSettings, "SET " + setting, want.load},
 			{"DataWriteSettings", DataWriteSettings, "SET LOCAL " + setting, want.write},
+			{"InspectionSettings", InspectionSettings, "SET " + setting, want.inspect},
 		} {
 			if list.want && !strings.Contains(list.statements, list.statement) {
 				t.Errorf("%s does not contain %q:\n%s", list.name, list.statement, list.statements)
@@ -256,8 +259,12 @@ func TestDataSettings(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(DataLoadSettings, "SET LOCAL") {
-		t.Errorf("DataLoadSettings sets a setting for one transaction only:\n%s", DataLoadSettings)
+	// A setting for one transaction would be gone before the next statement of
+	// a session that is not in one.
+	for name, statements := range map[string]string{"DataLoadSettings": DataLoadSettings, "InspectionSettings": InspectionSettings} {
+		if strings.Contains(statements, "SET LOCAL") {
+			t.Errorf("%s sets a setting for one transaction only:\n%s", name, statements)
+		}
 	}
 
 	// PostgreSQL 19 accepts no value but on, and a later version may drop the

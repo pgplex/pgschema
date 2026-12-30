@@ -13,6 +13,8 @@ The dump command provides comprehensive schema extraction with:
 1. Developer-friendly SQL output format
 1. Single-file and multi-file organization options
 
+Constants in defaults, constraints, partition bounds and views are written the same way whatever `TimeZone`, `DateStyle`, `IntervalStyle`, `bytea_output` and `extra_float_digits` the database or the role has: a time in UTC with its offset, a date as `YYYY-MM-DD`.
+
 ## Basic Usage
 
 ```bash

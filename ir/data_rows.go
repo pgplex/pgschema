@@ -117,7 +117,7 @@ func (t *Table) DataKeyType(column string) string {
 }
 
 // The settings that rows depend on, each written once with the value it is
-// pinned to. The three lists below are made of these slices.
+// pinned to. The lists below are made of these slices.
 
 // dataTextSettings decide both how a value is printed as text and how that
 // text is read back.
@@ -126,19 +126,36 @@ var dataTextSettings = []string{
 	"lc_monetary = 'C'",
 }
 
-// dataOutputSettings decide how a value is printed as text. row_security is
-// among them because it decides which rows there are to print, or to change.
-// Text printed under these settings reads back as the same value under any
-// other: a time carries its zone, a date starts with the year, an interval
-// has a sign wherever one is needed.
-var dataOutputSettings = []string{
-	"row_security = off",
+// outputSettings decide how PostgreSQL prints a value as text: the value of a
+// column, and a constant in the text of a default, a constraint, a partition
+// bound, an index or a view. Text printed under these settings reads back as
+// the same value under any other: a time carries its zone, a date starts with
+// the year, an interval has a sign wherever one is needed, a binary string is
+// in hex and a floating point number has all its digits.
+var outputSettings = []string{
 	"TimeZone = 'UTC'",
 	"DateStyle = 'ISO, MDY'",
 	"IntervalStyle = 'postgres'",
 	"bytea_output = 'hex'",
 	"extra_float_digits = 3",
 }
+
+// dataOutputSettings decide how the rows of a table are printed. row_security
+// is among them because it decides which rows there are to print, or to
+// change.
+var dataOutputSettings = append([]string{"row_security = off"}, outputSettings...)
+
+// InspectionSettings pins outputSettings for the sessions that inspect a
+// schema. A database, a role, PGOPTIONS or PGTZ can give the target another
+// time zone or output style than the plan database has, and the definitions
+// PostgreSQL prints for the same objects would then differ in every constant
+// of a time, a date, an interval, a binary string or a floating point number.
+//
+// Only inspection is pinned. The session that loads the schema files into the
+// plan database and the sessions that run a migration keep their settings,
+// which decide what a literal without a zone, or a cast in a USING clause,
+// means in that database.
+var InspectionSettings = setStatements("SET", outputSettings)
 
 // dataInputSettings decide how text is read and not how a value is printed:
 // whether an xml value is a document or content, and whether NULL in an array
