@@ -176,18 +176,83 @@ ALTER TABLE item ADD COLUMN b numeric(10, 2), OWNER TO eval_other, ADD COLUMN c 
 			gone: []string{"eval_other", "int,  "},
 		},
 		{
-			name: "index owner, and two-word kinds need their second keyword",
+			name: "index owner and two-word kinds",
 			sql: `ALTER INDEX item_idx OWNER TO eval_other;
 ALTER FOREIGN TABLE remote_item OWNER TO eval_other;
-ALTER FOREIGN DATA WRAPPER fdw OWNER TO fdw_owner;
 ALTER MATERIALIZED VIEW mv OWNER TO eval_other;`,
 			want: []NoEffectStatement{
 				{Kind: NoEffectOwner, SQL: `ALTER INDEX item_idx OWNER TO eval_other`},
 				{Kind: NoEffectOwner, SQL: `ALTER FOREIGN TABLE remote_item OWNER TO eval_other`},
 				{Kind: NoEffectOwner, SQL: `ALTER MATERIALIZED VIEW mv OWNER TO eval_other`},
 			},
-			kept: []string{"ALTER FOREIGN DATA WRAPPER fdw OWNER TO fdw_owner;"},
 			gone: []string{"eval_other"},
+		},
+		{
+			// Ownership is not managed for any kind of object. Several of
+			// these live outside the temporary schema, so the statement would
+			// change a real object of the plan database.
+			name: "OWNER TO on every other kind of object",
+			sql: `ALTER LANGUAGE plpgsql OWNER TO eval_other;
+ALTER PROCEDURAL LANGUAGE plpgsql OWNER TO eval_other;
+ALTER FOREIGN DATA WRAPPER fdw OWNER TO eval_other;
+ALTER SERVER remote OWNER TO eval_other;
+ALTER EVENT TRIGGER audit OWNER TO eval_other;
+ALTER PUBLICATION pub OWNER TO eval_other;
+ALTER SUBSCRIPTION sub OWNER TO eval_other;
+ALTER LARGE OBJECT 16400 OWNER TO eval_other;
+ALTER STATISTICS item_stats OWNER TO eval_other;
+ALTER COLLATION german OWNER TO eval_other;
+ALTER CONVERSION conv OWNER TO eval_other;
+ALTER OPERATOR === (integer, integer) OWNER TO eval_other;
+ALTER OPERATOR CLASS ops USING btree OWNER TO eval_other;
+ALTER OPERATOR FAMILY fam USING btree OWNER TO eval_other;
+ALTER TEXT SEARCH CONFIGURATION english2 OWNER TO eval_other;
+alter text search dictionary dict owner to SESSION_USER;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectOwner, SQL: `ALTER LANGUAGE plpgsql OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER PROCEDURAL LANGUAGE plpgsql OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER FOREIGN DATA WRAPPER fdw OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER SERVER remote OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER EVENT TRIGGER audit OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER PUBLICATION pub OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER SUBSCRIPTION sub OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER LARGE OBJECT 16400 OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER STATISTICS item_stats OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER COLLATION german OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER CONVERSION conv OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER OPERATOR === (integer, integer) OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER OPERATOR CLASS ops USING btree OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER OPERATOR FAMILY fam USING btree OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `ALTER TEXT SEARCH CONFIGURATION english2 OWNER TO eval_other`},
+				{Kind: NoEffectOwner, SQL: `alter text search dictionary dict owner to SESSION_USER`},
+			},
+			gone: []string{"eval_other", "SESSION_USER", "plpgsql"},
+		},
+		{
+			name: "other statements that name owner are kept",
+			sql: `ALTER PUBLICATION owner RENAME TO pub;
+ALTER SERVER remote RENAME TO owner;
+ALTER TRIGGER owner ON item RENAME TO item_owner;
+ALTER POLICY item_policy ON item TO owner;
+ALTER RULE owner ON item RENAME TO item_rule;
+ALTER STATISTICS owner SET STATISTICS 100;
+ALTER FUNCTION calculate(owner text, "to" text) STRICT;
+ALTER FUNCTION calculate() SET app.owner TO on;
+ALTER PROCEDURE refresh() SET app.owner TO DEFAULT;
+ALTER USER MAPPING FOR owner SERVER remote OPTIONS (SET password 'x');`,
+			want: nil,
+			kept: []string{
+				"ALTER PUBLICATION owner RENAME TO pub;",
+				"ALTER SERVER remote RENAME TO owner;",
+				"ALTER TRIGGER owner ON item RENAME TO item_owner;",
+				"ALTER POLICY item_policy ON item TO owner;",
+				"ALTER RULE owner ON item RENAME TO item_rule;",
+				"ALTER STATISTICS owner SET STATISTICS 100;",
+				`ALTER FUNCTION calculate(owner text, "to" text) STRICT;`,
+				"ALTER FUNCTION calculate() SET app.owner TO on;",
+				"ALTER PROCEDURE refresh() SET app.owner TO DEFAULT;",
+				"ALTER USER MAPPING FOR owner SERVER remote OPTIONS (SET password 'x');",
+			},
 		},
 		{
 			name: "E-string with a backslash-escaped quote stays one literal",

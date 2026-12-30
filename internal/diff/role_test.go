@@ -328,7 +328,9 @@ func TestMemberOf(t *testing.T) {
 	// The role has no section to create it.
 	current := target()
 	delete(current.Existing, "pg_read_all_data")
-	if _, _, err := GenerateClusterMigration(config, current); err == nil || !strings.Contains(err.Error(), "pg_read_all_data is named in a membership") {
+	wantMissing := "role pg_read_all_data is named in a membership under [cluster] in pgschema.toml but does not exist on the target database; " +
+		"create it on the target first, or add a [cluster.roles] section for it in pgschema.toml, see https://www.pgschema.com/cli/roles"
+	if _, _, err := GenerateClusterMigration(config, current); err == nil || err.Error() != wantMissing {
 		t.Errorf("missing role: got %v", err)
 	}
 

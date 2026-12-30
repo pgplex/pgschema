@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	internalplan "github.com/pgplex/pgschema/internal/plan"
+	"github.com/pgplex/pgschema/ir"
 
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
@@ -429,4 +430,44 @@ func TestPlan_TablespaceStatements(t *testing.T) {
 		require.Contains(t, out, "Warning: statement has no effect: "+strings.TrimSpace(statement)+"\n")
 	}
 	require.Equal(t, len(statements), strings.Count(out, "pgschema does not manage tablespaces"))
+}
+
+// Ownership is not managed for any kind of object. A language belongs to the
+// whole plan database, so OWNER TO on one would change it there.
+func TestPlan_OwnerToOtherKinds(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedTarget.NewDatabase(t)
+	target.Exec(t, "CREATE ROLE plan_language_owner")
+	owner := func() string {
+		t.Helper()
+		var found string
+		require.NoError(t, planDB.Conn.QueryRow("SELECT pg_get_userbyid(lanowner) FROM pg_language WHERE lanname = 'plpgsql'").Scan(&found))
+		return found
+	}
+	before := owner()
+	t.Cleanup(func() {
+		_, _ = planDB.Conn.Exec("ALTER LANGUAGE plpgsql OWNER TO " + ir.QuoteIdentifier(before))
+		_, _ = planDB.Conn.Exec("DROP ROLE plan_language_owner")
+	})
+
+	var warnings bytes.Buffer
+	warningWriter = &warnings
+	defer func() { warningWriter = os.Stderr }()
+
+	// The statistics object and the server do not exist, so loading either
+	// statement would fail the plan.
+	statements := []string{
+		"ALTER LANGUAGE plpgsql OWNER TO plan_language_owner",
+		"ALTER STATISTICS item_stats OWNER TO plan_language_owner",
+		"ALTER SERVER remote OWNER TO plan_language_owner",
+	}
+	config := externalConfig(target, planDB, writeSchemaFile(t, "CREATE TABLE item (id integer);\n"+strings.Join(statements, ";\n")+";"))
+	p := generateTestPlan(t, config)
+	require.Equal(t, "CREATE TABLE IF NOT EXISTS item (\n    id integer\n);", strings.TrimSpace(p.ToSQL(internalplan.SQLFormatRaw)))
+	require.Equal(t, before, owner(), "plan changed the owner of a language of the plan database")
+
+	out := warnings.String()
+	for _, statement := range statements {
+		require.Contains(t, out, "Warning: statement has no effect: "+statement+"\n")
+	}
+	require.Equal(t, len(statements), strings.Count(out, "ownership is not read from schema files"))
 }

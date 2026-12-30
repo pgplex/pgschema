@@ -34,7 +34,7 @@ func TestDatabaseOwner(t *testing.T) {
 	// The owner must exist, or be created by the same plan.
 	configure("[database]\nowner = \"dbo_owner\"\n")
 	_, err := first.tryPlan("public")
-	require.ErrorContains(t, err, "role dbo_owner is the [database] owner in pgschema.toml but does not exist")
+	require.ErrorContains(t, err, "role dbo_owner is the [database] owner in pgschema.toml but does not exist on the target database; create it on the target first, or add a [cluster.roles] section for it in pgschema.toml")
 
 	// public belongs to pg_database_owner, so with one owner for both levels
 	// it follows the database and needs no step of its own.

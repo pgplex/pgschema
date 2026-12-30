@@ -375,7 +375,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if db := currentStateIR.Database; db != nil && db.DefaultPrivileges != nil {
 		for _, name := range projectConfig.DefaultPrivilegeCreators() {
 			if !db.DefaultPrivileges.Creators[name] && !projectConfig.Cluster.Creates(name) {
-				return nil, fmt.Errorf("database.default_privileges creator %s does not exist on the target database and has no cluster.roles.%s section to create it", ir.QuoteIdentifier(name), name)
+				return nil, diff.MissingRoleError(name, "is a [database] default_privileges creator in pgschema.toml")
 			}
 		}
 		desiredDefaults, err = db.DefaultPrivileges.Desired(globalRules, ignoreConfig)

@@ -42,20 +42,11 @@ We plan to support most schema-level commands in the future. Please check other 
 
 `pgschema` does not read ownership from schema files. Like `pg_dump --no-owner`, `dump` never emits `ALTER ... OWNER TO`, so the same schema file stays portable across environments where owners differ. To manage ownership, name the owner in `pgschema.toml` instead: see [Ownership](/cli/owner).
 
-This applies to every `OWNER TO` form on schema-level objects:
+This applies to `OWNER TO` on every kind of object:
 
-- `ALTER TABLE ... OWNER TO` / `ALTER FOREIGN TABLE ... OWNER TO`
-- `ALTER INDEX ... OWNER TO`
-- `ALTER VIEW ... OWNER TO` / `ALTER MATERIALIZED VIEW ... OWNER TO`
-- `ALTER FUNCTION ... OWNER TO` / `ALTER PROCEDURE ... OWNER TO`
-- `ALTER AGGREGATE ... OWNER TO`
-- `ALTER SEQUENCE ... OWNER TO`
-- `ALTER TYPE ... OWNER TO` / `ALTER DOMAIN ... OWNER TO`
-
-It also applies to the schema and the database themselves:
-
-- `ALTER SCHEMA ... OWNER TO`
-- `ALTER DATABASE ... OWNER TO`
+- Objects in the schema, such as `ALTER TABLE ... OWNER TO`, `ALTER VIEW ... OWNER TO`, `ALTER FUNCTION ... OWNER TO`, `ALTER SEQUENCE ... OWNER TO` and `ALTER TYPE ... OWNER TO`
+- The schema and the database themselves: `ALTER SCHEMA ... OWNER TO` and `ALTER DATABASE ... OWNER TO`
+- Objects outside the schema, such as `ALTER LANGUAGE ... OWNER TO`, `ALTER SERVER ... OWNER TO`, `ALTER PUBLICATION ... OWNER TO` and `ALTER EVENT TRIGGER ... OWNER TO`
 
 <Warning>
 An `OWNER TO` statement in your schema files has no effect on the plan. `plan` and `apply` print a warning for it and skip it, and the owner on the target database stays as it is. When `OWNER TO` shares an `ALTER TABLE` with other actions, only the `OWNER TO` action is skipped.
