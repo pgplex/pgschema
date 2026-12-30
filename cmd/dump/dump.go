@@ -23,6 +23,7 @@ var (
 	noComments    bool
 	sslmode       string
 	qualifySchema bool
+	lockTimeout   string
 )
 
 // DumpConfig holds configuration for dump execution
@@ -67,6 +68,7 @@ func init() {
 	DumpCmd.Flags().StringVar(&file, "file", "", "Output file path (required when --multi-file is used)")
 	DumpCmd.Flags().BoolVar(&noComments, "no-comments", false, "Do not output object comment headers")
 	DumpCmd.Flags().BoolVar(&qualifySchema, "qualify-schema", false, "Always schema-qualify object identifiers and type references in the dump, even for the target schema (function/procedure parameter and return types are not yet qualified)")
+	DumpCmd.Flags().StringVar(&lockTimeout, "lock-timeout", "", "Maximum time to wait for a database lock while reading the schema (e.g., 30s, 5m, 1h). When set, a read that fails to acquire a lock is automatically retried with exponential backoff")
 	DumpCmd.Flags().StringVar(&sslmode, "sslmode", "prefer", "SSL mode for database connection (disable, allow, prefer, require, verify-ca, verify-full) (env: PGSSLMODE)")
 	util.AddCertificateFlags(DumpCmd, "", "PG")
 	util.AddConfigFlag(DumpCmd)
@@ -154,6 +156,7 @@ func runDump(cmd *cobra.Command, args []string) error {
 		Password:        password,
 		SSLMode:         sslmode,
 		ApplicationName: "pgschema",
+		LockTimeout:     lockTimeout,
 	})
 	if err != nil {
 		return err

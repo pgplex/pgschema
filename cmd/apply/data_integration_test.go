@@ -9,6 +9,7 @@ import (
 	"time"
 
 	planCmd "github.com/pgplex/pgschema/cmd/plan"
+	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/plan"
 	"github.com/stretchr/testify/require"
 )
@@ -156,7 +157,7 @@ func TestApplyDataHoldsLock(t *testing.T) {
 		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = 17 AND NOT granted)").Scan(&waiting) == nil && waiting
 	}, 10*time.Second, 10*time.Millisecond)
 	_, err = db.ExecContext(ctx, "SET LOCAL lock_timeout = '200ms'; ALTER TABLE app.users ADD FOREIGN KEY(id) REFERENCES country ON DELETE CASCADE")
-	require.True(t, isLockNotAvailableError(err), "concurrent ADD FOREIGN KEY: %v", err)
+	require.True(t, util.IsLockNotAvailable(err), "concurrent ADD FOREIGN KEY: %v", err)
 	require.NoError(t, blocker.Rollback())
 	require.NoError(t, <-done)
 }

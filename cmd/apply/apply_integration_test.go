@@ -278,16 +278,16 @@ CREATE TABLE employees (
 
 // withLockRetryTuning shrinks the package-level lock retry defaults for the
 // duration of a test so integration tests don't have to wait out the real
-// production backoff schedule (up to lockRetryMaxBackoff between retries).
+// production backoff schedule (up to 30 seconds between retries).
 func withLockRetryTuning(t *testing.T, maxAttempts int, initialBackoff time.Duration) {
 	t.Helper()
-	origMaxAttempts := lockRetryMaxAttempts
-	origInitialBackoff := lockRetryInitialBackoff
-	lockRetryMaxAttempts = maxAttempts
-	lockRetryInitialBackoff = initialBackoff
+	origMaxAttempts := util.LockRetryMaxAttempts
+	origInitialBackoff := util.LockRetryInitialBackoff
+	util.LockRetryMaxAttempts = maxAttempts
+	util.LockRetryInitialBackoff = initialBackoff
 	t.Cleanup(func() {
-		lockRetryMaxAttempts = origMaxAttempts
-		lockRetryInitialBackoff = origInitialBackoff
+		util.LockRetryMaxAttempts = origMaxAttempts
+		util.LockRetryInitialBackoff = origInitialBackoff
 	})
 }
 

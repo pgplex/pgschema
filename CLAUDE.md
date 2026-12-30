@@ -221,6 +221,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 **Online Migration Support**:
 
+- `--lock-timeout` on `dump`, `plan` and `apply`: `ConnectionConfig.LockTimeout` sets `lock_timeout` on every target session (`pinSessionSettings`), never on the plan database. `util.LockRetry` (`cmd/util/lock_retry.go`) retries a blocked inspection (`Config.inspect`) and, in `apply`, a blocked group
 - CREATE INDEX CONCURRENTLY for non-blocking index creation
 - ALTER TABLE ... ADD CONSTRAINT ... NOT VALID for online constraint addition
 - Proper transaction handling - some operations must run outside transactions

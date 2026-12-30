@@ -197,6 +197,14 @@ By default, the plan command uses an embedded PostgreSQL instance to validate yo
   Note: This flag only affects human format output to stdout. File output and JSON/SQL formats are never colored.
 </ParamField>
 
+<ParamField path="--lock-timeout" type="string">
+  Maximum time to wait for a database lock while reading the schema (e.g., '30s', '5m', '1h')
+
+  `plan` changes nothing on the target database, but its reads wait for an exclusive lock, such as the one a concurrent `ALTER TABLE` holds. If not specified, the read waits until the lock is released.
+
+  A read that times out is tried again with exponential backoff, up to three attempts in total. Each retry is reported on stderr. The timeout is not sent to the [plan database](/cli/plan-db).
+</ParamField>
+
 <ParamField path="--config" type="string">
   Path to the project configuration file. Defaults to `pgschema.toml` in the current directory, if present.
 
