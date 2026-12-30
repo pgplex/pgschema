@@ -44,6 +44,12 @@ type ConnectionConfig struct {
 // Connect uses the supplied password and certificate paths, including empty
 // values. Call WithTargetEnv first to inherit target credential defaults.
 func Connect(config *ConnectionConfig) (*sql.DB, error) {
+	return connect(config, "")
+}
+
+// connect is Connect with statements that every session runs after
+// sessionSettings: the settings of the sessions that inspect a schema.
+func connect(config *ConnectionConfig, settings string) (*sql.DB, error) {
 	log := logger.Get()
 
 	// pgx drops an empty user= and falls back to PGUSER, then to the OS user,
@@ -68,7 +74,7 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 	}
 	session := *config
 	conn := stdlib.OpenDB(*parsed, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
-		return pinSessionSettings(ctx, conn, &session)
+		return pinSessionSettings(ctx, conn, &session, settings)
 	}))
 
 	// Test the connection with a timeout to fail fast if the database is unreachable
@@ -119,13 +125,23 @@ func parseConfig(config *ConnectionConfig) (*pgx.ConnConfig, error) {
 //
 // They are sent as statements, not as startup parameters, which a connection
 // pooler may refuse.
+//
+// The sessions that inspect a schema pin ir.InspectionSettings too, which
+// decide how PostgreSQL prints the constants in that text (see inspectOnce).
+// Those are left alone everywhere else, because they also decide what the
+// literals of the schema files and of a migration mean.
 const sessionSettings = "SET standard_conforming_strings = on; SET quote_all_identifiers = off"
 
-// pinSessionSettings runs sessionSettings on a new connection, then switches
-// to the role and sets the lock timeout if the config has them. The pool opens
-// connections as it needs them, so each of them gets both, not only the first.
-func pinSessionSettings(ctx context.Context, conn *pgx.Conn, config *ConnectionConfig) error {
-	if _, err := conn.PgConn().Exec(ctx, sessionSettings).ReadAll(); err != nil {
+// pinSessionSettings runs sessionSettings and the settings of the caller, if
+// any, on a new connection, then switches to the role and sets the lock
+// timeout if the config has them. The pool opens connections as it needs them,
+// so each of them gets all of these, not only the first.
+func pinSessionSettings(ctx context.Context, conn *pgx.Conn, config *ConnectionConfig, settings string) error {
+	pinned := sessionSettings
+	if settings != "" {
+		pinned += "; " + settings
+	}
+	if _, err := conn.PgConn().Exec(ctx, pinned).ReadAll(); err != nil {
 		return fmt.Errorf("failed to set session settings: %w", err)
 	}
 	if config.Role != "" {
@@ -253,7 +269,9 @@ func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchem
 // target is set for the database a run changes. Only there are roles and
 // ownership compared, and only for the sections the config has.
 func (project Config) inspectOnce(config *ConnectionConfig, schemaName, managedSchema string, target bool) (*ir.IR, error) {
-	conn, err := Connect(config)
+	// The target and the plan database are both read here, each under its own
+	// time zone and output styles unless they are pinned.
+	conn, err := connect(config, ir.InspectionSettings)
 	if err != nil {
 		return nil, err
 	}

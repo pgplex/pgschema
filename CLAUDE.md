@@ -201,6 +201,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 - **Target database connection**: `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`
 - **Target session settings**: `PGOPTIONS` (e.g. `-c role=app_owner`) reaches the target only. `ConnectionConfig.Options` carries it, `util.parseConfig` drops it from plan database connections, and `startWithoutTargetOptions` keeps it out of the environment while embedded-postgres starts
+- **Inspection output settings**: `inspectOnce` (`cmd/util/connection.go`) pins `ir.InspectionSettings` (`TimeZone`, `DateStyle`, `IntervalStyle`, `bytea_output`, `extra_float_digits`) on every session that inspects the target or the plan database, so both print the same constants. The sessions that load schema files and run `apply` keep their own settings. `TestSessionSettingsOfTheTarget` covers it
 - **Running as another role**: `--role` on `dump`, `plan` and `apply`. `ConnectionConfig.Role` makes `pinSessionSettings` run `SET ROLE` on every target session, never on the plan database. `Plan.Role` records it, and `roleForPlan` (`cmd/apply/apply.go`) applies a saved plan as that role and refuses another. `TestSetRole` covers it
 - **Plan database connection** (optional - for external database instead of embedded postgres):
   - `PGSCHEMA_PLAN_HOST` - If set, uses external database for plan generation
