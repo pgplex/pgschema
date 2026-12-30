@@ -502,3 +502,36 @@ ALTER SCHEMA public OWNER TO final_owner;`)
 	writeFile(t, "schema.sql", objects+"\nGRANT EXECUTE ON FUNCTION transferred_fn() TO PUBLIC;")
 	require.Equal(t, "GRANT EXECUTE ON FUNCTION transferred_fn() TO PUBLIC;", strings.TrimSpace(sqlOf(db.plan(t, "public"))))
 }
+
+// A saved plan stays usable on another database with the same schema and the
+// same database-wide defaults, such as one made on staging for production.
+// Only [database] owner ties a plan to the database's name.
+func TestGlobalDefaultsPlanOnAnotherDatabase(t *testing.T) {
+	db := newTargetDB(t)
+	for _, statement := range []string{"CREATE ROLE portable_reader", "CREATE DATABASE portable_first", "CREATE DATABASE portable_second"} {
+		db.Exec(t, statement)
+	}
+	first, second := db.named("portable_first"), db.named("portable_second")
+	rule := "ALTER DEFAULT PRIVILEGES FOR ROLE " + db.User + " GRANT SELECT ON TABLES TO portable_reader"
+	for _, target := range []*targetDB{first, second} {
+		_, err := target.Connect(t).Exec(rule + "; CREATE TABLE portable_item (id integer)")
+		require.NoError(t, err)
+	}
+	schema := "CREATE TABLE portable_item (id integer, note text);\n"
+
+	// Without pgschema.toml the defaults are only read to explain grants.
+	writeFile(t, "schema.sql", schema)
+	saved := reload(t, first.plan(t, "public"))
+	require.NoError(t, second.tryApply("public", saved))
+	second.requireNoChanges(t, "public")
+
+	// Managing them doesn't name the database either.
+	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = [\""+db.User+"\"]")
+	writeFile(t, "schema.sql", schema+rule+" WITH GRANT OPTION;\n")
+	saved = reload(t, second.plan(t, "public"))
+	require.Contains(t, sqlOf(saved), "WITH GRANT OPTION")
+	// The first database still needs the column as well.
+	require.ErrorContains(t, first.tryApply("public", saved), "schema fingerprint mismatch")
+	first.apply(t, "public", first.plan(t, "public"))
+	first.requireNoChanges(t, "public")
+}

@@ -25,17 +25,19 @@ func (i *Inspector) buildDatabase(ctx context.Context, schema *IR, targetSchema 
 			return fmt.Errorf("failed to read database default privileges: %w", err)
 		}
 	}
-	if !i.inspectDatabaseOwner && database.DefaultPrivileges == nil {
+	// Only ALTER DATABASE names the database, so only a managed owner puts
+	// the name in the fingerprint. Default privileges change the database
+	// of the session, and a saved plan stays usable on another one with the
+	// same schema and defaults.
+	if i.inspectDatabaseOwner {
+		if err := i.db.QueryRowContext(ctx, `
+			SELECT datname, pg_catalog.pg_get_userbyid(datdba)
+			FROM pg_catalog.pg_database
+			WHERE datname = pg_catalog.current_database()`).Scan(&database.Name, &database.Owner); err != nil {
+			return fmt.Errorf("failed to read the database owner: %w", err)
+		}
+	} else if database.DefaultPrivileges == nil {
 		return nil
-	}
-	if err := i.db.QueryRowContext(ctx, `
-		SELECT datname, pg_catalog.pg_get_userbyid(datdba)
-		FROM pg_catalog.pg_database
-		WHERE datname = pg_catalog.current_database()`).Scan(&database.Name, &database.Owner); err != nil {
-		return fmt.Errorf("failed to read the database owner: %w", err)
-	}
-	if !i.inspectDatabaseOwner {
-		database.Owner = ""
 	}
 	schema.Database = database
 	return nil
