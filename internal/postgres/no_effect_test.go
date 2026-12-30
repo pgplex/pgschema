@@ -406,6 +406,11 @@ SET session_authorization = app_owner;
 RESET ROLE;
 reset session authorization;
 RESET session_authorization;
+SET "role" = app_owner;
+SET SESSION "ROLE" TO app_owner;
+SET LOCAL "session_authorization" = app_owner;
+RESET "role";
+RESET "Session_Authorization";
 CREATE TABLE item (id int);`,
 			want: []NoEffectStatement{
 				{Kind: NoEffectSetRole, SQL: `SET ROLE app_owner`},
@@ -421,6 +426,11 @@ CREATE TABLE item (id int);`,
 				{Kind: NoEffectSetRole, SQL: `RESET ROLE`},
 				{Kind: NoEffectSetRole, SQL: `reset session authorization`},
 				{Kind: NoEffectSetRole, SQL: `RESET session_authorization`},
+				{Kind: NoEffectSetRole, SQL: `SET "role" = app_owner`},
+				{Kind: NoEffectSetRole, SQL: `SET SESSION "ROLE" TO app_owner`},
+				{Kind: NoEffectSetRole, SQL: `SET LOCAL "session_authorization" = app_owner`},
+				{Kind: NoEffectSetRole, SQL: `RESET "role"`},
+				{Kind: NoEffectSetRole, SQL: `RESET "Session_Authorization"`},
 			},
 			kept: []string{"CREATE TABLE item (id int);"},
 			gone: []string{"app_owner", "App Owner", "ROLE", "AUTHORIZATION", "session"},
@@ -435,13 +445,15 @@ SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED;
 RESET search_path;
 RESET ALL;
 SET role.audit = 'on';
+SET "role".audit = 'on';
+SET "roles" = 'x';
 CREATE TABLE role (session text, "authorization" text);
 CREATE FUNCTION as_owner() RETURNS integer LANGUAGE sql SET role = app_owner AS $$ SELECT 1 $$;
 ALTER FUNCTION as_owner() SET role TO app_owner;
 CREATE FUNCTION switch() RETURNS void LANGUAGE plpgsql AS $$ BEGIN SET ROLE app_owner; RESET ROLE; END $$;`,
 			kept: []string{
 				"SET search_path = app, public;", "SET SESSION search_path TO app;", "SET LOCAL lock_timeout = '5s';",
-				"SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED;", "RESET search_path;", "RESET ALL;", "SET role.audit = 'on';",
+				"SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED;", "RESET search_path;", "RESET ALL;", "SET role.audit = 'on';", `SET "role".audit = 'on';`, `SET "roles" = 'x';`,
 				`CREATE TABLE role (session text, "authorization" text);`, "SET role = app_owner AS", "ALTER FUNCTION as_owner() SET role TO app_owner;",
 				"BEGIN SET ROLE app_owner; RESET ROLE; END",
 			},

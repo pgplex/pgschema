@@ -411,9 +411,16 @@ func isRoleSwitch(tokens []sqlToken) bool {
 		// role.x is a setting of an extension, not the session's role
 		return false
 	}
-	return rest[0].isKeyword("role") || rest[0].isKeyword("session_authorization") ||
-		len(rest) > 1 && rest[0].isKeyword("session") && rest[1].isKeyword("authorization")
+	if len(rest) > 1 && rest[0].isKeyword("session") && rest[1].isKeyword("authorization") {
+		return true
+	}
+	// A setting may be named in quotes, and PostgreSQL ignores its case:
+	// SET "role" = x and RESET "Role" switch the role too.
+	return roleSettings[strings.ToLower(rest[0].text)]
 }
+
+// roleSettings are the settings that hold who the session runs as.
+var roleSettings = map[string]bool{"role": true, "session_authorization": true}
 
 // isTablespaceStatement reports whether the statement creates, alters or drops
 // a tablespace, or sets its comment or security label. A GRANT on one is a

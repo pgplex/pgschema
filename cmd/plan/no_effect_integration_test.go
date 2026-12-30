@@ -487,9 +487,10 @@ func TestPlan_SetRoleStatements(t *testing.T) {
 	statements := []string{
 		"SET ROLE plan_switch_owner",
 		"SET SESSION AUTHORIZATION plan_switch_owner",
+		`SET "role" = plan_switch_owner`,
 		"RESET ROLE",
 	}
-	config := externalConfig(target, planDB, writeSchemaFile(t, strings.Join(statements[:2], ";\n")+";\nCREATE TABLE item (id integer);\n"+statements[2]+";"))
+	config := externalConfig(target, planDB, writeSchemaFile(t, strings.Join(statements[:3], ";\n")+";\nCREATE TABLE item (id integer);\n"+statements[3]+";"))
 	p := generateTestPlan(t, config)
 	require.Equal(t, "CREATE TABLE IF NOT EXISTS item (\n    id integer\n);", strings.TrimSpace(p.ToSQL(internalplan.SQLFormatRaw)))
 
