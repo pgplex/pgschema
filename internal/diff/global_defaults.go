@@ -36,7 +36,13 @@ func GlobalDefaultSteps(current, desired *ir.GlobalDefaults) []Diff {
 	var steps []Diff
 	for _, key := range keys {
 		tr := changes[key]
-		grantee := formatGrantee(key.Grantee)
+		// Only an empty grantee is the PUBLIC pseudo-role here: a role that is
+		// itself named "PUBLIC" stays a quoted identifier, so formatGrantee,
+		// which takes that name as the keyword too, cannot be used.
+		grantee := "PUBLIC"
+		if key.Grantee != "" {
+			grantee = ir.QuoteIdentifier(key.Grantee)
+		}
 		sql := "ALTER DEFAULT PRIVILEGES FOR ROLE " + ir.QuoteIdentifier(key.Creator) + " "
 		op := DiffOperationAlter
 		switch {
