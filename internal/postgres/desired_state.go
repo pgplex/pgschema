@@ -792,17 +792,19 @@ func prepareDataLoad(ctx context.Context, conn *sql.Conn, sqlText, schema, tempS
 			return "", fmt.Errorf("failed to set session settings for desired state: %w", err)
 		}
 	}
-	return qualifyInsertTargets(sqlText, schema, tempSchema), nil
+	return qualifyWriteTargets(sqlText, schema, tempSchema), nil
 }
 
-// qualifyInsertTargets prevents a missing or late CREATE TABLE from sending
-// rows to a table on the fallback search path. Keep explicit references to
-// other schemas and SQL inside strings or dollar-quoted bodies unchanged.
+// qualifyWriteTargets prevents a missing or late CREATE TABLE from sending
+// rows to a table on the fallback search path, or from changing the rows of
+// one: it names the temporary schema in the target of every INSERT, UPDATE,
+// DELETE, MERGE, TRUNCATE and COPY. Keep explicit references to other schemas
+// and SQL inside strings or dollar-quoted bodies unchanged.
 //
-// An INSERT inside a CREATE statement (a BEGIN ATOMIC body, a rule) writes
+// A statement inside a CREATE statement (a BEGIN ATOMIC body, a rule) writes
 // nothing while loading, and may name a table of another schema that only the
 // search path finds. Its bare names are left to the search path.
-func qualifyInsertTargets(sqlText, schema, tempSchema string) string {
+func qualifyWriteTargets(sqlText, schema, tempSchema string) string {
 	if tempSchema == "" {
 		return sqlText
 	}
@@ -818,42 +820,59 @@ func qualifyInsertTargets(sqlText, schema, tempSchema string) string {
 			i = skipQuotedIdentifier(code, i)
 			continue
 		}
-		if !hasKeywordAt(code, i, "insert") {
+		target, list := writeTargetAfter(code, i)
+		if target == -1 {
 			i++
 			continue
 		}
-		i = skipSpace(code, i+len("insert"))
-		if !hasKeywordAt(code, i, "into") {
-			continue
-		}
-		i = skipSpace(code, i+len("into"))
-		first, end, ok := parseIdent(code, i)
-		if !ok {
-			continue
-		}
-		start := i
-		i = end
-		dot := skipSpace(code, end)
-		if dot < len(code) && code[dot] == '.' {
-			// stripSchemaQualifications handles ordinary schema.table
-			// references. A comment or spaces can separate the names.
-			if first != schema {
-				continue
+		// One relation, or the list of them that TRUNCATE takes
+		for i = target; ; i++ {
+			i = skipSpace(code, i)
+			if hasKeywordAt(code, i, "only") {
+				i = skipSpace(code, i+len("only"))
+				if i < len(code) && code[i] == '(' {
+					i = skipSpace(code, i+1)
+				}
 			}
-			out.WriteString(sqlText[last:start])
-			out.WriteString(quoted)
-			last = end
-		} else {
-			for len(definitions) > 0 && definitions[0].end <= start {
-				definitions = definitions[1:]
+			first, end, ok := parseIdent(code, i)
+			if !ok {
+				break
 			}
-			if len(definitions) > 0 && definitions[0].start <= start {
-				continue
+			start := i
+			i = end
+			dot := skipSpace(code, end)
+			if dot < len(code) && code[dot] == '.' {
+				// stripSchemaQualifications handles ordinary schema.table
+				// references. A comment or spaces can separate the names.
+				if first == schema {
+					out.WriteString(sqlText[last:start])
+					out.WriteString(quoted)
+					last = end
+				}
+				if _, i, ok = parseIdent(code, dot+1); !ok {
+					break
+				}
+			} else {
+				for len(definitions) > 0 && definitions[0].end <= start {
+					definitions = definitions[1:]
+				}
+				if len(definitions) == 0 || definitions[0].start > start {
+					out.WriteString(sqlText[last:start])
+					out.WriteString(quoted)
+					out.WriteByte('.')
+					last = start
+				}
 			}
-			out.WriteString(sqlText[last:start])
-			out.WriteString(quoted)
-			out.WriteByte('.')
-			last = start
+			if !list {
+				break
+			}
+			// name [ * ] or ONLY ( name ), then the comma before the next one
+			if i = skipSpace(code, i); i < len(code) && (code[i] == ')' || code[i] == '*') {
+				i = skipSpace(code, i+1)
+			}
+			if i == len(code) || code[i] != ',' {
+				break
+			}
 		}
 	}
 	if last == 0 {
@@ -861,6 +880,94 @@ func qualifyInsertTargets(sqlText, schema, tempSchema string) string {
 	}
 	out.WriteString(sqlText[last:])
 	return out.String()
+}
+
+// writeTargetAfter returns where the relation starts that the statement at
+// code[i] writes to, or -1 when no such statement starts there. list is true
+// when the statement takes several relations.
+//
+// INSERT, MERGE and DELETE are known by the key word that follows them.
+// UPDATE, TRUNCATE and COPY are statements only where one can start: they are
+// also privileges, actions and clauses (GRANT UPDATE ON, ON UPDATE CASCADE,
+// FOR UPDATE, DO UPDATE SET) and can be the name of a column.
+func writeTargetAfter(code string, i int) (target int, list bool) {
+	switch code[i] | 0x20 { // the letter in lower case
+	case 'i':
+		return afterKeywords(code, i, "insert", "into"), false
+	case 'm':
+		return afterKeywords(code, i, "merge", "into"), false
+	case 'd':
+		return afterKeywords(code, i, "delete", "from"), false
+	case 'u':
+		if hasKeywordAt(code, i, "update") && startsStatement(code, i, true) {
+			return i + len("update"), false
+		}
+	case 'c':
+		if hasKeywordAt(code, i, "copy") && startsStatement(code, i, false) {
+			return afterOptionalKeyword(code, i+len("copy"), "binary"), false
+		}
+	case 't':
+		if hasKeywordAt(code, i, "truncate") && startsStatement(code, i, false) {
+			return afterOptionalKeyword(code, i+len("truncate"), "table"), true
+		}
+	}
+	return -1, false
+}
+
+// afterKeywords returns the index past the two key words when they start at
+// code[i], or -1.
+func afterKeywords(code string, i int, first, second string) int {
+	if !hasKeywordAt(code, i, first) {
+		return -1
+	}
+	if i = skipSpace(code, i+len(first)); !hasKeywordAt(code, i, second) {
+		return -1
+	}
+	return i + len(second)
+}
+
+// afterOptionalKeyword returns the index past the key word when it is the
+// next word from code[i], or i.
+func afterOptionalKeyword(code string, i int, keyword string) int {
+	if at := skipSpace(code, i); hasKeywordAt(code, at, keyword) {
+		return at + len(keyword)
+	}
+	return i
+}
+
+// startsStatement reports whether a statement can start at code[i]: at the
+// start of the SQL or after a semicolon and, when nested is set, where a
+// statement stands inside another: in a WITH query or after its list, in
+// COPY (...), after EXPLAIN and its options, after PREPARE ... AS and first
+// in a BEGIN ATOMIC body.
+func startsStatement(code string, i int, nested bool) bool {
+	before, at := wordBefore(code, i)
+	switch before {
+	case "", ";":
+		return true
+	case ")", "as", "explain", "analyze", "analyse", "verbose", "atomic":
+		return nested
+	case "(":
+		opener, _ := wordBefore(code, at)
+		return nested && (opener == "as" || opener == "materialized" || opener == "copy")
+	}
+	return false
+}
+
+// wordBefore returns the word or the punctuation character that ends before
+// code[i], in lower case, and where it starts. At the start of code it is "".
+func wordBefore(code string, i int) (string, int) {
+	for i > 0 && strings.IndexByte(" \t\n\r\f\v", code[i-1]) >= 0 {
+		i--
+	}
+	if i == 0 {
+		return "", 0
+	}
+	start := i - 1
+	for start > 0 && isIdentChar(code[start]) && isIdentChar(code[start-1]) {
+		start--
+	}
+	return lowerASCII(code[start:i]), start
 }
 
 var beginAtomicRe = regexp.MustCompile(`(?i)\bBEGIN\s+ATOMIC\b`)

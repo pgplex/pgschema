@@ -1467,7 +1467,7 @@ COMMENT ON TABLE "tmp".name IS 'see public.name';`
 	}
 }
 
-func TestQualifyInsertTargets(t *testing.T) {
+func TestQualifyWriteTargets(t *testing.T) {
 	const tmp = "pgschema_tmp_1"
 	for name, tc := range map[string]struct{ sql, want string }{
 		"bare name":             {`INSERT INTO country VALUES ('AU');`, `INSERT INTO "pgschema_tmp_1".country VALUES ('AU');`},
@@ -1532,13 +1532,79 @@ func TestQualifyInsertTargets(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := qualifyInsertTargets(tc.sql, "public", tmp); got != tc.want {
-				t.Errorf("qualifyInsertTargets(%q)\n got: %s\nwant: %s", tc.sql, got, tc.want)
+			if got := qualifyWriteTargets(tc.sql, "public", tmp); got != tc.want {
+				t.Errorf("qualifyWriteTargets(%q)\n got: %s\nwant: %s", tc.sql, got, tc.want)
 			}
 		})
 	}
-	if got := qualifyInsertTargets(`INSERT INTO a VALUES (1);`, "public", ""); got != `INSERT INTO a VALUES (1);` {
+	if got := qualifyWriteTargets(`INSERT INTO a VALUES (1);`, "public", ""); got != `INSERT INTO a VALUES (1);` {
 		t.Errorf("without a temporary schema: got %s", got)
+	}
+}
+
+// The other statements that change rows are kept in the temporary schema like
+// INSERT. In a case, @ stands where the temporary schema is to be written.
+func TestQualifyWriteTargets_OtherStatements(t *testing.T) {
+	for name, marked := range map[string]string{
+		"update":                `UPDATE @country SET name = 'x' WHERE code = 'AU';`,
+		"update with an alias":  `UPDATE @country AS c SET name = 'x'; update @"Country Code" c set code = 'AU';`,
+		"update only":           "UPDATE ONLY @country SET name = 'x'; update\n  only -- rows\n  @country set name = 'x';",
+		"update only in parens": `UPDATE ONLY (@country) SET name = 'x'; UPDATE ONLY ( @"a.b" ) SET x = 1;`,
+		"update from":           `UPDATE @country SET name = s.name FROM source s WHERE s.code = country.code;`,
+		"delete":                `DELETE FROM @country WHERE code = 'AU'; delete /* all */ from @país;`,
+		"delete only":           `DELETE FROM ONLY @country; DELETE FROM ONLY (@country) USING source s WHERE s.code = country.code;`,
+		"truncate":              `TRUNCATE @country; truncate table @"Country Code";`,
+		"truncate several":      `TRUNCATE TABLE ONLY @country, @city *, other.region, ONLY (@"a.b"), @z RESTART IDENTITY CASCADE; TRUNCATE @a,@b;`,
+		"merge": `MERGE INTO @country c USING source s ON s.code = c.code
+			WHEN MATCHED AND s.gone THEN DELETE
+			WHEN MATCHED THEN UPDATE SET name = s.name
+			WHEN NOT MATCHED THEN INSERT (code, name) VALUES (s.code, s.name);`,
+		"merge only":        `MERGE INTO ONLY @country USING source ON false WHEN NOT MATCHED THEN DO NOTHING;`,
+		"copy from":         `COPY @country FROM '/tmp/country.csv'; copy @country (code, name) from program 'cat country.csv' with (format csv); COPY BINARY @country FROM '/tmp/country';`,
+		"copy of a query":   `COPY (SELECT * FROM country) TO '/tmp/country.csv';`,
+		"upsert":            `INSERT INTO @country VALUES ('AU', 'x') ON CONFLICT (code) DO UPDATE SET name = excluded.name;`,
+		"other schema":      `UPDATE other.country SET name = 'x'; DELETE FROM "Other" . country; TRUNCATE other.country; MERGE INTO other.country USING s ON false WHEN NOT MATCHED THEN DO NOTHING; COPY other.country FROM '/tmp/x';`,
+		"several":           `DELETE FROM @a; UPDATE @b SET x = 1; TRUNCATE @c; INSERT INTO @d SELECT * FROM a;`,
+		"in a CTE":          `WITH gone AS (DELETE FROM @a RETURNING id), moved AS MATERIALIZED (UPDATE @b SET x = 1 RETURNING id) UPDATE @c SET x = 2 WHERE id IN (SELECT id FROM gone);`,
+		"explained":         `EXPLAIN ANALYZE UPDATE @a SET x = 1; EXPLAIN (ANALYZE, VERBOSE) UPDATE @b SET x = 1; EXPLAIN ANALYZE VERBOSE DELETE FROM @c;`,
+		"prepared":          `PREPARE p AS UPDATE @a SET x = 1; PREPARE q (integer) AS DELETE FROM @b WHERE id = $1;`,
+		"copy of an update": `COPY (UPDATE @a SET x = 1 RETURNING id) TO '/tmp/a.csv';`,
+		"text that reads like one": `UPDATE @note SET body = 'DELETE FROM country; TRUNCATE country'; -- UPDATE country SET x = 1
+			/* TRUNCATE country; */ SELECT $$COPY country FROM '/tmp/x'$$;`,
+		"function body is left alone": `CREATE FUNCTION clear() RETURNS void LANGUAGE sql AS $$ UPDATE audit SET n = 0; DELETE FROM audit; TRUNCATE audit $$;
+			DO $$ BEGIN UPDATE audit SET n = 0; DELETE FROM audit; END $$;`,
+		// Nothing is written there while loading, and audit may be a table of
+		// another schema.
+		"BEGIN ATOMIC body": `CREATE FUNCTION clear() RETURNS void LANGUAGE sql BEGIN ATOMIC UPDATE audit SET n = 0; DELETE FROM audit; UPDATE audit SET n = 1; END; UPDATE @a SET x = 1;`,
+		"rule":              `CREATE RULE r AS ON UPDATE TO a DO ALSO UPDATE audit SET n = n + 1; CREATE RULE d AS ON DELETE TO a DO INSTEAD DELETE FROM audit; DELETE FROM @a;`,
+		"privileges": `GRANT UPDATE ON country TO app; GRANT SELECT, UPDATE, DELETE, TRUNCATE ON country TO app; GRANT UPDATE (name), TRUNCATE ON country TO app;
+			REVOKE TRUNCATE ON country FROM app; REVOKE GRANT OPTION FOR UPDATE ON country FROM app; ALTER DEFAULT PRIVILEGES GRANT UPDATE, TRUNCATE ON TABLES TO app;`,
+		"foreign key actions": `ALTER TABLE visit ADD CONSTRAINT visit_code_fkey FOREIGN KEY (code) REFERENCES country (code) ON UPDATE CASCADE ON DELETE SET NULL;`,
+		"row locks":           `SELECT * FROM country FOR UPDATE; SELECT * FROM country FOR NO KEY UPDATE SKIP LOCKED; SELECT * FROM country FOR UPDATE OF country NOWAIT; LOCK TABLE country IN SHARE UPDATE EXCLUSIVE MODE;`,
+		"triggers and policies": `CREATE TRIGGER t BEFORE UPDATE OF name OR DELETE ON country FOR EACH ROW EXECUTE FUNCTION f(); CREATE TRIGGER s AFTER TRUNCATE ON country EXECUTE FUNCTION f();
+			CREATE POLICY p ON country FOR UPDATE TO app USING (true); CREATE POLICY q ON country FOR DELETE USING (true);`,
+		"columns called like a statement": `COMMENT ON COLUMN post.copy IS 'x'; COMMENT ON COLUMN post.update IS 'x'; ALTER TABLE post ADD COLUMN copy text; ALTER TABLE post ADD COLUMN "update" timestamptz, ADD truncate boolean;
+			ALTER TABLE post ADD CONSTRAINT has_copy CHECK (copy IS NOT NULL), ADD CHECK (update IS NOT NULL); ALTER TABLE post ALTER COLUMN update TYPE date; SELECT is_delete FROM post; INSERT INTO @post (update, copy) VALUES (now(), 'x');`,
+		"quoted identifier containing keywords": `SELECT "UPDATE country", "x"";DELETE FROM hi", "; TRUNCATE x" FROM y;`,
+		"keyword inside another identifier":     `ALTER TABLE a RENAME COLUMN last_update TO changed; SELECT a$delete FROM dest; SELECT 1 AS n; étruncate x;`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			sql := strings.ReplaceAll(marked, "@", "")
+			want := strings.ReplaceAll(marked, "@", `"pgschema_tmp_1".`)
+			if got := qualifyWriteTargets(sql, "public", "pgschema_tmp_1"); got != want {
+				t.Errorf("qualifyWriteTargets(%q)\n got: %s\nwant: %s", sql, got, want)
+			}
+		})
+	}
+
+	// A name with the managed schema that stripSchemaQualifications left
+	// qualified names a table of the temporary schema.
+	const sql = `DELETE FROM public /* x */ . country; UPDATE ONLY PUBLIC -- x
+		. country SET x = 1; TRUNCATE "public" /* x */ . a, b, public /* y */ . c;`
+	const want = `DELETE FROM "pgschema_tmp_1" /* x */ . country; UPDATE ONLY "pgschema_tmp_1" -- x
+		. country SET x = 1; TRUNCATE "pgschema_tmp_1" /* x */ . a, "pgschema_tmp_1".b, "pgschema_tmp_1" /* y */ . c;`
+	if got := qualifyWriteTargets(sql, "public", "pgschema_tmp_1"); got != want {
+		t.Errorf("managed schema separated by comments\n got: %s\nwant: %s", got, want)
 	}
 }
 

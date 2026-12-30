@@ -27,7 +27,7 @@ func TestApplySchemaDataLoad(t *testing.T) {
 	require.NoError(t, err)
 	defer external.Stop()
 
-	_, err = db.Exec("CREATE TABLE public.country (code text)")
+	_, err = db.Exec("CREATE TABLE public.country (code text); INSERT INTO public.country VALUES ('XX')")
 	require.NoError(t, err)
 	for name, provider := range map[string]postgres.DesiredStateProvider{"embedded": embedded, "external": external} {
 		t.Run(name, func(t *testing.T) {
@@ -36,11 +36,23 @@ func TestApplySchemaDataLoad(t *testing.T) {
 			// That holds with no table listed under [data] too: the settings
 			// are empty then.
 			for _, settings := range []string{ir.DataLoadSettings, ""} {
-				err := provider.ApplySchema(t.Context(), "public", "INSERT INTO country VALUES ('AU');", settings)
-				require.ErrorContains(t, err, "does not exist")
-				var count int
-				require.NoError(t, db.QueryRow("SELECT count(*) FROM public.country").Scan(&count))
-				require.Zero(t, count)
+				for _, write := range []string{
+					"INSERT INTO country VALUES ('AU');",
+					"UPDATE country SET code = 'AU';",
+					"UPDATE ONLY (country) SET code = 'AU';",
+					"DELETE FROM country;",
+					"TRUNCATE country;",
+					"TRUNCATE TABLE ONLY country;",
+					"MERGE INTO country USING (SELECT 'AU') AS s (code) ON false WHEN NOT MATCHED THEN INSERT VALUES (s.code);",
+					"COPY country FROM PROGRAM 'echo AU';",
+					"WITH gone AS (DELETE FROM country RETURNING code) SELECT count(*) FROM gone;",
+				} {
+					err := provider.ApplySchema(t.Context(), "public", write, settings)
+					require.ErrorContains(t, err, "does not exist", write)
+					var codes string
+					require.NoError(t, db.QueryRow("SELECT coalesce(string_agg(code, ','), '') FROM public.country").Scan(&codes))
+					require.Equal(t, "XX", codes, write)
+				}
 			}
 
 			// A function that writes to a table of another schema on the
@@ -53,12 +65,16 @@ func TestApplySchemaDataLoad(t *testing.T) {
 			err := provider.ApplySchema(t.Context(), "public", `
 				CREATE TABLE country (code text);
 				INSERT INTO public.country VALUES (current_setting('pgschema.test_code'));
-				INSERT INTO country VALUES ('NZ');`, settings)
+				INSERT INTO country VALUES ('nz'), ('XX');
+				UPDATE ONLY country SET code = upper(code) WHERE code = 'nz';
+				DELETE FROM public.country WHERE code = 'XX';`, settings)
 			require.NoError(t, err)
 			var codes string
 			table := ir.QuoteIdentifier(provider.GetSchemaName()) + ".country"
 			require.NoError(t, db.QueryRow("SELECT string_agg(code, ',' ORDER BY code) FROM "+table).Scan(&codes))
 			require.Equal(t, "AU,NZ", codes)
+			require.NoError(t, db.QueryRow("SELECT string_agg(code, ',') FROM public.country").Scan(&codes))
+			require.Equal(t, "XX", codes)
 		})
 	}
 }
