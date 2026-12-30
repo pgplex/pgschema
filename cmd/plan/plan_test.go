@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -481,5 +482,30 @@ func TestNormalizeSchemaNames_QuotesKeptShadowedTypeCast(t *testing.T) {
 
 	if want := `'main'::"My Schema".name`; *fn.Parameters[0].DefaultValue != want {
 		t.Errorf("default = %q, want %q", *fn.Parameters[0].DefaultValue, want)
+	}
+}
+
+// A role statement is skipped whether or not pgschema.toml can express it, so
+// the warning must not send a password or a setting to [cluster].
+func TestSplitPlanStatements_RoleWarning(t *testing.T) {
+	var warnings bytes.Buffer
+	stripped, _, err := splitPlanStatements(&warnings, "CREATE ROLE app LOGIN;\nALTER ROLE app SET search_path = app;\nCREATE TABLE item (id int);", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stripped, "ROLE") || !strings.Contains(stripped, "CREATE TABLE item (id int);") {
+		t.Errorf("stripped SQL:\n%s", stripped)
+	}
+	out := warnings.String()
+	for _, want := range []string{
+		"Warning: statement has no effect: CREATE ROLE app LOGIN\n",
+		"Warning: statement has no effect: ALTER ROLE app SET search_path = app\n",
+		"declare role attributes and memberships under [cluster] in pgschema.toml",
+		"passwords, VALID UNTIL, role settings, comments and dropping a role are not managed",
+		"https://www.pgschema.com/cli/roles#roles-in-schema-files",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("warnings lack %q:\n%s", want, out)
+		}
 	}
 }

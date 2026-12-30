@@ -236,6 +236,8 @@ Roles stay out of schema files. `plan` and `apply` print a warning for each of t
 - `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE`
 - `DROP OWNED` and `REASSIGN OWNED`, which can affect objects outside the managed schema
 
+Declare role attributes and memberships in `pgschema.toml` instead. The rest has no equivalent there. Run passwords, `VALID UNTIL`, role settings (`ALTER ROLE ... SET`), comments and `DROP ROLE` in PostgreSQL.
+
 Grants on objects (`GRANT SELECT ON ... TO`) are managed as before, and `CREATE USER MAPPING` is not a role statement.
 
 PostgreSQL allows a role named `"PUBLIC"` in uppercase. Avoid that name. Inspection rejects policies and object, column and default privilege grants to that role because they could otherwise grant access to everyone. The unquoted keyword `PUBLIC` still works as usual.
