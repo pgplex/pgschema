@@ -575,6 +575,37 @@ func TestPlan_InsertStaysInTemporarySchema(t *testing.T) {
 	}
 }
 
+// So does every other statement that changes rows. A table of public in the
+// plan database, which may be the target database itself, keeps its rows when
+// the schema files name it before they create it, or do not create it at all.
+func TestPlan_WritesStayInTemporarySchema(t *testing.T) {
+	const city = `CREATE TABLE city (id integer PRIMARY KEY); `
+	for name, desired := range map[string]string{
+		"delete before the table":   `DELETE FROM country WHERE code = 'AU'; ` + countryTable + countryRows,
+		"update before the table":   `UPDATE country SET name = 'changed'; ` + countryTable + countryRows,
+		"truncate before the table": `TRUNCATE country; ` + countryTable + countryRows,
+		"merge before the table":    `MERGE INTO country USING (SELECT 1) AS s ON true WHEN MATCHED THEN DELETE; ` + countryTable + countryRows,
+		"update of a misspelt name": city + `UPDATE country SET name = 'changed';`,
+		"delete with the schema":    city + `DELETE FROM public.country;`,
+		"truncate of several":       city + `TRUNCATE TABLE city, ONLY country;`,
+		"delete in a CTE":           city + `WITH gone AS (DELETE FROM country RETURNING code) SELECT count(*) FROM gone;`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := dataPlanConfig(t, "public", countryTable+countryRows, desired, countryListed)
+			planDB := usePlanDatabase(t, config)
+			_, err := planDB.Exec(countryTable + countryRows)
+			require.NoError(t, err)
+
+			_, err = generateDataPlan(t, config)
+			require.ErrorContains(t, err, "does not exist")
+
+			var names string
+			require.NoError(t, planDB.QueryRow(`SELECT coalesce(string_agg(name, ', ' ORDER BY code), '') FROM public.country`).Scan(&names))
+			require.Equal(t, "Australia, New Zealand", names, "the plan changed rows outside its temporary schema")
+		})
+	}
+}
+
 // commaDecimalMonetaryLocale returns a locale of the server's machine under
 // which the money literal 12,50 is 12.50, or "" when there is none. Under C
 // the comma separates thousands and the literal is 1250.
