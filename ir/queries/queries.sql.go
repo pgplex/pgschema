@@ -135,8 +135,6 @@ SELECT
     a.aggkind AS aggregate_kind,                                  -- 'n' normal, 'o' ordered-set, 'h' hypothetical-set
     pg_get_function_arguments(p.oid) AS aggregate_signature,      -- aggregate-aware: emits ORDER BY for ordered/hypothetical
     pg_get_function_identity_arguments(p.oid) AS aggregate_identity_args,
-    -- Read only when ownership is managed ([schema] owner)
-    pg_get_userbyid(p.proowner)::text AS aggregate_owner,
     format_type(p.prorettype, NULL) AS aggregate_return_type,
     p.proparallel AS parallel,                                    -- 's' safe, 'r' restricted, 'u' unsafe (default)
     -- Transition function and state
@@ -257,7 +255,6 @@ type GetAggregatesForSchemaRow struct {
 	AggregateKind          interface{}    `db:"aggregate_kind" json:"aggregate_kind"`
 	AggregateSignature     sql.NullString `db:"aggregate_signature" json:"aggregate_signature"`
 	AggregateIdentityArgs  sql.NullString `db:"aggregate_identity_args" json:"aggregate_identity_args"`
-	AggregateOwner         sql.NullString `db:"aggregate_owner" json:"aggregate_owner"`
 	AggregateReturnType    sql.NullString `db:"aggregate_return_type" json:"aggregate_return_type"`
 	Parallel               interface{}    `db:"parallel" json:"parallel"`
 	TransitionFunction     sql.NullString `db:"transition_function" json:"transition_function"`
@@ -301,7 +298,6 @@ func (q *Queries) GetAggregatesForSchema(ctx context.Context, dollar_1 sql.NullS
 			&i.AggregateKind,
 			&i.AggregateSignature,
 			&i.AggregateIdentityArgs,
-			&i.AggregateOwner,
 			&i.AggregateReturnType,
 			&i.Parallel,
 			&i.TransitionFunction,
@@ -2288,7 +2284,7 @@ SELECT
     pg_get_function_arguments(deparse.oid) AS function_signature,
     -- Identity form of the arguments, as the privilege queries name a function
     pg_get_function_identity_arguments(deparse.oid) AS function_identity_arguments,
-    -- Read only when ownership is managed ([schema] owner)
+    -- Used when dumping default privilege exceptions
     COALESCE(pg_get_userbyid(p.proowner), '')::text AS function_owner,
     CASE p.provolatile
         WHEN 'i' THEN 'IMMUTABLE'
@@ -3707,7 +3703,7 @@ SELECT
     deparse.arguments AS procedure_arguments,
     pg_get_function_arguments(deparse.oid) AS procedure_signature,
     pg_get_function_identity_arguments(deparse.oid) AS procedure_identity_arguments,
-    -- Read only when ownership is managed ([schema] owner)
+    -- Used when dumping default privilege exceptions
     COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner,
     p.prosecdef AS is_security_definer,
     COALESCE(p.proconfig, '{}') AS set_config
@@ -4358,7 +4354,8 @@ public_grants AS (
         acl IS NOT NULL AS has_explicit_acl
     FROM objects_with_acl
 )
-SELECT object_name, object_type, pg_catalog.pg_get_userbyid(owner_oid)::text AS owner
+SELECT object_name, object_type, pg_catalog.pg_get_userbyid(owner_oid)::text AS owner,
+       (pg_catalog.pg_get_userbyid(owner_oid) <> current_user)::boolean AS other_owner
 FROM public_grants
 WHERE has_explicit_acl = true AND has_public_grant = false
 ORDER BY object_type, object_name
@@ -4368,6 +4365,7 @@ type GetRevokedDefaultPrivilegesForSchemaRow struct {
 	ObjectName sql.NullString `db:"object_name" json:"object_name"`
 	ObjectType sql.NullString `db:"object_type" json:"object_type"`
 	Owner      sql.NullString `db:"owner" json:"owner"`
+	OtherOwner sql.NullBool   `db:"other_owner" json:"other_owner"`
 }
 
 // GetRevokedDefaultPrivilegesForSchema finds objects where default PUBLIC grants have been explicitly revoked
@@ -4380,7 +4378,12 @@ func (q *Queries) GetRevokedDefaultPrivilegesForSchema(ctx context.Context, doll
 	var items []GetRevokedDefaultPrivilegesForSchemaRow
 	for rows.Next() {
 		var i GetRevokedDefaultPrivilegesForSchemaRow
-		if err := rows.Scan(&i.ObjectName, &i.ObjectType, &i.Owner); err != nil {
+		if err := rows.Scan(
+			&i.ObjectName,
+			&i.ObjectType,
+			&i.Owner,
+			&i.OtherOwner,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

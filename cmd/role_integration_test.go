@@ -67,7 +67,7 @@ owner = "role_it_owner"
 		"GRANT role_it_owner TO role_it_deploy;",
 		"GRANT role_it_runtime TO role_it_login;",
 		"GRANT role_it_runtime TO role_it_report;",
-		"ALTER TABLE item OWNER TO role_it_owner;",
+		"ALTER SCHEMA public OWNER TO role_it_owner;",
 		"GRANT SELECT ON TABLE item TO role_it_runtime;",
 	} {
 		require.Contains(t, firstSQL, statement)
@@ -90,7 +90,8 @@ owner = "role_it_owner"
 	require.True(t, isMember("role_it_runtime", "role_it_report"))
 	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_report' AND rolcanlogin AND rolconnlimit = 5 AND NOT rolcreatedb"))
 	require.Equal(t, 1, count("SELECT count(*) FROM pg_roles WHERE rolname = 'role_it_owner' AND NOT rolcanlogin AND rolinherit"), "a created role gets PostgreSQL's defaults")
-	require.Empty(t, ownersOtherThan(t, db.Conn, "role_it_owner"))
+	require.Equal(t, 1, count("SELECT count(*) FROM pg_namespace WHERE nspname = 'public' AND nspowner = 'role_it_owner'::regrole"))
+	require.Equal(t, 1, count("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'item' AND tableowner = $1", db.User))
 	db.requireNoChanges(t, "public")
 
 	// Drift is repaired on both declared and defaulted attributes.
@@ -427,7 +428,6 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public FOR ROLE drift_owner GRANT SELECT ON T
 		"GRANT drift_reader TO drift_login;",
 		"ALTER DATABASE " + db.Name + " OWNER TO drift_owner;",
 		"ALTER SCHEMA public OWNER TO drift_owner;",
-		"ALTER TABLE documents OWNER TO drift_owner;",
 		"ALTER DEFAULT PRIVILEGES FOR ROLE drift_owner IN SCHEMA public GRANT SELECT ON TABLES TO drift_reader;",
 	}, statements)
 	require.Equal(t, sqlOf(saved), sqlOf(db.plan(t, "public")))

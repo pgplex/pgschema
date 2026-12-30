@@ -35,40 +35,22 @@ func validateOwner(ctx context.Context, cfg *util.ConnectionConfig, table, owner
 	return nil
 }
 
-// applyManagedOwner makes owner the desired owner of the schema and of every
-// object in it, which is what [schema] owner declares.
+// keepPlanRoleGrants takes the target's object grants to planRole, the login
+// of the plan database, out of the comparison.
 //
-// Privileges granted to the owner leave both sides. An owner holds every
-// privilege on what it owns, and inspection skips an owner's own grants, so
-// once ownership is transferred a GRANT to the owner in the schema file can
-// never be read back. On the target, a grant the future owner already has is
-// merged into its owner privileges by ALTER ... OWNER TO; revoking it instead
-// would run after the transfer and take the privilege away from the owner.
-func applyManagedOwner(current, desired *ir.IR, schemaName, owner string) {
-	for _, state := range []*ir.IR{current, desired} {
-		schema, ok := state.GetSchema(schemaName)
-		// PUBLIC is the pseudo-role in the privilege IR, even when the
-		// configured owner is a role with that exact uppercase spelling.
-		if !ok || owner == "PUBLIC" {
-			continue
-		}
-		isOwnerGrant := func(p *ir.Privilege) bool { return p.Grantee == owner }
-		schema.Privileges = slices.DeleteFunc(schema.Privileges, isOwnerGrant)
-		// An exception to a global grant would otherwise be emitted as a
-		// REVOKE after CREATE and OWNER TO, taking access from the owner.
-		if db := state.Database; db != nil && db.DefaultPrivileges != nil {
-			defaults := db.DefaultPrivileges
-			defaults.Exceptions = slices.DeleteFunc(defaults.Exceptions, isOwnerGrant)
-		}
-		keptColumns := schema.ColumnPrivileges[:0:0]
-		for _, privilege := range schema.ColumnPrivileges {
-			if privilege.Grantee != owner {
-				keptColumns = append(keptColumns, privilege)
-			}
-		}
-		schema.ColumnPrivileges = keptColumns
+// That role creates, and so owns, every object of the desired state, and
+// PostgreSQL folds a grant to an owner into its owner privileges. A GRANT to
+// it in the schema file therefore never shows in the desired state, while the
+// same grant on another role's object on the target does: comparing the two
+// would revoke a grant the schema file declares. Inspection has already left
+// out the grants on the role's own objects. Column grants are recorded for an
+// owner too, so they stay compared.
+func keepPlanRoleGrants(current *ir.IR, schemaName, planRole string) {
+	schema, ok := current.GetSchema(schemaName)
+	// PUBLIC is the pseudo-role in the privilege IR, even when the login is
+	// a role with that exact uppercase spelling.
+	if !ok || planRole == "PUBLIC" {
+		return
 	}
-	if schema, ok := desired.GetSchema(schemaName); ok {
-		schema.Owner = owner
-	}
+	schema.Privileges = slices.DeleteFunc(schema.Privileges, func(p *ir.Privilege) bool { return p.Grantee == planRole })
 }

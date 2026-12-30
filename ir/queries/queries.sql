@@ -1834,7 +1834,7 @@ SELECT
     pg_get_function_arguments(deparse.oid) AS function_signature,
     -- Identity form of the arguments, as the privilege queries name a function
     pg_get_function_identity_arguments(deparse.oid) AS function_identity_arguments,
-    -- Read only when ownership is managed ([schema] owner)
+    -- Used when dumping default privilege exceptions
     COALESCE(pg_get_userbyid(p.proowner), '')::text AS function_owner,
     CASE p.provolatile
         WHEN 'i' THEN 'IMMUTABLE'
@@ -1911,7 +1911,7 @@ SELECT
     deparse.arguments AS procedure_arguments,
     pg_get_function_arguments(deparse.oid) AS procedure_signature,
     pg_get_function_identity_arguments(deparse.oid) AS procedure_identity_arguments,
-    -- Read only when ownership is managed ([schema] owner)
+    -- Used when dumping default privilege exceptions
     COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner,
     p.prosecdef AS is_security_definer,
     COALESCE(p.proconfig, '{}') AS set_config
@@ -1967,8 +1967,6 @@ SELECT
     a.aggkind AS aggregate_kind,                                  -- 'n' normal, 'o' ordered-set, 'h' hypothetical-set
     pg_get_function_arguments(p.oid) AS aggregate_signature,      -- aggregate-aware: emits ORDER BY for ordered/hypothetical
     pg_get_function_identity_arguments(p.oid) AS aggregate_identity_args,
-    -- Read only when ownership is managed ([schema] owner)
-    pg_get_userbyid(p.proowner)::text AS aggregate_owner,
     format_type(p.prorettype, NULL) AS aggregate_return_type,
     p.proparallel AS parallel,                                    -- 's' safe, 'r' restricted, 'u' unsafe (default)
     -- Transition function and state
@@ -2790,7 +2788,8 @@ public_grants AS (
         acl IS NOT NULL AS has_explicit_acl
     FROM objects_with_acl
 )
-SELECT object_name, object_type, pg_catalog.pg_get_userbyid(owner_oid)::text AS owner
+SELECT object_name, object_type, pg_catalog.pg_get_userbyid(owner_oid)::text AS owner,
+       (pg_catalog.pg_get_userbyid(owner_oid) <> current_user)::boolean AS other_owner
 FROM public_grants
 WHERE has_explicit_acl = true AND has_public_grant = false
 ORDER BY object_type, object_name;

@@ -133,7 +133,8 @@ func (i *Inspector) buildGlobalDefaults(ctx context.Context, database *Database,
 	// After OWNER TO the original creator may be neither the owner nor
 	// the current login. Check other creators only for PUBLIC restrictions
 	// that could explain an existing private routine or type.
-	transferred := i.ObserveObjectDefaults && i.inspectOwners && objects != nil && len(objects.RevokedDefaultPrivileges) > 0
+	transferred := i.ObserveObjectDefaults && objects != nil && slices.ContainsFunc(objects.RevokedDefaultPrivileges,
+		func(r *RevokedDefaultPrivilege) bool { return r.OtherOwner })
 	// A global row replaces the built-in ACL. Keep even an empty ACL
 	// (every privilege revoked) distinct from a missing row.
 	rows, err := i.db.QueryContext(ctx, `

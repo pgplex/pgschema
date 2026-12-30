@@ -90,8 +90,9 @@ type Inspector struct {
 	// not expose cache_size). Populated by buildSequences and applied after the
 	// concurrent build groups complete.
 	identitySequenceCaches map[[3]string]int64
-	// inspectOwners makes BuildIR read owners (see SetInspectOwners).
-	inspectOwners bool
+	inspectSchemaOwner     bool
+	// DumpObjectOwners includes object owners for dumping default privilege exceptions.
+	DumpObjectOwners bool
 	// inspectDatabaseOwner makes BuildIR read the owner of the database (see
 	// SetInspectDatabaseOwner).
 	inspectDatabaseOwner     bool
@@ -315,7 +316,7 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 	}
 
 	// Owners go onto objects the steps above created
-	if i.inspectOwners {
+	if i.inspectSchemaOwner || i.DumpObjectOwners || i.ObserveObjectDefaults {
 		if err := traced(ctx, "owners", func(ctx context.Context) error { return i.buildOwners(ctx, schema, targetSchema) }); err != nil {
 			return nil, err
 		}
@@ -1546,7 +1547,7 @@ func (i *Inspector) buildFunctions(ctx context.Context, schema *IR, targetSchema
 		// This allows multiple functions with the same name but different signatures
 		functionKey := functionName + "(" + function.GetArguments() + ")"
 		dbSchema.SetFunction(functionKey, function)
-		if i.inspectOwners {
+		if i.DumpObjectOwners {
 			function.Owner = fn.FunctionOwner.String
 		}
 	}
@@ -2128,7 +2129,7 @@ func (i *Inspector) buildProcedures(ctx context.Context, schema *IR, targetSchem
 		// This allows multiple procedures with the same name but different signatures
 		procedureKey := procedureName + "(" + procedure.GetArguments() + ")"
 		dbSchema.SetProcedure(procedureKey, procedure)
-		if i.inspectOwners {
+		if i.DumpObjectOwners {
 			procedure.Owner = proc.ProcedureOwner.String
 		}
 	}
@@ -2217,9 +2218,6 @@ func (i *Inspector) buildAggregates(ctx context.Context, schema *IR, targetSchem
 		// mirroring how functions and procedures are keyed.
 		aggregateKey := aggregateName + "(" + identityArgs + ")"
 		dbSchema.SetAggregate(aggregateKey, aggregate)
-		if i.inspectOwners {
-			aggregate.Owner = agg.AggregateOwner.String
-		}
 	}
 
 	return nil
@@ -2935,6 +2933,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 	}
 
 	grouped := make(map[privKey][]string)
+	var ownerGrants map[string][]string
 
 	for _, row := range rows {
 		objectName := row.ObjectName.String
@@ -2963,8 +2962,18 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 			continue
 		}
 
-		// Skip owner grants (owners implicitly have all privileges)
+		// Omit owner ACLs from managed grants. On the target, remember
+		// which explicit grants to the actual owner are already satisfied.
 		if !row.IsPublic.Bool && grantee == owner {
+			// The IR reserves PUBLIC for the pseudo-role.
+			if i.ObserveObjectDefaults && owner != "PUBLIC" {
+				if ownerGrants == nil {
+					ownerGrants = make(map[string][]string)
+				}
+				p := Privilege{ObjectType: PrivilegeObjectType(objectType), ObjectName: objectName, Grantee: grantee}
+				key := p.GetObjectKey()
+				ownerGrants[key] = append(ownerGrants[key], privilegeType)
+			}
 			continue
 		}
 
@@ -3064,6 +3073,7 @@ func (i *Inspector) buildPrivileges(ctx context.Context, schema *IR, targetSchem
 	s, ok := schema.GetSchema(targetSchema)
 	if ok {
 		s.Privileges = privileges
+		s.ownerGrants = ownerGrants
 		s.RevokedDefaultPrivileges = revokedDefaults
 	}
 
@@ -3111,6 +3121,7 @@ func (i *Inspector) buildRevokedDefaultPrivileges(ctx context.Context, targetSch
 		}
 		if i.ObserveObjectDefaults {
 			r.Owner = row.Owner.String
+			r.OtherOwner = row.OtherOwner.Bool
 		}
 		revoked = append(revoked, r)
 	}

@@ -45,6 +45,21 @@ func generateCreateSequencesSQL(sequences []*ir.Sequence, deferredOwners []*ir.S
 	}
 }
 
+// generateSequenceOwnerSQL gives a sequence this migration created to the owner
+// of the table it is about to be attached to. PostgreSQL refuses OWNED BY
+// between a sequence and a table of different owners.
+func generateSequenceOwnerSQL(seq *ir.Sequence, owner, targetSchema string, collector *diffCollector) {
+	seqName := qualifyEntityNameMode(seq.Schema, seq.Name, targetSchema, collector.qualifySchema)
+	context := &diffContext{
+		Type:                DiffTypeSequence,
+		Operation:           DiffOperationCreate,
+		Path:                Path(seq.Schema, seq.Name),
+		Source:              seq,
+		CanRunInTransaction: true,
+	}
+	collector.collect(context, fmt.Sprintf("ALTER SEQUENCE %s OWNER TO %s;", seqName, ir.QuoteIdentifier(owner)))
+}
+
 // generateSequenceOwnedBySQL emits ALTER SEQUENCE ... OWNED BY for a sequence
 // whose ownership must be set apart from its CREATE: either the sequence was
 // created before its owning column existed (operation create), or an existing

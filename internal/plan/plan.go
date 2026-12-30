@@ -613,12 +613,6 @@ func (p *Plan) calculateSummaryFromSteps() PlanSummary {
 		if step.Type == diff.DiffTypeTableData.String() {
 			continue
 		}
-		// The owner of a non-table object: a change of that object
-		if parent, ok := ownerStepParent(step.Type); ok {
-			nonTableOperations[parent] = append(nonTableOperations[parent], "alter")
-			continue
-		}
-
 		// Normalize object type to match the expected format (add 's' for plural)
 		stepObjTypeStr := summaryTypeOf(step.Type)
 		if !strings.HasSuffix(stepObjTypeStr, "s") {
@@ -1438,14 +1432,6 @@ func (p *Plan) nonTableChanges(objType string) []nonTableChange {
 		// Normalize underscores to spaces to match Type constants
 		stepObjTypeStr = strings.ReplaceAll(stepObjTypeStr, "_", " ")
 
-		// An ownership change is listed as a change of its object
-		if parent, ok := ownerStepParent(step.Type); ok {
-			if parent == objType {
-				changes = append(changes, nonTableChange{operation: "alter", path: step.Path})
-			}
-			continue
-		}
-
 		if stepObjTypeStr == objType {
 			changes = append(changes, nonTableChange{operation: step.Operation, path: step.Path})
 		}
@@ -1502,8 +1488,13 @@ const membershipStepType = "role.membership"
 // summaryTypeOf returns the name a step type is counted and listed under,
 // before it is made plural.
 func summaryTypeOf(stepType string) string {
-	if stepType == membershipStepType {
+	switch stepType {
+	case membershipStepType:
 		return "membership"
+	case "schema.owner":
+		return "schema"
+	case "database.owner":
+		return "database"
 	}
 	return stepType
 }
@@ -1534,20 +1525,6 @@ func nonTableDisplayName(path string) string {
 		}
 	}
 	return getLastPathComponent(path)
-}
-
-// ownerStepSuffix ends the type of an ownership step ("function.owner").
-const ownerStepSuffix = ".owner"
-
-// ownerStepParent returns the summary type an ownership step belongs to
-// ("functions" for "function.owner"). Ownership of a table, view or
-// materialized view is a sub-resource of it and reports false here.
-func ownerStepParent(stepType string) (string, bool) {
-	parent, ok := strings.CutSuffix(stepType, ownerStepSuffix)
-	if !ok || isSubResource(stepType) {
-		return "", false
-	}
-	return strings.ReplaceAll(parent, "_", " ") + "s", true
 }
 
 // isSubResource checks if the given type is a sub-resource of tables, views, or materialized views
@@ -1584,8 +1561,7 @@ func extractTablePathFromSubResource(subResourcePath, subResourceType string) st
 		return ""
 	}
 	switch subResourceType {
-	case "table.rls", "table.comment", "view.comment", "materialized_view.comment",
-		"table.owner", "view.owner", "materialized_view.owner":
+	case "table.rls", "table.comment", "view.comment", "materialized_view.comment":
 		// The path is the path of the table or view itself
 		return subResourcePath
 	}

@@ -97,5 +97,8 @@ func TestDatabaseOwner(t *testing.T) {
 	third := db.named("dbo_third").as("dbo_deploy", "dbo_deploy_pw")
 	third.apply(t, "public", third.plan(t, "public"))
 	require.Equal(t, "dbo_owner", ownerOf("dbo_third"))
+	var tableOwner string
+	require.NoError(t, third.Connect(t).QueryRow("SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='item'").Scan(&tableOwner))
+	require.Equal(t, "dbo_deploy", tableOwner)
 	third.requireNoChanges(t, "public")
 }

@@ -53,15 +53,6 @@ const (
 	DiffTypeMaterializedViewColumnComment
 	// Ownership changes, planned only when [schema] owner is set (see owner.go).
 	DiffTypeSchemaOwner
-	DiffTypeTableOwner
-	DiffTypeViewOwner
-	DiffTypeMaterializedViewOwner
-	DiffTypeFunctionOwner
-	DiffTypeProcedureOwner
-	DiffTypeAggregateOwner
-	DiffTypeSequenceOwner
-	DiffTypeTypeOwner
-	DiffTypeDomainOwner
 	// Cluster-level state, from the [cluster] table (see role.go)
 	DiffTypeRole
 	DiffTypeRoleMembership
@@ -145,24 +136,6 @@ func (d DiffType) String() string {
 		return "column_privilege"
 	case DiffTypeSchemaOwner:
 		return "schema.owner"
-	case DiffTypeTableOwner:
-		return "table.owner"
-	case DiffTypeViewOwner:
-		return "view.owner"
-	case DiffTypeMaterializedViewOwner:
-		return "materialized_view.owner"
-	case DiffTypeFunctionOwner:
-		return "function.owner"
-	case DiffTypeProcedureOwner:
-		return "procedure.owner"
-	case DiffTypeAggregateOwner:
-		return "aggregate.owner"
-	case DiffTypeSequenceOwner:
-		return "sequence.owner"
-	case DiffTypeTypeOwner:
-		return "type.owner"
-	case DiffTypeDomainOwner:
-		return "domain.owner"
 	case DiffTypeRole:
 		return "role"
 	case DiffTypeRoleMembership:
@@ -261,24 +234,6 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeColumnPrivilege
 	case "schema.owner":
 		*d = DiffTypeSchemaOwner
-	case "table.owner":
-		*d = DiffTypeTableOwner
-	case "view.owner":
-		*d = DiffTypeViewOwner
-	case "materialized_view.owner":
-		*d = DiffTypeMaterializedViewOwner
-	case "function.owner":
-		*d = DiffTypeFunctionOwner
-	case "procedure.owner":
-		*d = DiffTypeProcedureOwner
-	case "aggregate.owner":
-		*d = DiffTypeAggregateOwner
-	case "sequence.owner":
-		*d = DiffTypeSequenceOwner
-	case "type.owner":
-		*d = DiffTypeTypeOwner
-	case "domain.owner":
-		*d = DiffTypeDomainOwner
 	case "role":
 		*d = DiffTypeRole
 	case "role.membership":
@@ -400,16 +355,12 @@ type Diff struct {
 	Path       string         `json:"path"`
 	Source     DiffSource     `json:"-"` // interface; not JSON-serializable (see #305)
 	// Continuation marks a step that carries on a change another step of
-	// the plan lists, so the summary does not list it again: the owner of
-	// an object the plan creates or alters.
+	// the plan lists, so the summary does not list it again.
 	Continuation bool `json:"continuation,omitempty"`
 }
 
 type ddlDiff struct {
 	targetMajorVersion int // target PostgreSQL major version, 0 if unknown (gates version-specific DDL)
-	addedSchemas       []*ir.Schema
-	droppedSchemas     []*ir.Schema
-	modifiedSchemas    []*schemaDiff
 	addedTables        []*ir.Table
 	droppedTables      []*ir.Table
 	modifiedTables     []*tableDiff
@@ -441,6 +392,7 @@ type ddlDiff struct {
 	addedSequences            []*ir.Sequence
 	addedSerialSeqComments    []*ir.Sequence // SERIAL-owned sequences skipped from addedSequences but with comments to emit
 	deferredSequenceOwners    []*ir.Sequence // added sequences whose OWNED BY column is created in this migration; ownership is set after tables
+	attachedSequenceOwners    map[*ir.Sequence]string
 	changedSequenceOwners     []*ir.Sequence // existing sequences whose OWNED BY differs; re-pointed (or released) after tables
 	releasedSequenceOwners    []*ir.Sequence // existing sequences released (OWNED BY NONE) before drops, because their old owner column is dropped
 	droppedSequences          []*ir.Sequence
@@ -782,9 +734,6 @@ func GenerateDump(schema *ir.IR, targetSchema string, qualifySchema bool) ([]Dif
 func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema bool, targetMajorVersion int, dump bool) ([]Diff, error) {
 	diff := &ddlDiff{
 		targetMajorVersion:         targetMajorVersion,
-		addedSchemas:               []*ir.Schema{},
-		droppedSchemas:             []*ir.Schema{},
-		modifiedSchemas:            []*schemaDiff{},
 		addedTables:                []*ir.Table{},
 		droppedTables:              []*ir.Table{},
 		modifiedTables:             []*tableDiff{},
@@ -806,6 +755,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		addedSequences:             []*ir.Sequence{},
 		addedSerialSeqComments:     []*ir.Sequence{},
 		deferredSequenceOwners:     []*ir.Sequence{},
+		attachedSequenceOwners:     map[*ir.Sequence]string{},
 		changedSequenceOwners:      []*ir.Sequence{},
 		releasedSequenceOwners:     []*ir.Sequence{},
 		droppedSequences:           []*ir.Sequence{},
@@ -821,43 +771,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		addedColumnPrivileges:      []*ir.ColumnPrivilege{},
 		droppedColumnPrivileges:    []*ir.ColumnPrivilege{},
 		modifiedColumnPrivileges:   []*columnPrivilegeDiff{},
-	}
-
-	// Compare schemas first in deterministic order
-	schemaNames := sortedKeys(newIR.Schemas)
-	for _, name := range schemaNames {
-		newDBSchema := newIR.Schemas[name]
-		// Skip the public schema as it exists by default
-		if name == "public" {
-			continue
-		}
-
-		if oldDBSchema, exists := oldIR.Schemas[name]; exists {
-			// Check if schema has changed (owner)
-			if oldDBSchema.Owner != newDBSchema.Owner {
-				diff.modifiedSchemas = append(diff.modifiedSchemas, &schemaDiff{
-					Old: oldDBSchema,
-					New: newDBSchema,
-				})
-			}
-		} else {
-			// Schema was added
-			diff.addedSchemas = append(diff.addedSchemas, newDBSchema)
-		}
-	}
-
-	// Find dropped schemas in deterministic order
-	oldSchemaNames := sortedKeys(oldIR.Schemas)
-	for _, name := range oldSchemaNames {
-		oldDBSchema := oldIR.Schemas[name]
-		// Skip the public schema as it exists by default
-		if name == "public" {
-			continue
-		}
-
-		if _, exists := newIR.Schemas[name]; !exists {
-			diff.droppedSchemas = append(diff.droppedSchemas, oldDBSchema)
-		}
 	}
 
 	// Build maps for efficient lookup
@@ -1573,8 +1486,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		}
 	}
 
-	ownerManaged := managedOwner(newIR, targetSchema) != ""
-
 	// Find added sequences in deterministic order
 	seqKeys := sortedKeys(newSequences)
 	for _, key := range seqKeys {
@@ -1603,12 +1514,19 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// already exists; if the column is created by this migration, apply
 			// the ownership after all tables and columns are in place.
 			//
-			// With a managed owner the ownership always waits: a sequence can
-			// only be attached to a table that has the same owner, and both
-			// get theirs in a step after their CREATE (see owner.go).
-			if seq.OwnedByTable != "" && seq.OwnedByColumn != "" &&
-				(ownerManaged || !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn)) {
-				diff.deferredSequenceOwners = append(diff.deferredSequenceOwners, seq)
+			// PostgreSQL also requires the sequence to have the table's owner,
+			// even from a superuser. The role creating the sequence owns it, so
+			// for another role's table it is handed over before being attached,
+			// as PostgreSQL does itself for a serial column: attachedSequenceOwners
+			// holds the role each such sequence is given.
+			if seq.OwnedByTable != "" && seq.OwnedByColumn != "" {
+				tableOwner := oldIR.Schemas[seq.Schema].OtherTableOwner(seq.OwnedByTable)
+				if tableOwner != "" {
+					diff.attachedSequenceOwners[seq] = tableOwner
+				}
+				if tableOwner != "" || !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
+					diff.deferredSequenceOwners = append(diff.deferredSequenceOwners, seq)
+				}
 			}
 		}
 	}
@@ -1823,6 +1741,9 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			if !includePrivilege(p.ObjectType) {
 				continue
 			}
+			if oldIR.Schemas[dbSchema.Name].HasOwnerGrant(p) && !recreated(dbSchema.Name, p.ObjectType, p.ObjectName) {
+				continue
+			}
 			key := p.GetFullKey()
 			newPrivs[key] = p
 		}
@@ -1835,7 +1756,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		key := p.GetObjectKey()
 		newPrivsByObjectKey[key] = append(newPrivsByObjectKey[key], p)
 	}
-	implicit := globalObjectPrivileges(oldIR.Database, newIR.Database, newIR.Schemas[targetSchema])
+	implicit := globalObjectPrivileges(oldIR.Database, newIR.Database, oldIR.Schemas[targetSchema])
 	implicit.excludeGrants(oldPrivs, newPrivsByObjectKey, newIR.Database, diff)
 	for _, p := range oldPrivs {
 		key := p.GetObjectKey()
@@ -2170,9 +2091,10 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	// Create a diffCollector and generate SQL
 	collector := newDiffCollector()
-	// Plan rows after table and foreign key changes are known. A dump
-	// writes managed rows separately from the schema.
 	if !dump {
+		collector.diffs = append(collector.diffs, schemaOwnerSteps(oldIR.Schemas[targetSchema], newIR.Schemas[targetSchema])...)
+		// Plan rows after table and foreign key changes are known. A dump
+		// writes managed rows separately from the schema.
 		dataDiffs, err := diffTableData(oldTables, newTables, dataTypes{old: oldTypes, new: newTypes}, targetSchema)
 		if err != nil {
 			return nil, err
@@ -2195,13 +2117,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	diff.partitionIndexes = planPartitionIndexCreation(diff.addedTables, newTables, dump)
 	diff.collectMigrationSQL(targetSchema, collector)
 	collector.finishDataConstraints()
-	return addOwnershipSteps(collector.diffs, oldIR, newIR, ownerScope{
-		targetSchema:      targetSchema,
-		qualifySchema:     qualifySchema,
-		majorVersion:      targetMajorVersion,
-		shadowedFunctions: collector.shadowedFunctions,
-		shadowedTypes:     collector.shadowedTypes,
-	}), nil
+	return collector.diffs, nil
 }
 
 // collectMigrationSQL populates the collector with SQL statements for the diff
@@ -3434,6 +3350,9 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// ALTER TABLE ... ADD COLUMN just above. The sequence itself was created
 	// before the tables so column defaults could reference it.
 	for _, seq := range d.deferredSequenceOwners {
+		if owner := d.attachedSequenceOwners[seq]; owner != "" {
+			generateSequenceOwnerSQL(seq, owner, targetSchema, collector)
+		}
 		generateSequenceOwnedBySQL(seq, targetSchema, DiffOperationCreate, collector)
 	}
 	for _, seq := range d.changedSequenceOwners {

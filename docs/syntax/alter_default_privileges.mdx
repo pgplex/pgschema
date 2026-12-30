@@ -57,7 +57,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 ```
 
-When `app_owner` creates a table in any schema, `app_reader` gets `SELECT`. New functions created by `app_owner` no longer grant `EXECUTE` to everyone. [PostgreSQL uses the current role at creation time](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html). If `deployer` creates a function and then transfers it to `app_owner`, the function keeps the privileges it received from `deployer`'s defaults.
+When `app_owner` creates a table in any schema, `app_reader` gets `SELECT`. New functions created by `app_owner` no longer grant `EXECUTE` to everyone. [PostgreSQL uses the current role at creation time](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html). If `deployer` creates a function in a schema owned by `app_owner`, PostgreSQL uses the defaults for `deployer`. Changing the schema owner leaves the function and its privileges unchanged.
 
 Each listed role must exist or be created in the same plan under [`[cluster.roles]`](/cli/roles). Listing a creator does not manage its attributes or memberships. The [database owner](/cli/owner#the-database-owner) is configured independently.
 
@@ -76,7 +76,9 @@ Each listed role must exist or be created in the same plan under [`[cluster.role
 
 Even after you remove a creator from the list, pgschema reads the database-wide defaults of object owners and the deployment role. It preserves matching grants and restrictions on existing objects. PostgreSQL does not record whether a grant came from a default or a manual `GRANT`.
 
-After an ownership transfer, PostgreSQL records only the new owner. For objects owned by the configured `[schema] owner`, pgschema also preserves restrictions on `PUBLIC` when another creator's default could explain them. To override a matching permission, write an explicit object-level `GRANT` or `REVOKE` in the schema file.
+PostgreSQL does not retain the original creator after an object changes hands. For routines and types owned by someone other than the deployment role, pgschema preserves an existing restriction on `PUBLIC` if a database-wide default for that object class could explain it. This keeps a private function private across a schema handoff. To deliberately make a function public, write an explicit `GRANT EXECUTE ON FUNCTION ... TO PUBLIC`.
+
+If an older version transferred objects to the schema owner, review grants that came from the original creator's defaults. Declare the grants you intend to keep explicitly. A schema owner's name alone cannot tell pgschema how another role got access.
 
 ### Applying changes
 
