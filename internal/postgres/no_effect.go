@@ -33,6 +33,10 @@ const (
 	// cluster, or a language, foreign-data object or large object of the
 	// database.
 	NoEffectPrivilege NoEffectKind = "privilege"
+	// NoEffectTablespace is a statement on a tablespace itself: CREATE, ALTER,
+	// DROP, COMMENT and SECURITY LABEL. A tablespace belongs to the whole
+	// cluster of the plan database.
+	NoEffectTablespace NoEffectKind = "tablespace"
 )
 
 // NoEffectStatement is a statement removed before loading the plan database.
@@ -83,6 +87,9 @@ var afterName = map[string]bool{"to": true, "from": true, ",": true, ".": true}
 // kind, since pgschema.toml can manage it. A GRANT or REVOKE on any other kind
 // of object that pgschema compares no privileges for is reported too.
 func namedStatementKind(tokens []sqlToken) NoEffectKind {
+	if isTablespaceStatement(tokens) {
+		return NoEffectTablespace
+	}
 	switch {
 	case tokens[0].isKeyword("alter"):
 		// The name is one token, so OWNER is matched by position. A schema or
@@ -178,7 +185,8 @@ var ownerNameIntroducers = map[string]bool{
 // PRIVILEGES would otherwise persist and a schema or database OWNER TO would
 // change a real owner; an OWNER TO role is not stubbed there either. So would
 // any other statement that names a schema or a database: a grant on one, its
-// comment, a database setting.
+// comment, a database setting. A statement on a tablespace changes one of the
+// plan database's whole cluster.
 //
 // A role statement would create, change or drop a real role there, and a
 // membership GRANT or REVOKE a real grant: roles belong to the whole cluster,
@@ -378,6 +386,26 @@ func tokenize(s string) []sqlToken {
 		i++
 	}
 	return tokens
+}
+
+// isTablespaceStatement reports whether the statement creates, alters or drops
+// a tablespace, or sets its comment or security label. A GRANT on one is a
+// privilege statement, and TABLESPACE as a clause of another object's
+// statement says where that object is stored.
+func isTablespaceStatement(tokens []sqlToken) bool {
+	switch {
+	case tokens[0].isKeyword("create"), tokens[0].isKeyword("alter"), tokens[0].isKeyword("drop"):
+		return tokens[1].isKeyword("tablespace")
+	case tokens[0].isKeyword("comment"):
+		return tokens[1].isKeyword("on") && tokens[2].isKeyword("tablespace")
+	case tokens[0].isKeyword("security") && tokens[1].isKeyword("label"):
+		for i := 2; i+1 < len(tokens); i++ {
+			if tokens[i].isKeyword("on") {
+				return tokens[i+1].isKeyword("tablespace")
+			}
+		}
+	}
+	return false
 }
 
 // unmanagedGrantTargets follow ON in grants pgschema does not compare for any

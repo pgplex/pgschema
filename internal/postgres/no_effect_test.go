@@ -325,6 +325,48 @@ CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;`,
 			},
 		},
 		{
+			// A tablespace belongs to the plan database's whole cluster.
+			name: "tablespace statements",
+			sql: `CREATE TABLESPACE fast LOCATION '/mnt/fast';
+ALTER TABLESPACE fast OWNER TO eval_other;
+ALTER TABLESPACE fast RENAME TO quick;
+alter tablespace quick set (random_page_cost = 1.1);
+COMMENT ON TABLESPACE quick IS 'ssd';
+SECURITY LABEL ON TABLESPACE quick IS 'secret';
+DROP TABLESPACE IF EXISTS quick;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectTablespace, SQL: `CREATE TABLESPACE fast LOCATION`},
+				{Kind: NoEffectTablespace, SQL: `ALTER TABLESPACE fast OWNER TO eval_other`},
+				{Kind: NoEffectTablespace, SQL: `ALTER TABLESPACE fast RENAME TO quick`},
+				{Kind: NoEffectTablespace, SQL: `alter tablespace quick set (random_page_cost = 1.1)`},
+				{Kind: NoEffectTablespace, SQL: `COMMENT ON TABLESPACE quick IS`},
+				{Kind: NoEffectTablespace, SQL: `SECURITY LABEL ON TABLESPACE quick IS`},
+				{Kind: NoEffectTablespace, SQL: `DROP TABLESPACE IF EXISTS quick`},
+			},
+			gone: []string{"fast", "quick", "eval_other", "ssd"},
+		},
+		{
+			// Where an object is stored is part of the object.
+			name: "objects that use or are named tablespace are kept",
+			sql: `CREATE TABLE item (id int) TABLESPACE fast;
+ALTER TABLE item SET TABLESPACE fast;
+ALTER INDEX item_idx SET TABLESPACE fast;
+CREATE TABLE tablespace (id int);
+ALTER TABLE tablespace ADD COLUMN note text;
+COMMENT ON TABLE tablespace IS 'a table';
+DROP TABLE tablespace;`,
+			want: nil,
+			kept: []string{
+				"CREATE TABLE item (id int) TABLESPACE fast;",
+				"ALTER TABLE item SET TABLESPACE fast;",
+				"ALTER INDEX item_idx SET TABLESPACE fast;",
+				"CREATE TABLE tablespace (id int);",
+				"ALTER TABLE tablespace ADD COLUMN note text;",
+				"COMMENT ON TABLE tablespace IS 'a table';",
+				"DROP TABLE tablespace;",
+			},
+		},
+		{
 			// schema and database are unreserved, so a table or a schema can
 			// have either name. Objects inside a schema are schema-level state.
 			name: "objects named schema or database are kept",
@@ -337,8 +379,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO app_runtime;
 COMMENT ON TABLE schema IS 'a table';
 COMMENT ON COLUMN database.id IS 'a column';
 ALTER TABLE database SET (fillfactor = 70);
-CREATE SCHEMA other;
-ALTER TABLESPACE fast OWNER TO eval_other;`,
+CREATE SCHEMA other;`,
 			want: nil,
 			kept: []string{
 				"GRANT SELECT ON schema TO app_runtime;",
@@ -351,7 +392,6 @@ ALTER TABLESPACE fast OWNER TO eval_other;`,
 				"COMMENT ON COLUMN database.id IS 'a column';",
 				"ALTER TABLE database SET (fillfactor = 70);",
 				"CREATE SCHEMA other;",
-				"ALTER TABLESPACE fast OWNER TO eval_other;",
 			},
 		},
 		{
