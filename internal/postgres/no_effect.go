@@ -20,6 +20,14 @@ const (
 	// declared under [cluster] in pgschema.toml and compared with the target's
 	// catalogs, never read from the plan database (issue #627).
 	NoEffectRole NoEffectKind = "role"
+	// NoEffectSchema is a statement on a schema itself: its privileges, its
+	// comment or its name. The schema file is loaded into a temporary schema,
+	// so the statement would reach whatever schema of that name the plan
+	// database has, and never the target's.
+	NoEffectSchema NoEffectKind = "schema"
+	// NoEffectDatabase is the same for a database: its privileges, its comment
+	// and every ALTER DATABASE form but OWNER TO.
+	NoEffectDatabase NoEffectKind = "database"
 )
 
 // NoEffectStatement is a statement removed before loading the plan database.
@@ -45,15 +53,55 @@ var ownerAlterKinds = map[string]string{
 	"materialized": "view", "foreign": "table",
 }
 
-// namedOwnerAlterKinds are reported too, though not schema-level objects: the
-// statement names its object, so it reaches past the temporary schema. On an
-// external plan database it changes the owner of a real schema, or of any
-// database in that cluster, the target included.
-//
-// Their only form is ALTER <kind> <name> OWNER TO <role>, with a one-token name,
-// so OWNER is matched by position. The name can then be any identifier, rename
-// and attribute included, and a setting such as SET app.owner TO is no match.
-var namedOwnerAlterKinds = map[string]bool{"schema": true, "database": true}
+// namedKinds are the objects a statement names from outside the temporary
+// schema. On an external plan database such a statement changes a real schema,
+// or any database in that cluster, the target included.
+var namedKinds = map[string]NoEffectKind{"schema": NoEffectSchema, "database": NoEffectDatabase}
+
+// namedKind returns the kind of the token if it is the SCHEMA or DATABASE
+// keyword.
+func namedKind(token sqlToken) NoEffectKind {
+	if token.quoted {
+		return ""
+	}
+	return namedKinds[token.text]
+}
+
+// afterName are the tokens that can follow the name of a relation in a GRANT
+// or REVOKE. Both words are unreserved, so ON schema TO reader is a grant on a
+// table called schema, while ON SCHEMA app TO reader names a schema.
+var afterName = map[string]bool{"to": true, "from": true, ",": true, ".": true}
+
+// namedStatementKind reports whether the statement is about a schema or a
+// database itself rather than an object inside the schema: GRANT, REVOKE,
+// COMMENT and SECURITY LABEL on one, and ALTER of one. OWNER TO has its own
+// kind, since pgschema.toml can manage it.
+func namedStatementKind(tokens []sqlToken) NoEffectKind {
+	switch {
+	case tokens[0].isKeyword("alter"):
+		// The name is one token, so OWNER is matched by position. A schema or
+		// database called owner, and a setting such as SET app.owner TO, are
+		// then told apart from the action.
+		if len(tokens) >= 6 && tokens[3].isKeyword("owner") && tokens[4].isKeyword("to") && namedKind(tokens[1]) != "" {
+			return NoEffectOwner
+		}
+		return namedKind(tokens[1])
+	case tokens[0].isKeyword("comment"):
+		if tokens[1].isKeyword("on") {
+			return namedKind(tokens[2])
+		}
+	case tokens[0].isKeyword("grant"), tokens[0].isKeyword("revoke"), tokens[0].isKeyword("security"):
+		for i := 1; i+2 < len(tokens); i++ {
+			if tokens[i].depth == 0 && tokens[i].isKeyword("on") {
+				if afterName[tokens[i+2].text] && !tokens[i+2].quoted {
+					return ""
+				}
+				return namedKind(tokens[i+1])
+			}
+		}
+	}
+	return ""
+}
 
 // roleKinds are the keywords that name a role after CREATE, ALTER or DROP.
 // USER is also the first word of USER MAPPING, which is not a role.
@@ -115,7 +163,9 @@ var ownerNameIntroducers = map[string]bool{
 // plan schema. Global default privileges can be planned separately, directly
 // from the target catalogs. On an external plan database a global ALTER DEFAULT
 // PRIVILEGES would otherwise persist and a schema or database OWNER TO would
-// change a real owner; an OWNER TO role is not stubbed there either.
+// change a real owner; an OWNER TO role is not stubbed there either. So would
+// any other statement that names a schema or a database: a grant on one, its
+// comment, a database setting.
 //
 // A role statement would create, change or drop a real role there, and a
 // membership GRANT or REVOKE a real grant: roles belong to the whole cluster,
@@ -171,6 +221,9 @@ func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial b
 	if isRoleStatement(tokens) {
 		return NoEffectRole, whole, false
 	}
+	if kind := namedStatementKind(tokens); kind != "" {
+		return kind, whole, false
+	}
 	if !tokens[0].isKeyword("alter") {
 		return "", span{}, false
 	}
@@ -182,13 +235,6 @@ func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial b
 			}
 		}
 		return NoEffectGlobalDefaultPrivileges, whole, false
-	}
-
-	if namedOwnerAlterKinds[tokens[1].text] && !tokens[1].quoted {
-		if len(tokens) >= 6 && tokens[3].isKeyword("owner") && tokens[4].isKeyword("to") {
-			return NoEffectOwner, whole, false
-		}
-		return "", span{}, false
 	}
 
 	second, ok := ownerAlterKinds[tokens[1].text]

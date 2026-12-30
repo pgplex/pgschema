@@ -44,6 +44,8 @@ pgschema understands the following `GRANT`/`REVOKE` features:
 - **REVOKE GRANT OPTION FOR**: Revoke only the grant option while keeping the privilege
 - **PUBLIC**: Special grantee representing all roles
 
+Privileges on a schema or a database are not managed. `plan` warns about `GRANT` and `REVOKE ... ON SCHEMA` or `ON DATABASE` and skips them; see [Schemas and Databases](/syntax/unsupported#schemas-and-databases).
+
 These features apply to application-owned objects. Extension-member privileges,
 including custom grants and revoked defaults, are excluded from dump and plan
 along with the extension-owned definitions. Manage them separately from desired

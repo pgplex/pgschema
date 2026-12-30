@@ -57,7 +57,7 @@ CREATE TABLE documents (
 GRANT SELECT, INSERT ON TABLE documents TO app_runtime;
 ```
 
-This grant applies to `documents`. Add grants alongside each new table. Changing the owner does not grant the application access to future tables.
+This grant applies to `documents`. Add grants alongside each new table. In a schema other than `public`, the role also needs `USAGE` on the schema. Grant that in PostgreSQL, because pgschema [skips schema grants](/syntax/unsupported#schemas-and-databases) in schema files. Changing the owner does not grant the application access to future tables.
 
 ## Plan, review and apply
 

@@ -266,6 +266,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - Plan and apply both refuse to alter the role running them. Before the first group, `cmd/apply/role_check.go` checks authority in plan order. Check SET access to each new owner, inherited privileges of each current owner and the applying role's `CREATE` privilege on the database for schema transfers or `CREATEDB` for database transfers. For database-wide defaults, check creator membership on PostgreSQL 15 and inheritance on 16+.
 - Never plan `DROP ROLE`. Before the first group, reject legacy saved `role` steps with operation `drop`. Membership revokes still use `role.membership` with operation `drop`.
 - Role statements in schema files are stripped with a warning by `internal/postgres/no_effect.go` (`NoEffectRole`), like `OWNER TO`
+- So are statements on a schema or a database itself (`NoEffectSchema`, `NoEffectDatabase`): `GRANT`/`REVOKE`/`COMMENT`/`SECURITY LABEL ... ON SCHEMA` or `ON DATABASE`, `ALTER SCHEMA ... RENAME` and every `ALTER DATABASE`. They are not managed, and on an external plan database they would change a real schema or database
 
 **pgschema Directives**:
 

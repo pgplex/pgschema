@@ -87,5 +87,6 @@ With `[schema] owner` set, the [schema fingerprint](/cli/apply#schema-fingerprin
 ## What It Does Not Do
 
 - `OWNER TO` statements in schema files are skipped with a warning. Use the configuration keys above for database and schema ownership.
+- Privileges, comments and settings of the schema itself and of the database are not managed. Statements for them in schema files are [skipped with a warning](/syntax/unsupported#schemas-and-databases).
 - `dump` omits ownership statements.
 - pgschema does not create, drop or rename databases.
