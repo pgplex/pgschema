@@ -44,7 +44,7 @@ func TestDatabaseOwner(t *testing.T) {
 	loaded := reload(t, p)
 	for _, summary := range []string{p.HumanColored(false), loaded.HumanColored(false)} {
 		require.Contains(t, summary, "databases: 1 to modify\n")
-		require.Contains(t, summary, "Databases:\n  ~ Dbo-first\n")
+		require.Contains(t, summary, "Databases:\n  ~ Dbo-first (OWNER TO dbo_owner)\n")
 	}
 	first.apply(t, "public", loaded)
 	require.Equal(t, "dbo_owner", ownerOf(firstName))
