@@ -1579,8 +1579,13 @@ func TestQualifyWriteTargets_OtherStatements(t *testing.T) {
 		"rule":              `CREATE RULE r AS ON UPDATE TO a DO ALSO UPDATE audit SET n = n + 1; CREATE RULE d AS ON DELETE TO a DO INSTEAD DELETE FROM audit; DELETE FROM @a;`,
 		"privileges": `GRANT UPDATE ON country TO app; GRANT SELECT, UPDATE, DELETE, TRUNCATE ON country TO app; GRANT UPDATE (name), TRUNCATE ON country TO app;
 			REVOKE TRUNCATE ON country FROM app; REVOKE GRANT OPTION FOR UPDATE ON country FROM app; ALTER DEFAULT PRIVILEGES GRANT UPDATE, TRUNCATE ON TABLES TO app;`,
-		"foreign key actions": `ALTER TABLE visit ADD CONSTRAINT visit_code_fkey FOREIGN KEY (code) REFERENCES country (code) ON UPDATE CASCADE ON DELETE SET NULL;`,
-		"row locks":           `SELECT * FROM country FOR UPDATE; SELECT * FROM country FOR NO KEY UPDATE SKIP LOCKED; SELECT * FROM country FOR UPDATE OF country NOWAIT; LOCK TABLE country IN SHARE UPDATE EXCLUSIVE MODE;`,
+		"foreign key actions":      `ALTER TABLE visit ADD CONSTRAINT visit_code_fkey FOREIGN KEY (code) REFERENCES country (code) ON UPDATE CASCADE ON DELETE SET NULL;`,
+		"column called delete":     `INSERT INTO @archive SELECT delete FROM staging; SELECT DISTINCT delete FROM staging; SELECT id, delete FROM staging;`,
+		"alias called update":      `SELECT 1 AS update FROM staging; SELECT update FROM staging; SELECT update AS u FROM staging;`,
+		"column settings":          `ALTER TABLE post ALTER COLUMN update SET DEFAULT now(); ALTER TABLE post ALTER update SET NOT NULL, ALTER COLUMN "update" SET STATISTICS 10;`,
+		"after SEARCH and CYCLE":   `WITH RECURSIVE t AS (SELECT 1 AS id) SEARCH DEPTH FIRST BY id SET ordercol UPDATE @c SET x = 1; WITH RECURSIVE t AS (SELECT 1 AS id) CYCLE id SET is_cycle USING path DELETE FROM @c;`,
+		"table called like a word": `UPDATE @"set" SET x = 1; UPDATE @only_one * SET x = 1; UPDATE @t "set" SET x = 1;`,
+		"row locks":                `SELECT * FROM country FOR UPDATE; SELECT * FROM country FOR NO KEY UPDATE SKIP LOCKED; SELECT * FROM country FOR UPDATE OF country NOWAIT; LOCK TABLE country IN SHARE UPDATE EXCLUSIVE MODE;`,
 		"triggers and policies": `CREATE TRIGGER t BEFORE UPDATE OF name OR DELETE ON country FOR EACH ROW EXECUTE FUNCTION f(); CREATE TRIGGER s AFTER TRUNCATE ON country EXECUTE FUNCTION f();
 			CREATE POLICY p ON country FOR UPDATE TO app USING (true); CREATE POLICY q ON country FOR DELETE USING (true);`,
 		"columns called like a statement": `COMMENT ON COLUMN post.copy IS 'x'; COMMENT ON COLUMN post.update IS 'x'; ALTER TABLE post ADD COLUMN copy text; ALTER TABLE post ADD COLUMN "update" timestamptz, ADD truncate boolean;

@@ -886,10 +886,13 @@ func qualifyWriteTargets(sqlText, schema, tempSchema string) string {
 // code[i] writes to, or -1 when no such statement starts there. list is true
 // when the statement takes several relations.
 //
-// INSERT, MERGE and DELETE are known by the key word that follows them.
-// UPDATE, TRUNCATE and COPY are statements only where one can start: they are
-// also privileges, actions and clauses (GRANT UPDATE ON, ON UPDATE CASCADE,
-// FOR UPDATE, DO UPDATE SET) and can be the name of a column.
+// The key words are also privileges, actions, clauses and possible names of
+// columns (GRANT UPDATE ON, ON UPDATE CASCADE, FOR UPDATE, DO UPDATE SET), so
+// each statement is known by what only it has. INSERT, MERGE and DELETE have
+// the key word that follows them, UPDATE has SET after its relation, and
+// TRUNCATE and COPY stand only at the start of a statement. A statement that
+// is read as one too many fails to load. One that is missed could write to
+// the fallback search path.
 func writeTargetAfter(code string, i int) (target int, list bool) {
 	switch code[i] | 0x20 { // the letter in lower case
 	case 'i':
@@ -897,17 +900,22 @@ func writeTargetAfter(code string, i int) (target int, list bool) {
 	case 'm':
 		return afterKeywords(code, i, "merge", "into"), false
 	case 'd':
+		// SELECT delete FROM t reads a column
+		switch wordBefore(code, i) {
+		case "select", "distinct", "all", ",":
+			return -1, false
+		}
 		return afterKeywords(code, i, "delete", "from"), false
 	case 'u':
-		if hasKeywordAt(code, i, "update") && startsStatement(code, i, true) {
+		if hasKeywordAt(code, i, "update") && isUpdateTarget(code, i+len("update")) {
 			return i + len("update"), false
 		}
 	case 'c':
-		if hasKeywordAt(code, i, "copy") && startsStatement(code, i, false) {
+		if hasKeywordAt(code, i, "copy") && startsStatement(code, i) {
 			return afterOptionalKeyword(code, i+len("copy"), "binary"), false
 		}
 	case 't':
-		if hasKeywordAt(code, i, "truncate") && startsStatement(code, i, false) {
+		if hasKeywordAt(code, i, "truncate") && startsStatement(code, i) {
 			return afterOptionalKeyword(code, i+len("truncate"), "table"), true
 		}
 	}
@@ -935,39 +943,58 @@ func afterOptionalKeyword(code string, i int, keyword string) int {
 	return i
 }
 
-// startsStatement reports whether a statement can start at code[i]: at the
-// start of the SQL or after a semicolon and, when nested is set, where a
-// statement stands inside another: in a WITH query or after its list, in
-// COPY (...), after EXPLAIN and its options, after PREPARE ... AS and first
-// in a BEGIN ATOMIC body.
-func startsStatement(code string, i int, nested bool) bool {
-	before, at := wordBefore(code, i)
-	switch before {
-	case "", ";":
-		return true
-	case ")", "as", "explain", "analyze", "analyse", "verbose", "atomic":
-		return nested
-	case "(":
-		opener, _ := wordBefore(code, at)
-		return nested && (opener == "as" || opener == "materialized" || opener == "copy")
+// isUpdateTarget reports whether code[i:] reads as what follows the UPDATE of
+// a statement: [ONLY] [(] name [)] [*] [[AS] alias] SET. Wherever else the
+// word stands, SET follows it directly (DO UPDATE SET, ON UPDATE SET NULL,
+// ALTER COLUMN update SET DEFAULT) or does not follow at all.
+func isUpdateTarget(code string, i int) bool {
+	i = skipSpace(code, i)
+	if hasKeywordAt(code, i, "only") {
+		if i = skipSpace(code, i+len("only")); i < len(code) && code[i] == '(' {
+			i++
+		}
 	}
-	return false
+	if i = skipSpace(code, i); hasKeywordAt(code, i, "set") {
+		return false
+	}
+	_, _, i, ok := parseQualifiedName(code, i)
+	if !ok {
+		return false
+	}
+	for i = skipSpace(code, i); i < len(code) && (code[i] == ')' || code[i] == '*'); {
+		i = skipSpace(code, i+1)
+	}
+	if hasKeywordAt(code, i, "as") {
+		i = skipSpace(code, i+len("as"))
+	}
+	if hasKeywordAt(code, i, "set") {
+		return true
+	}
+	_, i, ok = parseIdent(code, i)
+	return ok && hasKeywordAt(code, skipSpace(code, i), "set")
+}
+
+// startsStatement reports whether code[i] is at the start of the SQL or
+// follows a semicolon.
+func startsStatement(code string, i int) bool {
+	before := wordBefore(code, i)
+	return before == "" || before == ";"
 }
 
 // wordBefore returns the word or the punctuation character that ends before
-// code[i], in lower case, and where it starts. At the start of code it is "".
-func wordBefore(code string, i int) (string, int) {
+// code[i], in lower case. At the start of code it is "".
+func wordBefore(code string, i int) string {
 	for i > 0 && strings.IndexByte(" \t\n\r\f\v", code[i-1]) >= 0 {
 		i--
 	}
 	if i == 0 {
-		return "", 0
+		return ""
 	}
 	start := i - 1
 	for start > 0 && isIdentChar(code[start]) && isIdentChar(code[start-1]) {
 		start--
 	}
-	return lowerASCII(code[start:i]), start
+	return lowerASCII(code[start:i])
 }
 
 var beginAtomicRe = regexp.MustCompile(`(?i)\bBEGIN\s+ATOMIC\b`)
