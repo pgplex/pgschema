@@ -9,6 +9,10 @@ import (
 
 // Objects don't record which role created them. A later OWNER TO doesn't
 // replace the grants the creator's database-wide defaults gave them.
+//
+// For a grant, access is the level the desired default gives. It explains a
+// grant on an object at that level or below: the object may date from when
+// the default gave less.
 type implicitPrivilege struct {
 	owner, kind, grantee, privilege string
 	access                          ir.DefaultAccess
@@ -20,19 +24,24 @@ func globalObjectPrivileges(current, desired *ir.Database, schema *ir.Schema) im
 	if desired == nil || desired.DefaultPrivileges == nil {
 		return nil
 	}
-	existing := make(map[ir.GlobalDefaultChange]bool)
+	// The defaults the target grants today, with or without grant option.
+	granted := make(map[ir.GlobalDefaultKey]bool)
 	if current != nil && current.DefaultPrivileges != nil {
 		for _, c := range current.DefaultPrivileges.Changes {
-			existing[c] = true
+			if c.Access != ir.DefaultNone {
+				granted[c.GlobalDefaultKey] = true
+			}
 		}
 	}
 	implicit := make(implicitPrivileges)
 	restricted := make(map[string]bool)
 	for _, c := range desired.DefaultPrivileges.Changes {
-		// Only an existing default can explain a grant on the target.
+		// Only an existing default can explain a grant on the target. One
+		// that differs only in its grant option still does: changing the
+		// option must not take the privilege from existing objects.
 		// For PUBLIC revokes, avoid restoring access even on the first
 		// plan that declares the restrictive default.
-		if c.Grantee == c.Creator || (c.Access != ir.DefaultNone && !existing[c]) {
+		if c.Grantee == c.Creator || (c.Access != ir.DefaultNone && !granted[c.GlobalDefaultKey]) {
 			continue
 		}
 		owner := c.Creator
@@ -82,13 +91,9 @@ func (implicit implicitPrivileges) excludeGrants(old map[string]*ir.Privilege, d
 		return
 	}
 	for key, p := range old {
-		access := ir.DefaultGrant
-		if p.WithGrantOption {
-			access = ir.DefaultGrantOption
-		}
 		kept := p.Privileges[:0:0]
 		for _, priv := range p.Privileges {
-			key := implicitPrivilege{p.Owner, defaultObjectKind(p.ObjectType), p.Grantee, priv, access}
+			key := implicitPrivilege{p.Owner, defaultObjectKind(p.ObjectType), p.Grantee, priv, ir.DefaultGrantOption}
 			explicit := slices.ContainsFunc(desired[p.GetObjectKey()], func(d *ir.Privilege) bool { return slices.Contains(d.Privileges, priv) })
 			if !explicit {
 				if i := slices.IndexFunc(database.DefaultPrivileges.Exceptions, func(e *ir.Privilege) bool {
@@ -103,8 +108,20 @@ func (implicit implicitPrivileges) excludeGrants(old map[string]*ir.Privilege, d
 					explicit = true
 				}
 			}
-			if explicit || !implicit[key] {
+			if explicit {
 				kept = append(kept, priv)
+				continue
+			}
+			if implicit[key] {
+				continue
+			}
+			key.access = ir.DefaultGrant
+			if !implicit[key] {
+				kept = append(kept, priv)
+			} else if p.WithGrantOption {
+				// The default no longer gives the option. Take only the
+				// option back, as for the default itself.
+				diff.revokeGrantOption(p, priv)
 			}
 		}
 		if len(kept) == 0 {
