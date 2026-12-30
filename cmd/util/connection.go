@@ -26,6 +26,10 @@ type ConnectionConfig struct {
 	SSLKey          string
 	SSLRootCert     string
 	ApplicationName string
+	// Options are command-line options for the server session, as in
+	// PGOPTIONS: "-c role=app_owner". Only the target takes them from the
+	// environment, since they name settings and roles of that server.
+	Options string
 }
 
 // Connect uses the supplied password and certificate paths, including empty
@@ -49,13 +53,9 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 		"application_name", config.ApplicationName,
 	)
 
-	parsed, err := pgx.ParseConfig(buildDSN(config))
+	parsed, err := parseConfig(config)
 	if err != nil {
-		// pgx includes the DSN in parse errors, even for credential file errors.
-		if parseErr, ok := err.(*pgconn.ParseConfigError); ok {
-			parseErr.ConnString = "[redacted]"
-		}
-		return nil, fmt.Errorf("invalid database connection: %w", err)
+		return nil, err
 	}
 	conn := stdlib.OpenDB(*parsed, stdlib.OptionAfterConnect(pinSessionSettings))
 
@@ -70,6 +70,26 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 
 	log.Debug("Database connection established successfully")
 	return conn, nil
+}
+
+// parseConfig returns the driver's settings for the connection. pgx reads
+// PGOPTIONS for every connection it parses, so the options are set from the
+// config alone: a plan database must not get the target's. No options means no
+// startup parameter at all, which a connection pooler may refuse.
+func parseConfig(config *ConnectionConfig) (*pgx.ConnConfig, error) {
+	parsed, err := pgx.ParseConfig(buildDSN(config))
+	if err != nil {
+		// pgx includes the DSN in parse errors, even for credential file errors.
+		if parseErr, ok := err.(*pgconn.ParseConfigError); ok {
+			parseErr.ConnString = "[redacted]"
+		}
+		return nil, fmt.Errorf("invalid database connection: %w", err)
+	}
+	delete(parsed.RuntimeParams, "options")
+	if config.Options != "" {
+		parsed.RuntimeParams["options"] = config.Options
+	}
+	return parsed, nil
 }
 
 // sessionSettings are set on every connection pgschema opens. A database or a

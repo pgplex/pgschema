@@ -37,6 +37,35 @@ ALTER SEQUENCE documents_id_seq OWNED BY documents.id;
 If an earlier version transferred objects to the schema owner, they stay with that role. Make any further object ownership changes separately in PostgreSQL. Review [grants inherited from the original creator](/syntax/alter_default_privileges) and declare the ones you need to keep. Regenerate saved plans that contain object ownership steps such as `table.owner`. `apply` refuses those steps before executing the plan.
 </Note>
 
+## Running as Another Role
+
+To have new objects belong to a role other than the login, such as a `NOLOGIN` owner role, set the session role with `PGOPTIONS`:
+
+```bash
+PGOPTIONS="-c role=app_owner" pgschema apply --user deployer --file schema.sql
+```
+
+`deployer` must be a member of `app_owner`. On PostgreSQL 16 and later the membership needs the [`set` option](/cli/roles#membership-options), which a plain `GRANT` includes.
+
+Use the same setting for `plan`, `apply` and `dump`. Each of them reads the target as that role. `PGOPTIONS` applies to the target database only, never to the [plan database](/cli/plan-db).
+
+The role is set for the whole run, which has two consequences:
+
+- The role must exist before the run. A run cannot create it from [`[cluster.roles]`](/cli/roles) and then switch to it.
+- Role changes under `[cluster]` need `CREATEROLE`, and the session role has to hold it, not the login. Without it `apply` refuses the plan before anything is applied. Make role changes in a run of their own without `PGOPTIONS`, while no schema change is pending.
+
+Objects the login created earlier stay with the login. The session role cannot alter them, and `plan` lists the ones it has no privileges on as new. Transfer them in PostgreSQL before switching:
+
+```sql
+ALTER TABLE orders OWNER TO app_owner;
+```
+
+A connection pooler such as PgBouncer may refuse a startup setting or drop it without applying it. If you connect through one, store the role on the login in PostgreSQL instead, which applies to every session of that login:
+
+```sql
+ALTER ROLE deployer SET role TO app_owner;
+```
+
 ## The Database Owner
 
 When both owners differ, a plan for the database `app` and schema `billing` can include these statements after [role changes](/cli/roles) and before the schema's other changes.

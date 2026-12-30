@@ -132,3 +132,35 @@ func TestGetIRFromDatabaseUsesTargetEnvironment(t *testing.T) {
 	_, err := GetIRFromDatabase("localhost", 1, "db", "user", "", "verify-full", "public", "", nil, "")
 	require.ErrorContains(t, err, root)
 }
+
+// PGOPTIONS carries session settings for the target, such as the role to run
+// as. A plan database is another server, where that role may not exist.
+func TestPGOptionsReachTheTargetOnly(t *testing.T) {
+	t.Setenv("PGOPTIONS", "-c role=app_owner -c statement_timeout=30s")
+	cmd := &cobra.Command{}
+	AddCertificateFlags(cmd, "", "PG")
+	AddCertificateFlags(cmd, "plan-", "PGSCHEMA_PLAN_")
+
+	target, err := TargetFromFlags(cmd, ConnectionConfig{Host: "localhost", Port: 5432, User: "deployer", Database: "app", SSLMode: "prefer"})
+	require.NoError(t, err)
+	parsed, err := parseConfig(target)
+	require.NoError(t, err)
+	require.Equal(t, "-c role=app_owner -c statement_timeout=30s", parsed.RuntimeParams["options"])
+
+	legacy := ConnectionConfig{Host: "localhost", Port: 5432, User: "deployer", Database: "app"}.WithTargetEnv()
+	parsed, err = parseConfig(&legacy)
+	require.NoError(t, err)
+	require.Equal(t, "-c role=app_owner -c statement_timeout=30s", parsed.RuntimeParams["options"])
+
+	t.Setenv("PGSCHEMA_PLAN_HOST", "plan")
+	t.Setenv("PGSCHEMA_PLAN_DB", "db")
+	t.Setenv("PGSCHEMA_PLAN_USER", "user")
+	external, err := PlanDBFromFlags(cmd, ConnectionConfig{Port: 5432, SSLMode: "prefer"})
+	require.NoError(t, err)
+	embedded := ConnectionConfig{Host: "localhost", Port: 5432, User: "postgres", Database: "postgres", SSLMode: "disable"}
+	for _, plan := range []*ConnectionConfig{external, &embedded} {
+		parsed, err = parseConfig(plan)
+		require.NoError(t, err)
+		require.NotContains(t, parsed.RuntimeParams, "options")
+	}
+}

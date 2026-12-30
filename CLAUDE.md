@@ -200,6 +200,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 ## Environment Variables
 
 - **Target database connection**: `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`
+- **Target session settings**: `PGOPTIONS` (e.g. `-c role=app_owner`) reaches the target only. `ConnectionConfig.Options` carries it, `util.parseConfig` drops it from plan database connections, and `startWithoutTargetOptions` keeps it out of the environment while embedded-postgres starts
 - **Plan database connection** (optional - for external database instead of embedded postgres):
   - `PGSCHEMA_PLAN_HOST` - If set, uses external database for plan generation
   - `PGSCHEMA_PLAN_PORT` - Plan database port (default: 5432)
