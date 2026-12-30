@@ -69,6 +69,23 @@ owner = "app_owner"
 owner = "app_owner"
 ```
 
+## Schemas and Databases
+
+`pgschema` manages the objects inside a schema. Apart from [ownership](/cli/owner), it does not manage the schema itself or the database. `plan` and `apply` print a warning for each of these statements in your schema files and skip it:
+
+- `GRANT` and `REVOKE ... ON SCHEMA`
+- `GRANT` and `REVOKE ... ON DATABASE`
+- `COMMENT ON SCHEMA` and `COMMENT ON DATABASE`
+- `SECURITY LABEL ON SCHEMA` and `SECURITY LABEL ON DATABASE`
+- `ALTER SCHEMA ... RENAME TO`
+- `ALTER DATABASE`, including `SET`, `RESET`, `RENAME TO` and `CONNECTION LIMIT`
+
+```text
+Warning: statement has no effect: GRANT USAGE ON SCHEMA app TO app_runtime
+```
+
+Run these statements in PostgreSQL. A role needs `USAGE` on a schema before a table grant in it is of any use, so grant it when you create the schema.
+
 ## Global Default Privileges
 
 Without `IN SCHEMA`, `ALTER DEFAULT PRIVILEGES` affects objects created across the database. List the creator roles in `[database] default_privileges` to [manage database-wide defaults](/syntax/alter_default_privileges#database-wide-defaults). For unlisted creators, `plan` warns and skips the statement.

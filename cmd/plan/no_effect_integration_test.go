@@ -5,7 +5,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	internalplan "github.com/pgplex/pgschema/internal/plan"
 
 	"github.com/pgplex/pgschema/testutil"
 	"github.com/stretchr/testify/require"
@@ -270,4 +273,61 @@ ALTER DEFAULT PRIVILEGES FOR ROLE external_creator REVOKE EXECUTE ON FUNCTIONS F
 	for _, db := range []*testutil.Database{target, planDB} {
 		require.Zero(t, db.Count(t, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 0"))
 	}
+}
+
+// A statement on a schema or a database itself names its object. On an
+// external plan database it would change that object for good, and the target
+// would never see it.
+func TestPlan_SchemaAndDatabaseStatements(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedTarget.NewDatabase(t)
+	target.Exec(t, "CREATE ROLE plan_visitor")
+	t.Cleanup(func() { _, _ = target.Conn.Exec("DROP OWNED BY plan_visitor; DROP ROLE plan_visitor") })
+	state := func() string {
+		t.Helper()
+		var found string
+		require.NoError(t, planDB.Conn.QueryRow(`
+			SELECT concat_ws(' | ', n.nspacl::text, obj_description(n.oid, 'pg_namespace'), d.datacl::text,
+				(SELECT string_agg(setconfig::text, ',') FROM pg_db_role_setting WHERE setdatabase = d.oid))
+			FROM pg_namespace n, pg_database d
+			WHERE n.nspname = 'public' AND d.datname = current_database()`).Scan(&found))
+		return found
+	}
+	before := state()
+
+	var warnings bytes.Buffer
+	warningWriter = &warnings
+	defer func() { warningWriter = os.Stderr }()
+
+	statements := []string{
+		"GRANT USAGE ON SCHEMA public TO plan_visitor",
+		"REVOKE ALL ON SCHEMA public FROM PUBLIC",
+		"COMMENT ON SCHEMA public IS 'changed'",
+		"GRANT CONNECT ON DATABASE " + planDB.Name + " TO plan_visitor",
+		"ALTER DATABASE " + planDB.Name + " SET work_mem = '1MB'",
+	}
+	config := externalConfig(target, planDB, writeSchemaFile(t, "CREATE TABLE item (id integer);\n"+strings.Join(statements, ";\n")+";"))
+	provider, err := CreateDesiredStateProvider(config)
+	require.NoError(t, err)
+	defer provider.Stop()
+	p, err := GeneratePlan(config, provider)
+	require.NoError(t, err)
+	require.Equal(t, "CREATE TABLE IF NOT EXISTS item (\n    id integer\n);", strings.TrimSpace(p.ToSQL(internalplan.SQLFormatRaw)))
+	require.Equal(t, before, state(), "plan changed the plan database")
+
+	out := warnings.String()
+	for _, statement := range statements {
+		statement, _, _ = strings.Cut(statement, "'")
+		require.Contains(t, out, "Warning: statement has no effect: "+strings.TrimSpace(statement)+"\n")
+	}
+	require.Equal(t, 3, strings.Count(out, "pgschema does not manage privileges, comments or names of a schema itself"))
+	require.Equal(t, 2, strings.Count(out, "pgschema does not manage privileges, comments or settings of a database"))
+
+	// The embedded plan database has neither the schema nor the database.
+	warnings.Reset()
+	generateTestPlan(t, &PlanConfig{
+		Host: target.Host, Port: target.Port, DB: target.Name, User: target.User, Password: target.Password,
+		Schema: "public", ApplicationName: "pgschema-test",
+		File: writeSchemaFile(t, "GRANT USAGE ON SCHEMA app TO plan_visitor;\nGRANT CONNECT ON DATABASE "+target.Name+" TO plan_visitor;"),
+	})
+	require.Equal(t, 2, strings.Count(warnings.String(), "Warning: statement has no effect"))
 }

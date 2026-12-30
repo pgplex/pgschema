@@ -116,7 +116,6 @@ CREATE TABLE item (id int);`,
 			sql: `GRANT SELECT ON item TO app_login;
 GRANT SELECT (id, note), UPDATE (note) ON TABLE item TO app_login;
 REVOKE ALL ON SEQUENCE counter FROM PUBLIC;
-GRANT USAGE ON SCHEMA app TO app_login;
 CREATE USER MAPPING FOR app_login SERVER files;
 ALTER USER MAPPING FOR app_login SERVER files OPTIONS (SET password 'x');
 DROP USER MAPPING IF EXISTS FOR app_login SERVER files;
@@ -125,7 +124,6 @@ CREATE TABLE "role" ("user" text);`,
 				"GRANT SELECT ON item TO app_login;",
 				"GRANT SELECT (id, note), UPDATE (note) ON TABLE item TO app_login;",
 				"REVOKE ALL ON SEQUENCE counter FROM PUBLIC;",
-				"GRANT USAGE ON SCHEMA app TO app_login;",
 				"CREATE USER MAPPING FOR app_login SERVER files;",
 				"ALTER USER MAPPING FOR app_login SERVER files OPTIONS (SET password 'x');",
 				"DROP USER MAPPING IF EXISTS FOR app_login SERVER files;",
@@ -241,20 +239,74 @@ ALTER DATABASE owner OWNER TO "Eval Other";`,
 			gone: []string{"OWNER TO", "owner to", "eval_other", "Eval Other"},
 		},
 		{
-			name: "other schema and database statements are kept",
-			sql: `ALTER SCHEMA app RENAME TO owner;
-ALTER SCHEMA owner RENAME TO app;
+			// Each names a schema itself, so it reaches past the temporary one.
+			name: "schema privileges, comments and renames",
+			sql: `GRANT USAGE ON SCHEMA public TO app_runtime;
+REVOKE ALL ON SCHEMA public, "App Schema" FROM PUBLIC CASCADE;
+grant create, usage on schema app to app_owner with grant option;
+COMMENT ON SCHEMA public IS 'the app';
+SECURITY LABEL FOR selinux ON SCHEMA app IS 'secret';
+ALTER SCHEMA app RENAME TO owner;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectSchema, SQL: `GRANT USAGE ON SCHEMA public TO app_runtime`},
+				{Kind: NoEffectSchema, SQL: `REVOKE ALL ON SCHEMA public, "App Schema" FROM PUBLIC CASCADE`},
+				{Kind: NoEffectSchema, SQL: `grant create, usage on schema app to app_owner with grant option`},
+				{Kind: NoEffectSchema, SQL: `COMMENT ON SCHEMA public IS`},
+				{Kind: NoEffectSchema, SQL: `SECURITY LABEL FOR selinux ON SCHEMA app IS`},
+				{Kind: NoEffectSchema, SQL: `ALTER SCHEMA app RENAME TO owner`},
+			},
+			gone: []string{"app_runtime", "App Schema", "app_owner", "the app", "selinux", "RENAME"},
+		},
+		{
+			// Each names a database, on an external plan database a real one.
+			name: "database privileges, comments and settings",
+			sql: `GRANT CONNECT, TEMPORARY ON DATABASE app TO app_runtime;
+REVOKE ALL ON DATABASE app FROM PUBLIC;
+COMMENT ON DATABASE app IS 'the app';
 ALTER DATABASE app SET search_path TO owner, public;
 ALTER DATABASE app SET app.owner TO alice;
-ALTER DATABASE app RENAME TO owner;
+ALTER DATABASE app RESET ALL;
+ALTER DATABASE app WITH CONNECTION LIMIT 10;
+ALTER DATABASE app RENAME TO owner;`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectDatabase, SQL: `GRANT CONNECT, TEMPORARY ON DATABASE app TO app_runtime`},
+				{Kind: NoEffectDatabase, SQL: `REVOKE ALL ON DATABASE app FROM PUBLIC`},
+				{Kind: NoEffectDatabase, SQL: `COMMENT ON DATABASE app IS`},
+				{Kind: NoEffectDatabase, SQL: `ALTER DATABASE app SET search_path TO owner, public`},
+				{Kind: NoEffectDatabase, SQL: `ALTER DATABASE app SET app.owner TO alice`},
+				{Kind: NoEffectDatabase, SQL: `ALTER DATABASE app RESET ALL`},
+				{Kind: NoEffectDatabase, SQL: `ALTER DATABASE app WITH CONNECTION LIMIT 10`},
+				{Kind: NoEffectDatabase, SQL: `ALTER DATABASE app RENAME TO owner`},
+			},
+			gone: []string{"app_runtime", "the app", "search_path", "alice", "RESET", "LIMIT", "RENAME"},
+		},
+		{
+			// schema and database are unreserved, so a table or a schema can
+			// have either name. Objects inside a schema are schema-level state.
+			name: "objects named schema or database are kept",
+			sql: `GRANT SELECT ON schema TO app_runtime;
+GRANT SELECT ON database, item TO app_runtime;
+REVOKE SELECT ON schema.item FROM app_runtime;
+GRANT SELECT ON TABLE database TO app_runtime;
+GRANT SELECT ON "schema" TO app_runtime;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO app_runtime;
+COMMENT ON TABLE schema IS 'a table';
+COMMENT ON COLUMN database.id IS 'a column';
+ALTER TABLE database SET (fillfactor = 70);
+CREATE SCHEMA other;
 ALTER TABLESPACE fast OWNER TO eval_other;`,
 			want: nil,
 			kept: []string{
-				"ALTER SCHEMA app RENAME TO owner;",
-				"ALTER SCHEMA owner RENAME TO app;",
-				"ALTER DATABASE app SET search_path TO owner, public;",
-				"ALTER DATABASE app SET app.owner TO alice;",
-				"ALTER DATABASE app RENAME TO owner;",
+				"GRANT SELECT ON schema TO app_runtime;",
+				"GRANT SELECT ON database, item TO app_runtime;",
+				"REVOKE SELECT ON schema.item FROM app_runtime;",
+				"GRANT SELECT ON TABLE database TO app_runtime;",
+				`GRANT SELECT ON "schema" TO app_runtime;`,
+				"GRANT SELECT ON ALL TABLES IN SCHEMA public TO app_runtime;",
+				"COMMENT ON TABLE schema IS 'a table';",
+				"COMMENT ON COLUMN database.id IS 'a column';",
+				"ALTER TABLE database SET (fillfactor = 70);",
+				"CREATE SCHEMA other;",
 				"ALTER TABLESPACE fast OWNER TO eval_other;",
 			},
 		},
