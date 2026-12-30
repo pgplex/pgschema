@@ -46,6 +46,16 @@ ALTER DATABASE app OWNER TO db_owner;
 ALTER SCHEMA billing OWNER TO app_owner;
 ```
 
+The `plan` and `apply` summaries name each new owner.
+
+```text
+Databases:
+  ~ app (OWNER TO db_owner)
+
+Schemas:
+  ~ billing (OWNER TO app_owner)
+```
+
 If you run pgschema for several schemas in one database, configure the database owner in one place. Two configurations that name different owners would undo each other.
 
 Set `[database] default_privileges` separately to manage [database-wide defaults](/syntax/alter_default_privileges#database-wide-defaults) for selected creator roles.

@@ -1419,6 +1419,10 @@ func (p *Plan) nonTableChanges(objType string) []nonTableChange {
 		return p.roleChanges("role")
 	case TypeMembership:
 		return p.roleChanges(membershipStepType)
+	case TypeSchema:
+		return p.ownerChanges("schema.owner")
+	case TypeDatabase:
+		return p.ownerChanges("database.owner")
 	}
 
 	var changes []nonTableChange

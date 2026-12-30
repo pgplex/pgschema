@@ -302,3 +302,21 @@ func TestListing_PlanFileWithoutMarkers(t *testing.T) {
 	assertLines(t, listingOf(t, human, "Sequences:"), []string{"  + s", "  + s"})
 	assertLines(t, listingOf(t, human, "Tables:"), []string{"  ~ t", "    + c (column)"})
 }
+
+// An ownership step names the new owner, as a role step names its attributes.
+func TestListing_Owners(t *testing.T) {
+	p := &Plan{Groups: []ExecutionGroup{{Steps: []Step{
+		{Type: "database.owner", Operation: "alter", Path: "app", SQL: "ALTER DATABASE app OWNER TO db_owner;"},
+		{Type: "schema.owner", Operation: "alter", Path: "billing", SQL: `ALTER SCHEMA billing OWNER TO "App Owner";`},
+		// A saved plan can be edited by hand.
+		{Type: "schema.owner", Operation: "alter", Path: "edited", SQL: "alter schema edited /* to */ owner\n  to app_owner;"},
+		{Type: "schema.owner", Operation: "alter", Path: "odd", SQL: "SELECT 1;"},
+	}}}}
+	human := humanBothWays(t, p)
+	assertLines(t, listingOf(t, human, "Databases:"), []string{"  ~ app (OWNER TO db_owner)"})
+	assertLines(t, listingOf(t, human, "Schemas:"), []string{
+		"  ~ billing (OWNER TO App Owner)",
+		"  ~ edited (OWNER TO app_owner)",
+		"  ~ odd",
+	})
+}

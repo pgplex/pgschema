@@ -13,7 +13,7 @@ import (
 // noEffectReasons explains, per kind, why the statement cannot change the plan.
 var noEffectReasons = map[postgres.NoEffectKind]string{
 	postgres.NoEffectOwner:                   "ownership is not read from schema files; set [schema] owner in pgschema.toml to manage the schema owner only, and [database] owner for the database, see https://www.pgschema.com/syntax/unsupported#object-ownership",
-	postgres.NoEffectRole:                    "roles and memberships are not read from schema files; declare them under [cluster] in pgschema.toml, see https://www.pgschema.com/cli/roles",
+	postgres.NoEffectRole:                    "roles are not read from schema files; declare role attributes and memberships under [cluster] in pgschema.toml. Run anything else in PostgreSQL: passwords, VALID UNTIL, role settings, comments and dropping a role are not managed, see https://www.pgschema.com/cli/roles#roles-in-schema-files",
 	postgres.NoEffectSchema:                  "pgschema does not manage privileges, comments or names of a schema itself; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#schemas-and-databases",
 	postgres.NoEffectDatabase:                "pgschema does not manage privileges, comments or settings of a database; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#schemas-and-databases",
 	postgres.NoEffectPrivilege:               "pgschema manages privileges on tables, sequences, routines and types only; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#other-privileges",

@@ -46,6 +46,25 @@ func (p *Plan) roleChanges(stepType string) []nonTableChange {
 	return changes
 }
 
+// ownerChanges lists the ownership steps of a schema or a database with the
+// owner each statement names.
+func (p *Plan) ownerChanges(stepType string) []nonTableChange {
+	var changes []nonTableChange
+	for _, group := range p.Groups {
+		for _, step := range group.Steps {
+			if step.Type != stepType || step.Continuation || step.Operation == "" || step.Path == "" {
+				continue
+			}
+			change := nonTableChange{operation: step.Operation, path: step.Path}
+			if owner, ok := postgres.NewOwner(step.SQL); ok {
+				change.flags = []string{"OWNER TO " + owner}
+			}
+			changes = append(changes, change)
+		}
+	}
+	return changes
+}
+
 func roleFlags(step Step) []string {
 	path := diff.SplitPath(step.Path)
 	if len(path) != 1 {
