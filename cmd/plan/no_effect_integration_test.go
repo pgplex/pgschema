@@ -471,3 +471,33 @@ func TestPlan_OwnerToOtherKinds(t *testing.T) {
 	}
 	require.Equal(t, len(statements), strings.Count(out, "ownership is not read from schema files"))
 }
+
+// A role switch in a schema file ran on the plan database's session, where the
+// next statement then failed for lack of privileges on the temporary schema.
+// It never reached the target.
+func TestPlan_SetRoleStatements(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedTarget.NewDatabase(t)
+	target.Exec(t, "CREATE ROLE plan_switch_owner")
+	t.Cleanup(func() { _, _ = target.Conn.Exec("DROP ROLE plan_switch_owner") })
+
+	var warnings bytes.Buffer
+	warningWriter = &warnings
+	defer func() { warningWriter = os.Stderr }()
+
+	statements := []string{
+		"SET ROLE plan_switch_owner",
+		"SET SESSION AUTHORIZATION plan_switch_owner",
+		`SET "role" = plan_switch_owner`,
+		"RESET ROLE",
+	}
+	config := externalConfig(target, planDB, writeSchemaFile(t, strings.Join(statements[:3], ";\n")+";\nCREATE TABLE item (id integer);\n"+statements[3]+";"))
+	p := generateTestPlan(t, config)
+	require.Equal(t, "CREATE TABLE IF NOT EXISTS item (\n    id integer\n);", strings.TrimSpace(p.ToSQL(internalplan.SQLFormatRaw)))
+
+	out := warnings.String()
+	for _, statement := range statements {
+		require.Contains(t, out, "Warning: statement has no effect: "+statement+"\n")
+	}
+	require.Contains(t, out, "pass --role to plan, apply and dump")
+	require.Equal(t, len(statements), strings.Count(out, "Warning:"))
+}

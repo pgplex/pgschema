@@ -390,6 +390,75 @@ CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;`,
 			},
 		},
 		{
+			// A schema file is only loaded into the plan database, so a role
+			// switch in it never reaches the target.
+			name: "role switches",
+			sql: `SET ROLE app_owner;
+set session role "App Owner";
+SET LOCAL ROLE app_owner;
+SET ROLE 'app_owner';
+SET ROLE NONE;
+SET role = app_owner;
+SET role TO app_owner;
+SET SESSION AUTHORIZATION app_owner;
+SET LOCAL SESSION AUTHORIZATION DEFAULT;
+SET session_authorization = app_owner;
+RESET ROLE;
+reset session authorization;
+RESET session_authorization;
+SET "role" = app_owner;
+SET SESSION "ROLE" TO app_owner;
+SET LOCAL "session_authorization" = app_owner;
+RESET "role";
+RESET "Session_Authorization";
+CREATE TABLE item (id int);`,
+			want: []NoEffectStatement{
+				{Kind: NoEffectSetRole, SQL: `SET ROLE app_owner`},
+				{Kind: NoEffectSetRole, SQL: `set session role "App Owner"`},
+				{Kind: NoEffectSetRole, SQL: `SET LOCAL ROLE app_owner`},
+				{Kind: NoEffectSetRole, SQL: `SET ROLE`},
+				{Kind: NoEffectSetRole, SQL: `SET ROLE NONE`},
+				{Kind: NoEffectSetRole, SQL: `SET role = app_owner`},
+				{Kind: NoEffectSetRole, SQL: `SET role TO app_owner`},
+				{Kind: NoEffectSetRole, SQL: `SET SESSION AUTHORIZATION app_owner`},
+				{Kind: NoEffectSetRole, SQL: `SET LOCAL SESSION AUTHORIZATION DEFAULT`},
+				{Kind: NoEffectSetRole, SQL: `SET session_authorization = app_owner`},
+				{Kind: NoEffectSetRole, SQL: `RESET ROLE`},
+				{Kind: NoEffectSetRole, SQL: `reset session authorization`},
+				{Kind: NoEffectSetRole, SQL: `RESET session_authorization`},
+				{Kind: NoEffectSetRole, SQL: `SET "role" = app_owner`},
+				{Kind: NoEffectSetRole, SQL: `SET SESSION "ROLE" TO app_owner`},
+				{Kind: NoEffectSetRole, SQL: `SET LOCAL "session_authorization" = app_owner`},
+				{Kind: NoEffectSetRole, SQL: `RESET "role"`},
+				{Kind: NoEffectSetRole, SQL: `RESET "Session_Authorization"`},
+			},
+			kept: []string{"CREATE TABLE item (id int);"},
+			gone: []string{"app_owner", "App Owner", "ROLE", "AUTHORIZATION", "session"},
+		},
+		{
+			// Only a statement that switches the session's role is skipped.
+			name: "other settings and role settings of a routine are kept",
+			sql: `SET search_path = app, public;
+SET SESSION search_path TO app;
+SET LOCAL lock_timeout = '5s';
+SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED;
+RESET search_path;
+RESET ALL;
+SET role.audit = 'on';
+SET "role".audit = 'on';
+SET "roles" = 'x';
+CREATE TABLE role (session text, "authorization" text);
+CREATE FUNCTION as_owner() RETURNS integer LANGUAGE sql SET role = app_owner AS $$ SELECT 1 $$;
+ALTER FUNCTION as_owner() SET role TO app_owner;
+CREATE FUNCTION switch() RETURNS void LANGUAGE plpgsql AS $$ BEGIN SET ROLE app_owner; RESET ROLE; END $$;`,
+			kept: []string{
+				"SET search_path = app, public;", "SET SESSION search_path TO app;", "SET LOCAL lock_timeout = '5s';",
+				"SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED;", "RESET search_path;", "RESET ALL;", "SET role.audit = 'on';", `SET "role".audit = 'on';`, `SET "roles" = 'x';`,
+				`CREATE TABLE role (session text, "authorization" text);`, "SET role = app_owner AS", "ALTER FUNCTION as_owner() SET role TO app_owner;",
+				"BEGIN SET ROLE app_owner; RESET ROLE; END",
+			},
+		},
+		{
 			// A tablespace belongs to the plan database's whole cluster.
 			name: "tablespace statements",
 			sql: `CREATE TABLESPACE fast LOCATION '/mnt/fast';

@@ -46,7 +46,7 @@ pgschema supports all standard PostgreSQL environment variables:
 </ParamField>
 
 <ParamField path="PGOPTIONS" type="string">
-  Session settings for the target database, such as `-c statement_timeout=30s` or `-c role=app_owner` to [run as another role](/cli/owner#running-as-another-role). They are not sent to the plan database.
+  Session settings for the target database, such as `-c statement_timeout=30s`. They are not sent to the plan database. To [run as another role](/cli/owner#running-as-another-role), prefer `--role`, which a saved plan records.
 </ParamField>
 
 ## .env Setup

@@ -39,6 +39,12 @@ const (
 	// DROP, COMMENT and SECURITY LABEL. A tablespace belongs to the whole
 	// cluster of the plan database.
 	NoEffectTablespace NoEffectKind = "tablespace"
+	// NoEffectSetRole is a statement that changes the role the session runs
+	// as: SET ROLE, SET SESSION AUTHORIZATION and their RESET. A schema file is
+	// only loaded into the plan database, so the switch never reaches the
+	// target, and the statements after it fail there for lack of privileges on
+	// the temporary schema.
+	NoEffectSetRole NoEffectKind = "set_role"
 )
 
 // NoEffectStatement is a statement removed before loading the plan database.
@@ -229,6 +235,9 @@ func StripNoEffectStatements(sql string) (string, []NoEffectStatement) {
 // and the range of it to drop from the plan database SQL: the whole statement,
 // or with partial set, just the OWNER TO action among others.
 func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial bool) {
+	if isRoleSwitch(tokens) {
+		return NoEffectSetRole, span{tokens[0].pos, tokens[len(tokens)-1].end}, false
+	}
 	if len(tokens) < 3 {
 		return "", span{}, false
 	}
@@ -377,6 +386,41 @@ func tokenize(s string) []sqlToken {
 	}
 	return tokens
 }
+
+// isRoleSwitch reports whether the statement changes who the session runs as:
+// SET [SESSION | LOCAL] ROLE, SET [SESSION | LOCAL] SESSION AUTHORIZATION, the
+// same written as settings (SET role = x, SET session_authorization TO x) and
+// the RESET of either. A role given as a string literal is masked, so the
+// statement can be as short as SET ROLE.
+func isRoleSwitch(tokens []sqlToken) bool {
+	if len(tokens) < 2 {
+		return false
+	}
+	rest := tokens[1:]
+	switch {
+	case tokens[0].isKeyword("reset"):
+	case tokens[0].isKeyword("set"):
+		// SESSION is a scope, except where it starts SESSION AUTHORIZATION
+		if len(rest) > 1 && (rest[0].isKeyword("local") || rest[0].isKeyword("session") && !rest[1].isKeyword("authorization")) {
+			rest = rest[1:]
+		}
+	default:
+		return false
+	}
+	if len(rest) > 1 && rest[1].isKeyword(".") {
+		// role.x is a setting of an extension, not the session's role
+		return false
+	}
+	if len(rest) > 1 && rest[0].isKeyword("session") && rest[1].isKeyword("authorization") {
+		return true
+	}
+	// A setting may be named in quotes, and PostgreSQL ignores its case:
+	// SET "role" = x and RESET "Role" switch the role too.
+	return roleSettings[strings.ToLower(rest[0].text)]
+}
+
+// roleSettings are the settings that hold who the session runs as.
+var roleSettings = map[string]bool{"role": true, "session_authorization": true}
 
 // isTablespaceStatement reports whether the statement creates, alters or drops
 // a tablespace, or sets its comment or security label. A GRANT on one is a

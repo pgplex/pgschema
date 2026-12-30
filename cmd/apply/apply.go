@@ -32,6 +32,7 @@ var (
 	applyAutoApprove     bool
 	applyNoColor         bool
 	applyLockTimeout     string
+	applyRole            string
 	applyApplicationName string
 
 	// Plan database connection flags (optional - for using external database instead of embedded postgres)
@@ -72,6 +73,7 @@ func init() {
 	// Apply behavior flags
 	ApplyCmd.Flags().BoolVar(&applyAutoApprove, "auto-approve", false, "Apply changes without prompting for approval")
 	ApplyCmd.Flags().BoolVar(&applyNoColor, "no-color", false, "Disable colored output")
+	ApplyCmd.Flags().StringVar(&applyRole, "role", "", "Role to run as on the target database, as SET ROLE does. New objects belong to it. The login must be a member of the role. A plan from --plan is applied as the role it was made with")
 	ApplyCmd.Flags().StringVar(&applyLockTimeout, "lock-timeout", "", "Maximum time to wait for database locks (e.g., 30s, 5m, 1h). When set, a read or a group of statements that fails to acquire a lock is automatically retried with exponential backoff (not applied to non-transactional steps)")
 	ApplyCmd.Flags().StringVar(&applyApplicationName, "application-name", "pgschema", "Application name for database connection (visible in pg_stat_activity) (env: PGAPPNAME)")
 
@@ -107,6 +109,7 @@ type ApplyConfig struct {
 	NoColor         bool
 	Quiet           bool   // Suppress plan display and progress messages (useful for tests)
 	LockTimeout     string // lock_timeout of the target sessions. When set, lock timeout failures are automatically retried with exponential backoff
+	Role            string // Role the target sessions switch to. A saved plan is applied as the role it records
 	ApplicationName string
 	SSLMode         string
 
@@ -137,6 +140,7 @@ func (config *ApplyConfig) planConfig() *planCmd.PlanConfig {
 		ApplicationName:  config.ApplicationName,
 		SSLMode:          config.SSLMode,
 		LockTimeout:      config.LockTimeout,
+		Role:             config.Role,
 		TargetConnection: config.TargetConnection,
 		PlanDBConnection: config.PlanDBConnection,
 		PlanDBHost:       config.PlanDBHost,
@@ -152,6 +156,15 @@ func (config *ApplyConfig) planConfig() *planCmd.PlanConfig {
 // If config.File is provided, provider is used to generate the plan.
 // The caller is responsible for managing the provider lifecycle (creation and cleanup).
 func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider) error {
+	if config.Plan != nil {
+		role, err := roleForPlan(config.Plan, config.Role)
+		if err != nil {
+			return err
+		}
+		asPlanned := *config
+		asPlanned.Role = role
+		config = &asPlanned
+	}
 	planConfig := config.planConfig()
 	target := planConfig.TargetConfig()
 	var migrationPlan *plan.Plan
@@ -360,6 +373,7 @@ func RunApply(cmd *cobra.Command, args []string) error {
 		AutoApprove:      applyAutoApprove,
 		NoColor:          applyNoColor,
 		LockTimeout:      applyLockTimeout,
+		Role:             applyRole,
 		ConfigFile:       configFile,
 	}
 
@@ -415,6 +429,20 @@ func RunApply(cmd *cobra.Command, args []string) error {
 
 	// Apply the migration
 	return ApplyMigration(config, provider)
+}
+
+// roleForPlan returns the role to apply a saved plan as: the one it was made
+// with. Its fingerprint is of the target as that role sees it, and its review
+// was of objects that role would own. Another role is refused, not adopted.
+func roleForPlan(p *plan.Plan, requested string) (string, error) {
+	switch {
+	case requested == "" || requested == p.Role:
+		return p.Role, nil
+	case p.Role == "":
+		return "", fmt.Errorf("the plan was made without --role, not with %s; regenerate the plan with --role %s", requested, requested)
+	default:
+		return "", fmt.Errorf("the plan was made with --role %s, not %s; leave --role out to apply it as %s, or regenerate the plan", p.Role, requested, p.Role)
+	}
 }
 
 // validateSchemaFingerprint validates that the current database schema matches the expected fingerprint

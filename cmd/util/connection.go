@@ -35,6 +35,10 @@ type ConnectionConfig struct {
 	// it ("5s"). Empty leaves the server's own setting. Only the target has
 	// one: its reads wait for the locks of the sessions that use it.
 	LockTimeout string
+	// Role is the role every session switches to with SET ROLE, the --role
+	// flag. Empty stays the login. Only the target has one: the role need not
+	// exist on a plan database.
+	Role string
 }
 
 // Connect uses the supplied password and certificate paths, including empty
@@ -62,9 +66,9 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	lockTimeout := config.LockTimeout
+	session := *config
 	conn := stdlib.OpenDB(*parsed, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
-		return pinSessionSettings(ctx, conn, lockTimeout)
+		return pinSessionSettings(ctx, conn, &session)
 	}))
 
 	// Test the connection with a timeout to fail fast if the database is unreachable
@@ -117,20 +121,26 @@ func parseConfig(config *ConnectionConfig) (*pgx.ConnConfig, error) {
 // pooler may refuse.
 const sessionSettings = "SET standard_conforming_strings = on; SET quote_all_identifiers = off"
 
-// pinSessionSettings runs sessionSettings on a new connection, then sets the
-// lock timeout if there is one. The pool opens connections as it needs them,
-// so each of them gets the timeout, not only the first.
-func pinSessionSettings(ctx context.Context, conn *pgx.Conn, lockTimeout string) error {
+// pinSessionSettings runs sessionSettings on a new connection, then switches
+// to the role and sets the lock timeout if the config has them. The pool opens
+// connections as it needs them, so each of them gets both, not only the first.
+func pinSessionSettings(ctx context.Context, conn *pgx.Conn, config *ConnectionConfig) error {
 	if _, err := conn.PgConn().Exec(ctx, sessionSettings).ReadAll(); err != nil {
 		return fmt.Errorf("failed to set session settings: %w", err)
 	}
-	if lockTimeout == "" {
-		return nil
+	if config.Role != "" {
+		// Quoted, so the name is taken as written, like a name in pgschema.toml
+		switchRole := `SET ROLE "` + strings.ReplaceAll(config.Role, `"`, `""`) + `"`
+		if _, err := conn.PgConn().Exec(ctx, switchRole).ReadAll(); err != nil {
+			return fmt.Errorf("--role %s: %w; the role must exist on the target database and %s must be a member of it, see https://www.pgschema.com/cli/owner#running-as-another-role", config.Role, err, config.User)
+		}
 	}
-	// standard_conforming_strings is on by now, so only quotes need doubling
-	setting := "SET lock_timeout = '" + strings.ReplaceAll(lockTimeout, "'", "''") + "'"
-	if _, err := conn.PgConn().Exec(ctx, setting).ReadAll(); err != nil {
-		return fmt.Errorf("failed to set lock timeout: %w", err)
+	if config.LockTimeout != "" {
+		// standard_conforming_strings is on by now, so only quotes need doubling
+		setting := "SET lock_timeout = '" + strings.ReplaceAll(config.LockTimeout, "'", "''") + "'"
+		if _, err := conn.PgConn().Exec(ctx, setting).ReadAll(); err != nil {
+			return fmt.Errorf("failed to set lock timeout: %w", err)
+		}
 	}
 	return nil
 }

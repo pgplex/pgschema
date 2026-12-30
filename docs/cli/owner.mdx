@@ -39,20 +39,29 @@ If an earlier version transferred objects to the schema owner, they stay with th
 
 ## Running as Another Role
 
-To have new objects belong to a role other than the login, such as a `NOLOGIN` owner role, set the session role with `PGOPTIONS`:
+To have new objects belong to a role other than the login, such as a `NOLOGIN` owner role, pass `--role`:
 
 ```bash
-PGOPTIONS="-c role=app_owner" pgschema apply --user deployer --file schema.sql
+pgschema plan --user deployer --role app_owner --file schema.sql --output-json plan.json
+pgschema apply --user deployer --plan plan.json
 ```
 
 `deployer` must be a member of `app_owner`. On PostgreSQL 16 and later the membership needs the [`set` option](/cli/roles#membership-options), which a plain `GRANT` includes.
 
-Use the same setting for `plan`, `apply` and `dump`. Each of them reads the target as that role. `PGOPTIONS` applies to the target database only, never to the [plan database](/cli/plan-db).
+pgschema runs `SET ROLE` on every session it opens on the target database, never on the [plan database](/cli/plan-db), where the role need not exist. Pass the flag to `plan`, `apply` and `dump` alike. Each of them reads the target as that role.
+
+A saved plan records the role, and `apply --plan` runs as that role without the flag. It refuses a `--role` that differs from the plan's, including one given for a plan that was made without the flag. The plan's summary names the role:
+
+```text
+Runs as role app_owner (--role), which owns the objects it creates.
+```
 
 The role is set for the whole run, which has two consequences:
 
 - The role must exist before the run. A run cannot create it from [`[cluster.roles]`](/cli/roles) and then switch to it.
-- Role changes under `[cluster]` need `CREATEROLE`, and the session role has to hold it, not the login. Without it `apply` refuses the plan before anything is applied. Make role changes in a run of their own without `PGOPTIONS`, while no schema change is pending.
+- Role changes under `[cluster]` need `CREATEROLE`, and the role given to `--role` has to hold it, not the login. Without it `apply` refuses the plan before anything is applied. Make role changes in a run of their own without `--role`, while no schema change is pending.
+
+`SET ROLE`, `SET SESSION AUTHORIZATION` and `RESET ROLE` in a schema file have no effect. A schema file is only loaded into the plan database, so `plan` prints a warning for each and skips it.
 
 Objects the login created earlier stay with the login. The session role cannot alter them, and `plan` lists the ones it has no privileges on as new. Transfer them in PostgreSQL before switching:
 
@@ -60,11 +69,12 @@ Objects the login created earlier stay with the login. The session role cannot a
 ALTER TABLE orders OWNER TO app_owner;
 ```
 
-A connection pooler such as PgBouncer may refuse a startup setting or drop it without applying it. If you connect through one, store the role on the login in PostgreSQL instead, which applies to every session of that login:
+`SET ROLE` is session state, so `--role` needs a connection that keeps it: a direct connection, or a pooler in session mode.
 
-```sql
-ALTER ROLE deployer SET role TO app_owner;
-```
+There are two other ways to set the role. Neither is recorded in a saved plan, so use the same one for `plan` and `apply`.
+
+- `PGOPTIONS="-c role=app_owner"` sets it when the session starts. It reaches the target database only. A connection pooler such as PgBouncer may refuse a startup setting or drop it without applying it.
+- `ALTER ROLE deployer SET role TO app_owner` stores it on the login in PostgreSQL and applies to every session of that login.
 
 ## The Database Owner
 
