@@ -316,7 +316,7 @@ func (i *Inspector) BuildIR(ctx context.Context, targetSchema string) (*IR, erro
 	}
 
 	// Owners go onto objects the steps above created
-	if i.inspectSchemaOwner || i.DumpObjectOwners {
+	if i.inspectSchemaOwner || i.DumpObjectOwners || i.ObserveObjectDefaults {
 		if err := traced(ctx, "owners", func(ctx context.Context) error { return i.buildOwners(ctx, schema, targetSchema) }); err != nil {
 			return nil, err
 		}

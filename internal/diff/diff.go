@@ -392,6 +392,7 @@ type ddlDiff struct {
 	addedSequences            []*ir.Sequence
 	addedSerialSeqComments    []*ir.Sequence // SERIAL-owned sequences skipped from addedSequences but with comments to emit
 	deferredSequenceOwners    []*ir.Sequence // added sequences whose OWNED BY column is created in this migration; ownership is set after tables
+	attachedSequenceOwners    map[*ir.Sequence]string
 	changedSequenceOwners     []*ir.Sequence // existing sequences whose OWNED BY differs; re-pointed (or released) after tables
 	releasedSequenceOwners    []*ir.Sequence // existing sequences released (OWNED BY NONE) before drops, because their old owner column is dropped
 	droppedSequences          []*ir.Sequence
@@ -754,6 +755,7 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		addedSequences:             []*ir.Sequence{},
 		addedSerialSeqComments:     []*ir.Sequence{},
 		deferredSequenceOwners:     []*ir.Sequence{},
+		attachedSequenceOwners:     map[*ir.Sequence]string{},
 		changedSequenceOwners:      []*ir.Sequence{},
 		releasedSequenceOwners:     []*ir.Sequence{},
 		droppedSequences:           []*ir.Sequence{},
@@ -1511,9 +1513,20 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			// An explicitly created sequence can only be OWNED BY a column that
 			// already exists; if the column is created by this migration, apply
 			// the ownership after all tables and columns are in place.
-			if seq.OwnedByTable != "" && seq.OwnedByColumn != "" &&
-				!columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
-				diff.deferredSequenceOwners = append(diff.deferredSequenceOwners, seq)
+			//
+			// PostgreSQL also requires the sequence to have the table's owner,
+			// even from a superuser. The role creating the sequence owns it, so
+			// for another role's table it is handed over before being attached,
+			// as PostgreSQL does itself for a serial column: attachedSequenceOwners
+			// holds the role each such sequence is given.
+			if seq.OwnedByTable != "" && seq.OwnedByColumn != "" {
+				tableOwner := oldIR.Schemas[seq.Schema].OtherTableOwner(seq.OwnedByTable)
+				if tableOwner != "" {
+					diff.attachedSequenceOwners[seq] = tableOwner
+				}
+				if tableOwner != "" || !columnExistsInTables(oldTables, seq.Schema, seq.OwnedByTable, seq.OwnedByColumn) {
+					diff.deferredSequenceOwners = append(diff.deferredSequenceOwners, seq)
+				}
 			}
 		}
 	}
@@ -3337,6 +3350,9 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 	// ALTER TABLE ... ADD COLUMN just above. The sequence itself was created
 	// before the tables so column defaults could reference it.
 	for _, seq := range d.deferredSequenceOwners {
+		if owner := d.attachedSequenceOwners[seq]; owner != "" {
+			generateSequenceOwnerSQL(seq, owner, targetSchema, collector)
+		}
 		generateSequenceOwnedBySQL(seq, targetSchema, DiffOperationCreate, collector)
 	}
 	for _, seq := range d.changedSequenceOwners {

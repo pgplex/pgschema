@@ -23,6 +23,16 @@ Changing either owner leaves the owners of tables, views, sequences, routines an
 
 PostgreSQL assigns new objects to the role that creates them. For example, if `deployer` runs `apply` and creates a table in a schema owned by `app_owner`, the table belongs to `deployer`. This also applies when a migration drops and recreates an object. Review those steps carefully for `SECURITY DEFINER` functions.
 
+A new sequence that is `OWNED BY` a column of another role's table is the exception. PostgreSQL requires the sequence and the table to have the same owner, so the plan gives the new sequence to the table's owner before attaching it. The role running `apply` needs permission to `SET ROLE` to that owner, which needs `CREATE` on the schema.
+
+```sql
+CREATE SEQUENCE IF NOT EXISTS documents_id_seq;
+
+ALTER SEQUENCE documents_id_seq OWNER TO app_owner;
+
+ALTER SEQUENCE documents_id_seq OWNED BY documents.id;
+```
+
 <Note>
 If an earlier version transferred objects to the schema owner, they stay with that role. Make any further object ownership changes separately in PostgreSQL. Review [grants inherited from the original creator](/syntax/alter_default_privileges) and declare the ones you need to keep. Regenerate saved plans that contain object ownership steps such as `table.owner`. `apply` refuses those steps before executing the plan.
 </Note>
@@ -63,6 +73,8 @@ Manage object grants to the schema owner like grants to any other role. For exam
 ```sql
 GRANT SELECT ON TABLE documents TO app_owner;
 ```
+
+Object grants to the role that loads your schema file into the [plan database](/cli/plan-db) are the exception. With the embedded plan database this is the target user. With an external one it is `--plan-user`. That role owns every object there, and PostgreSQL does not record a grant to an owner. pgschema therefore leaves this role's grants on other roles' objects as they are. It neither adds nor revokes them. Manage them in PostgreSQL, or grant the access to a group role instead. Column grants are compared as usual.
 
 ## Concurrent Change Detection
 

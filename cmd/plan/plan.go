@@ -441,6 +441,8 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 	if schema, ok := desiredStateIR.GetSchema(config.Schema); ok {
 		schema.Owner = schemaOwner
 	}
+	// The fingerprint above was taken before this trims the current state.
+	keepPlanRoleGrants(currentStateIR, config.Schema, config.providerConnection(provider).User)
 	// By the time the schema's steps run, the database has its new owner, and
 	// so has a schema that belongs to pg_database_owner.
 	if schema, ok := currentStateIR.GetSchema(config.Schema); ok && databaseOwner != "" {

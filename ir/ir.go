@@ -62,6 +62,9 @@ type Schema struct {
 	// Owner ACL entries are only used to recognize satisfied GRANTs.
 	// They are never dumped, fingerprinted or revoked on omission.
 	ownerGrants map[string][]string
+	// Tables of the target that belong to a role other than the session's.
+	// Never dumped or fingerprinted, like ownerGrants.
+	otherTableOwners map[string]string
 
 	Name string `json:"name"`
 	// Owner is the schema's owner. On a target it is read only when ownership
@@ -770,6 +773,15 @@ func (s *Schema) HasOwnerGrant(p *Privilege) bool {
 		}
 	}
 	return true
+}
+
+// OtherTableOwner returns the owner of a table on the target that belongs to
+// a role other than the one inspecting it, and "" for any other table.
+func (s *Schema) OtherTableOwner(table string) string {
+	if s == nil {
+		return ""
+	}
+	return s.otherTableOwners[table]
 }
 
 // GetFullKey returns a unique identifier including WithGrantOption.

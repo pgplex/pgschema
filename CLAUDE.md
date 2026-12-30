@@ -240,6 +240,8 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - `Config.InspectTarget` reads the schema owner and the database owner it may follow through `pg_database_owner` when the key is set. Object owners are used separately when dumping default privilege exceptions.
 - `cmd/plan/plan.go` sets the desired schema owner. `internal/diff/owner.go` emits `ALTER SCHEMA ... OWNER TO` before other schema changes when needed.
 - `TestSchemaOwner` covers mixed owners, grants to the schema owner and the execution identity of security definer functions.
+- The plan database's login owns every desired object, and a grant to an owner leaves no ACL entry. `keepPlanRoleGrants` (`cmd/plan/owner.go`) drops the target's object grants to that role from the comparison so they are never revoked. Column grants stay compared.
+- A new sequence `OWNED BY` a column of a table another role owns gets `ALTER SEQUENCE ... OWNER TO` that role before it is attached (`Schema.OtherTableOwner`, read on the target only and kept out of the fingerprint). Existing sequences are never transferred.
 - Before executing any group, `cmd/apply/role_check.go` rejects saved plans with legacy object ownership steps. `cmd/apply/owner_check.go` checks database and schema transfers.
 
 **Database owner (`[database] owner`)**:

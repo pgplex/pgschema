@@ -56,6 +56,11 @@ func (i *Inspector) buildOwners(ctx context.Context, schema *IR, targetSchema st
 			return fmt.Errorf("failed to read the schema owner: %w", err)
 		}
 	}
+	if i.ObserveObjectDefaults {
+		if err := i.buildOtherTableOwners(ctx, dbSchema, targetSchema); err != nil {
+			return err
+		}
+	}
 	if !i.DumpObjectOwners {
 		return nil
 	}
@@ -130,4 +135,32 @@ func (i *Inspector) buildOwners(ctx context.Context, schema *IR, targetSchema st
 	}
 
 	return nil
+}
+
+// buildOtherTableOwners records the tables another role owns. PostgreSQL
+// requires a sequence to have the owner of the table whose column it is
+// OWNED BY, so a sequence created for one of these must be given to that role.
+func (i *Inspector) buildOtherTableOwners(ctx context.Context, dbSchema *Schema, targetSchema string) error {
+	rows, err := i.db.QueryContext(ctx, `
+		SELECT c.relname, pg_catalog.pg_get_userbyid(c.relowner)
+		FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1
+		  AND c.relkind IN ('r', 'p', 'f', 'v')
+		  AND pg_catalog.pg_get_userbyid(c.relowner) <> current_user`, targetSchema)
+	if err != nil {
+		return fmt.Errorf("failed to read table owners: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, owner string
+		if err := rows.Scan(&name, &owner); err != nil {
+			return fmt.Errorf("failed to scan a table owner: %w", err)
+		}
+		if dbSchema.otherTableOwners == nil {
+			dbSchema.otherTableOwners = make(map[string]string)
+		}
+		dbSchema.otherTableOwners[name] = owner
+	}
+	return rows.Err()
 }

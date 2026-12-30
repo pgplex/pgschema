@@ -151,3 +151,72 @@ func TestSchemaOwnerApplyRefusedUpFront(t *testing.T) {
 	limited.apply(t, "app", saved)
 	limited.requireNoChanges(t, "app")
 }
+
+// The plan database's login owns every object of the desired state, where a
+// grant to an owner leaves no trace. On the target the same grant on another
+// role's table is an ordinary ACL entry, which the plan must not revoke.
+func TestGrantToPlanRoleOnAnotherOwnersTable(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `CREATE ROLE table_owner;
+CREATE ROLE reader;
+CREATE SCHEMA tenant;
+CREATE TABLE tenant.item(id integer);
+ALTER TABLE tenant.item OWNER TO table_owner;
+GRANT SELECT ON tenant.item TO reader, `+db.User+`;
+GRANT UPDATE (id) ON tenant.item TO `+db.User)
+	const table = "CREATE TABLE item(id integer);\n"
+	grants := "GRANT SELECT ON TABLE item TO " + db.User + ";\nGRANT UPDATE (id) ON TABLE item TO " + db.User + ";\n"
+	for _, config := range []string{"", "[schema]\nowner = '" + db.User + "'"} {
+		writeFile(t, "pgschema.toml", config)
+		writeFile(t, "schema.sql", table+grants+"GRANT SELECT ON TABLE item TO reader;")
+		db.requireNoChanges(t, "tenant")
+	}
+
+	// Every other grantee is still compared.
+	writeFile(t, "schema.sql", table+grants)
+	p := db.plan(t, "tenant")
+	require.Equal(t, "REVOKE SELECT ON TABLE item FROM reader;\n", sqlOf(p))
+	db.apply(t, "tenant", p)
+	db.requireNoChanges(t, "tenant")
+	require.Equal(t, 1, db.Count(t, "SELECT has_table_privilege($1,'tenant.item','SELECT')::int", db.User))
+}
+
+// PostgreSQL only attaches a sequence to a table of the same owner. A sequence
+// created for a column of another role's table is given to that role first.
+func TestSequenceOwnedByAnotherOwnersTable(t *testing.T) {
+	db := newTargetDB(t)
+	db.Exec(t, `CREATE ROLE table_owner;
+CREATE ROLE deployer LOGIN INHERIT PASSWORD 'pw';
+GRANT table_owner TO deployer;
+CREATE SCHEMA tenant AUTHORIZATION table_owner;
+GRANT CREATE, USAGE ON SCHEMA tenant TO deployer;
+CREATE TABLE tenant.item(id integer);
+CREATE TABLE tenant.own(id integer);
+ALTER TABLE tenant.item OWNER TO table_owner;
+ALTER TABLE tenant.own OWNER TO deployer;`)
+	writeFile(t, "schema.sql", `CREATE TABLE item(id integer, code integer);
+CREATE TABLE own(id integer);
+CREATE SEQUENCE item_id_seq OWNED BY item.id;
+CREATE SEQUENCE item_code_seq OWNED BY item.code;
+CREATE SEQUENCE own_id_seq OWNED BY own.id;`)
+	sequenceOwner := func(name string) string {
+		t.Helper()
+		var owner string
+		require.NoError(t, db.Conn.QueryRow("SELECT sequenceowner FROM pg_sequences WHERE schemaname = 'tenant' AND sequencename = $1", name).Scan(&owner))
+		return owner
+	}
+
+	// The deployment role and a superuser get the same plan.
+	deploy := db.as("deployer", "pw")
+	p := reload(t, deploy.plan(t, "tenant"))
+	require.Contains(t, sqlOf(p), "ALTER SEQUENCE item_id_seq OWNER TO table_owner;\n\nALTER SEQUENCE item_id_seq OWNED BY item.id;")
+	require.Contains(t, sqlOf(p), "ALTER SEQUENCE item_code_seq OWNER TO table_owner;\n\nALTER SEQUENCE item_code_seq OWNED BY item.code;")
+	require.NotContains(t, sqlOf(p), "own_id_seq OWNER TO")
+	require.Contains(t, sqlOf(db.plan(t, "tenant")), "ALTER SEQUENCE item_id_seq OWNER TO table_owner;")
+	deploy.apply(t, "tenant", p)
+	deploy.requireNoChanges(t, "tenant")
+	db.requireNoChanges(t, "tenant")
+	require.Equal(t, "table_owner", sequenceOwner("item_id_seq"))
+	require.Equal(t, "table_owner", sequenceOwner("item_code_seq"))
+	require.Equal(t, "deployer", sequenceOwner("own_id_seq"))
+}
