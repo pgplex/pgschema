@@ -1,0 +1,3 @@
+GRANT EXECUTE ON FUNCTION total(integer) TO PUBLIC;
+
+REVOKE EXECUTE ON FUNCTION total(integer) FROM app_user;

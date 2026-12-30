@@ -89,14 +89,14 @@ func normalizeSchema(schema *Schema, shadowed, shadowedTypes map[string]bool) {
 		normalizeType(typeObj)
 	}
 
-	// Normalize privileges - strip schema qualifiers from function/procedure signatures
+	// Normalize privileges - strip schema qualifiers from routine signatures
 	for _, priv := range schema.Privileges {
-		if priv.ObjectType == PrivilegeObjectTypeFunction || priv.ObjectType == PrivilegeObjectTypeProcedure {
+		if priv.ObjectType.IsRoutine() {
 			priv.ObjectName = normalizePrivilegeObjectName(priv.ObjectName, schema.Name, shadowedTypes)
 		}
 	}
 	for _, revoked := range schema.RevokedDefaultPrivileges {
-		if revoked.ObjectType == PrivilegeObjectTypeFunction || revoked.ObjectType == PrivilegeObjectTypeProcedure {
+		if revoked.ObjectType.IsRoutine() {
 			revoked.ObjectName = normalizePrivilegeObjectName(revoked.ObjectName, schema.Name, shadowedTypes)
 		}
 	}

@@ -1,0 +1,42 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "6ca9b71d0d4c160faaa5289030f541b2aaf4f242e0397ae342fbf7d4695c02c3"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE AGGREGATE \"Capped Total\"(amount integer) (\n    SFUNC = add_capped,\n    STYPE = integer,\n    INITCOND = '0'\n);",
+          "can_run_in_transaction": true,
+          "type": "aggregate",
+          "operation": "create",
+          "path": "public.Capped Total"
+        },
+        {
+          "sql": "REVOKE EXECUTE ON FUNCTION total(integer) FROM PUBLIC;",
+          "can_run_in_transaction": true,
+          "type": "revoked_default_privilege",
+          "operation": "create",
+          "path": "revoked_default.AGGREGATE.total(integer)"
+        },
+        {
+          "sql": "GRANT EXECUTE ON FUNCTION \"Capped Total\"(integer) TO app_user WITH GRANT OPTION;",
+          "can_run_in_transaction": true,
+          "type": "privilege",
+          "operation": "create",
+          "path": "privileges.AGGREGATE.\"Capped Total\"(integer).app_user"
+        },
+        {
+          "sql": "GRANT EXECUTE ON FUNCTION total(integer) TO app_user;",
+          "can_run_in_transaction": true,
+          "type": "privilege",
+          "operation": "create",
+          "path": "privileges.AGGREGATE.total(integer).app_user"
+        }
+      ]
+    }
+  ]
+}

@@ -2196,6 +2196,12 @@ func (i *Inspector) buildAggregates(ctx context.Context, schema *IR, targetSchem
 			SortOperator: i.safeInterfaceToString(agg.SortOperator),
 
 			Comment: i.safeInterfaceToString(agg.AggregateComment),
+
+			ArgumentTypes: i.stripSameSchemaPrefixFromList(agg.AggregateArgumentTypes.String, schemaName),
+		}
+
+		if i.DumpObjectOwners {
+			aggregate.Owner = agg.AggregateOwner.String
 		}
 
 		// Check if aggregate should be ignored

@@ -34,8 +34,8 @@ CREATE AGGREGATE agg_users_count(vw_users) (
     STYPE = bigint,
     INITCOND = '0'
 );
--- Aggregate ACLs are restored by schema dumps. This revoke must not be
--- scheduled before the aggregate exists in a migration that recreates vw_users.
+-- The aggregate is created only after vw_users is recreated. Its revoke
+-- follows that creation.
 REVOKE EXECUTE ON FUNCTION agg_users_count(vw_users) FROM PUBLIC;
 
 -- Aggregate that depends on a new view AND (through its transition function)

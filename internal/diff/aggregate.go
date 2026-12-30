@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/pgplex/pgschema/ir"
 )
@@ -117,6 +118,89 @@ func generateModifyAggregatesSQL(diffs []*aggregateDiff, targetSchema string, co
 			generateAggregateComment(newAgg, targetSchema, DiffOperationAlter, collector)
 		}
 	}
+}
+
+// recreatedAggregates returns the desired aggregates whose definition changed.
+// Such an aggregate is dropped and created, which discards its ACL.
+func recreatedAggregates(diffs []*aggregateDiff) []*ir.Aggregate {
+	var aggregates []*ir.Aggregate
+	for _, diff := range diffs {
+		if !aggregatesEqualExceptComment(diff.Old, diff.New) {
+			aggregates = append(aggregates, diff.New)
+		}
+	}
+	return aggregates
+}
+
+// aggregatePrivilegeKey identifies an aggregate the way privilegeRoutineKey
+// identifies the aggregate a privilege names.
+func aggregatePrivilegeKey(agg *ir.Aggregate) string {
+	return agg.Name + "(" + stripTypeQualifiers(agg.ArgumentTypes) + ")"
+}
+
+// privilegeRoutineKey turns the object name of an aggregate privilege,
+// quote_ident(name)(argument types), into the key of that aggregate. The
+// privilege and the aggregate are read with a different search_path, which
+// decides whether a type of another schema carries its schema. The key drops
+// every such qualifier, and the quotes around the name.
+func privilegeRoutineKey(objectName string) string {
+	name, rest := objectName, ""
+	if strings.HasPrefix(objectName, `"`) {
+		for i := 1; i < len(objectName); i++ {
+			if objectName[i] != '"' {
+				continue
+			}
+			if i+1 < len(objectName) && objectName[i+1] == '"' {
+				i++
+				continue
+			}
+			name, rest = strings.ReplaceAll(objectName[1:i], `""`, `"`), objectName[i+1:]
+			break
+		}
+	} else if i := strings.Index(objectName, "("); i >= 0 {
+		name, rest = objectName[:i], objectName[i:]
+	}
+	return name + stripTypeQualifiers(rest)
+}
+
+// stripTypeQualifiers removes the schema from every type of a list of types.
+func stripTypeQualifiers(types string) string {
+	var out strings.Builder
+	for i := 0; i < len(types); {
+		start := i
+		switch c := types[i]; {
+		case c == '"':
+			for i++; i < len(types); i++ {
+				if types[i] != '"' {
+					continue
+				}
+				if i+1 < len(types) && types[i+1] == '"' {
+					i++
+					continue
+				}
+				i++
+				break
+			}
+		case c == '_' || c == '$' || c >= 0x80 || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)):
+			for i < len(types) {
+				c := types[i]
+				if c != '_' && c != '$' && c < 0x80 && !unicode.IsLetter(rune(c)) && !unicode.IsDigit(rune(c)) {
+					break
+				}
+				i++
+			}
+		default:
+			out.WriteByte(c)
+			i++
+			continue
+		}
+		if i < len(types) && types[i] == '.' {
+			i++ // a qualifier: drop it and its dot
+			continue
+		}
+		out.WriteString(types[start:i])
+	}
+	return out.String()
 }
 
 // generateDropAggregatesSQL generates DROP AGGREGATE statements

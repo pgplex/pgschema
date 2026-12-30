@@ -72,3 +72,5 @@ CREATE AGGREGATE agg_users_count(vw_users) (
 CREATE OR REPLACE VIEW vw_users_count AS
  SELECT agg_users_count(vw_users.*) AS n
    FROM vw_users;
+
+REVOKE EXECUTE ON FUNCTION agg_users_count(vw_users) FROM PUBLIC;

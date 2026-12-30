@@ -1438,11 +1438,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	// Compare explicit object privileges across all schemas
 	// Use GetFullKey() to avoid overwrites when same (object, grantee) has different grant options
-	// Aggregate ACLs are exported by dump. Managing them in migrations also
-	// requires scheduling them around aggregate drops and recreations.
-	includePrivilege := func(objectType ir.PrivilegeObjectType) bool {
-		return dump || objectType != ir.PrivilegeObjectTypeAggregate
-	}
 	// Types this migration drops and creates again (a domain whose collation
 	// changed, a range whose definition changed), keyed by schema.name like
 	// the privilege object keys below: DROP discards the type's ACL, so the
@@ -1470,6 +1465,25 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			recreatedProcedurePrivileges[pd.Old.Schema+"."+procedurePrivilegeObjectName(pd.Old)] = true
 		}
 	}
+	// An aggregate has no CREATE OR REPLACE that keeps its ACL: every change
+	// of its definition is a DROP and a CREATE. So is the round trip of one
+	// that pins a recreated view, whether or not the migration keeps it, and
+	// of one the migration lists as both dropped and added.
+	recreatedAggregatePrivileges := make(map[string]bool)
+	for _, aggregates := range [][]*ir.Aggregate{recreatedAggregates(diff.modifiedAggregates), diff.aggregatesPinningRecreatedViews, diff.aggregatesAwaitingRecreatedViews} {
+		for _, agg := range aggregates {
+			recreatedAggregatePrivileges[agg.Schema+"."+aggregatePrivilegeKey(agg)] = true
+		}
+	}
+	droppedAggregateKeys := make(map[string]bool)
+	for _, agg := range diff.droppedAggregates {
+		droppedAggregateKeys[agg.Schema+"."+aggregatePrivilegeKey(agg)] = true
+	}
+	for _, agg := range diff.addedAggregates {
+		if key := agg.Schema + "." + aggregatePrivilegeKey(agg); droppedAggregateKeys[key] {
+			recreatedAggregatePrivileges[key] = true
+		}
+	}
 	// A DROP followed by CREATE loses the object's old ACL and fires the
 	// creator's defaults again. Use the same test for both sides of the diff.
 	recreated := func(schema string, kind ir.PrivilegeObjectType, name string) bool {
@@ -1481,6 +1495,8 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 			return pinnedFunctionPrivileges[key] || recreatedFunctionPrivileges[key]
 		case ir.PrivilegeObjectTypeProcedure:
 			return recreatedProcedurePrivileges[key]
+		case ir.PrivilegeObjectTypeAggregate:
+			return recreatedAggregatePrivileges[schema+"."+privilegeRoutineKey(name)]
 		case ir.PrivilegeObjectTypeType:
 			return replacedTypeKeys[key]
 		}
@@ -1491,9 +1507,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	for _, dbSchema := range oldIR.Schemas {
 		for _, p := range dbSchema.Privileges {
-			if !includePrivilege(p.ObjectType) {
-				continue
-			}
 			if recreated(dbSchema.Name, p.ObjectType, p.ObjectName) {
 				continue
 			}
@@ -1504,9 +1517,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	for _, dbSchema := range newIR.Schemas {
 		for _, p := range dbSchema.Privileges {
-			if !includePrivilege(p.ObjectType) {
-				continue
-			}
 			if oldIR.Schemas[dbSchema.Name].HasOwnerGrant(p) && !recreated(dbSchema.Name, p.ObjectType, p.ObjectName) {
 				continue
 			}
@@ -1654,9 +1664,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	for _, dbSchema := range oldIR.Schemas {
 		for _, r := range dbSchema.RevokedDefaultPrivileges {
-			if !includePrivilege(r.ObjectType) {
-				continue
-			}
 			if recreated(dbSchema.Name, r.ObjectType, r.ObjectName) {
 				continue
 			}
@@ -1667,9 +1674,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 
 	for _, dbSchema := range newIR.Schemas {
 		for _, r := range dbSchema.RevokedDefaultPrivileges {
-			if !includePrivilege(r.ObjectType) {
-				continue
-			}
 			key := r.GetObjectKey()
 			newRevokedPrivs[key] = r
 		}
@@ -3046,10 +3050,17 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 			lateProcedures[procedurePrivilegeObjectName(pd.New)] = true
 		}
 	}
+	lateAggregates := make(map[string]bool)
+	for _, aggregates := range [][]*ir.Aggregate{d.aggregatesAwaitingRecreatedViews, d.aggregatesAwaitingDeferredViews, recreatedAggregates(d.modifiedAggregates)} {
+		for _, agg := range aggregates {
+			lateAggregates[aggregatePrivilegeKey(agg)] = true
+		}
+	}
 	var revokesNow []*ir.RevokedDefaultPrivilege
 	for _, r := range d.addedRevokedDefaultPrivs {
 		if (r.ObjectType == ir.PrivilegeObjectTypeFunction && lateFunctions[r.ObjectName]) ||
-			(r.ObjectType == ir.PrivilegeObjectTypeProcedure && lateProcedures[r.ObjectName]) {
+			(r.ObjectType == ir.PrivilegeObjectTypeProcedure && lateProcedures[r.ObjectName]) ||
+			(r.ObjectType == ir.PrivilegeObjectTypeAggregate && lateAggregates[privilegeRoutineKey(r.ObjectName)]) {
 			d.revokedDefaultPrivsAwaitingRoutines = append(d.revokedDefaultPrivsAwaitingRoutines, r)
 		} else {
 			revokesNow = append(revokesNow, r)

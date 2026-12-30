@@ -194,7 +194,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - **Types**: Enum, composite, domain types with constraints, range types (subtype, operator class, collation, subtype_diff, multirange name)
 - **Policies**: Row-level security with commands, roles, USING/WITH CHECK expressions
 - **Aggregates**: Custom aggregates with the full option set (transition/final/combine/serial/deserial functions, moving-aggregate support, SSPACE, SORTOP, PARALLEL, ordered-set/hypothetical-set)
-- **Privileges**: GRANT/REVOKE for tables, functions, sequences, types
+- **Privileges**: GRANT/REVOKE for tables, functions, procedures, aggregates, sequences, types
 - **Default Privileges**: ALTER DEFAULT PRIVILEGES for grantor-level access control
 - **Comments**: On all supported object types
 
@@ -221,6 +221,11 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 - Full support for WHEN conditions using `pg_get_expr(t.tgqual, t.tgrelid, false)` from `pg_catalog.pg_trigger`
 - Constraint triggers with deferrable options
 - REFERENCING OLD TABLE / NEW TABLE for statement-level triggers
+
+**Aggregate privileges**:
+
+- A privilege names an aggregate `quote_ident(name)(argument types)` with object type `AGGREGATE` and is written `ON FUNCTION`. `aggregatePrivilegeKey` and `privilegeRoutineKey` (`internal/diff/aggregate.go`) match the two, ignoring quotes and type schemas: the privilege and the aggregate are read with a different search_path
+- A changed aggregate is dropped and created, and so is one that pins a recreated view. `recreated` in `generateMigration` replays their grants and PUBLIC revokes after the `CREATE AGGREGATE`. `TestAggregatePrivileges` covers it
 
 **Online Migration Support**:
 
@@ -336,7 +341,7 @@ Tests are organized by object type (150+ test cases):
 - `comment/` (12), `create_aggregate/` (4), `create_domain/` (5), `create_function/` (8), `create_index/` (2)
 - `create_materialized_view/` (3), `create_policy/` (10), `create_procedure/` (3), `create_sequence/` (3)
 - `create_table/` (59), `create_trigger/` (7), `create_type/` (3), `create_view/` (4)
-- `default_privilege/` (9), `privilege/` (13)
+- `default_privilege/` (9), `privilege/` (20)
 - `dependency/` (13), `online/` (15), `migrate/` (5)
 
 Each test case contains: `old.sql` (starting state), `new.sql` (desired state), `diff.sql` (expected migration DDL), plus `plan.json`, `plan.sql`, `plan.txt` (plan output formats)

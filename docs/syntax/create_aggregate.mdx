@@ -67,5 +67,6 @@ CREATE AGGREGATE [schema.]aggregate_name(aggregate_signature) (
 - `SFUNC` and `STYPE` are always emitted; every other option is emitted only when it differs from its PostgreSQL default, in the same order pg_dump uses.
 - A zero-argument aggregate renders its signature as `(*)`.
 - PostgreSQL has no `ALTER AGGREGATE` for the defining properties, so any change to an aggregate's definition is expressed as `DROP AGGREGATE` + `CREATE AGGREGATE`. A comment-only change emits just `COMMENT ON AGGREGATE`.
+- The `DROP` discards the aggregate's privileges, so the plan issues its [`GRANT` and `REVOKE`](/syntax/grant_revoke#grant-aggregate-privileges) statements again after the `CREATE AGGREGATE`.
 - For DROP operations: `DROP AGGREGATE IF EXISTS aggregate_name(argument_types);` — the signature contains only the argument types (the identity signature).
 - Aggregates are created after their support functions and all tables, and before views that reference them; they are dropped before their support functions.

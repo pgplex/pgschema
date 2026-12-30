@@ -922,6 +922,7 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 		for _, agg := range schema.Aggregates {
 			agg.Schema = toSchema
 			agg.Arguments = replaceString(agg.Arguments)
+			agg.ArgumentTypes = replaceString(agg.ArgumentTypes)
 			agg.Signature = replaceString(agg.Signature)
 			agg.ReturnType = replaceString(agg.ReturnType)
 			agg.TransitionFunction = replaceString(agg.TransitionFunction)
@@ -975,15 +976,15 @@ func normalizeSchemaNames(irData *ir.IR, fromSchema, toSchema, quotedToSchema st
 			}
 			schema.Procedures = rekeyed
 		}
-		// Function/procedure privilege signatures keep the qualifier of a
-		// shadowed argument type (issue #701), so map it to toSchema too.
+		// Routine privilege signatures keep the qualifier of a shadowed
+		// argument type (issue #701), so map it to toSchema too.
 		for _, priv := range schema.Privileges {
-			if priv.ObjectType == ir.PrivilegeObjectTypeFunction || priv.ObjectType == ir.PrivilegeObjectTypeProcedure {
+			if priv.ObjectType.IsRoutine() {
 				priv.ObjectName = replaceString(priv.ObjectName)
 			}
 		}
 		for _, revoked := range schema.RevokedDefaultPrivileges {
-			if revoked.ObjectType == ir.PrivilegeObjectTypeFunction || revoked.ObjectType == ir.PrivilegeObjectTypeProcedure {
+			if revoked.ObjectType.IsRoutine() {
 				revoked.ObjectName = replaceString(revoked.ObjectName)
 			}
 		}
