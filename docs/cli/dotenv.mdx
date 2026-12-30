@@ -45,6 +45,10 @@ pgschema supports all standard PostgreSQL environment variables:
   Application name visible in `pg_stat_activity`
 </ParamField>
 
+<ParamField path="PGOPTIONS" type="string">
+  Session settings for the target database, such as `-c statement_timeout=30s` or `-c role=app_owner` to [run as another role](/cli/owner#running-as-another-role). They are not sent to the plan database.
+</ParamField>
+
 ## .env Setup
 
 Create a `.env` file in your project directory:

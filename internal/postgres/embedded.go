@@ -59,6 +59,19 @@ type EmbeddedPostgresConfig struct {
 	Extensions map[string]string
 }
 
+// startWithoutTargetOptions starts the server with PGOPTIONS out of the
+// environment. The variable holds session settings for the target, such as
+// "-c role=app_owner". embedded-postgres connects through the environment to
+// wait for the server, and a role that exists only on the target would refuse
+// every one of those connections.
+func startWithoutTargetOptions(instance *embeddedpostgres.EmbeddedPostgres) error {
+	if options, set := os.LookupEnv("PGOPTIONS"); set {
+		os.Unsetenv("PGOPTIONS")
+		defer os.Setenv("PGOPTIONS", options)
+	}
+	return instance.Start()
+}
+
 // DetectMajorVersionAndExtensions connects to a database and detects its
 // PostgreSQL major version along with the installation schema of every installed
 // extension (keyed by extension name). Gathering both over a single connection
@@ -176,7 +189,7 @@ func startEmbeddedPostgresOnce(config *EmbeddedPostgresConfig, useKeptBinaries b
 
 	// Create and start PostgreSQL instance
 	instance := embeddedpostgres.NewDatabase(pgConfig)
-	if err := instance.Start(); err != nil {
+	if err := startWithoutTargetOptions(instance); err != nil {
 		stopOrphanedPostmaster(binDir, runtimePath)
 		os.RemoveAll(runtimePath)
 		return nil, fmt.Errorf("failed to start embedded PostgreSQL: %w", err)

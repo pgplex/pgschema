@@ -141,6 +141,7 @@ func (c ConnectionConfig) WithTargetEnv() ConnectionConfig {
 
 func (c ConnectionConfig) targetCredentials(cmd *cobra.Command) ConnectionConfig {
 	c.Password = cmp.Or(c.Password, os.Getenv("PGPASSWORD"))
+	c.Options = cmp.Or(c.Options, os.Getenv("PGOPTIONS"))
 	cert, key, root := certificatePaths(cmd, "", "PG")
 	c.SSLCert = cmp.Or(c.SSLCert, cert)
 	c.SSLKey = cmp.Or(c.SSLKey, key)
