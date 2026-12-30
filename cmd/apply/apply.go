@@ -302,9 +302,10 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 	retry := util.LockRetryFor(config.LockTimeout)
 
 	// Execute by groups with wait directive support
-	for i, group := range migrationPlan.Groups {
+	groups := qualifyDrops(migrationPlan.Groups, targetSchema)
+	for i, group := range groups {
 		if !config.Quiet {
-			fmt.Printf("\nExecuting group %d/%d...\n", i+1, len(migrationPlan.Groups))
+			fmt.Printf("\nExecuting group %d/%d...\n", i+1, len(groups))
 		}
 
 		err = executeGroup(ctx, conn, group, migrationPlan.DataGuards, i+1, config.Quiet, retry)
