@@ -42,6 +42,7 @@ var (
 	planSSLMode     string
 	planDBSSLMode   string
 	planLockTimeout string
+	planSetRole     string
 )
 
 var PlanCmd = &cobra.Command{
@@ -84,6 +85,7 @@ func init() {
 	PlanCmd.Flags().StringVar(&outputJSON, "output-json", "", "Output JSON format to stdout or file path")
 	PlanCmd.Flags().StringVar(&outputSQL, "output-sql", "", "Output SQL format to stdout or file path")
 	PlanCmd.Flags().BoolVar(&planNoColor, "no-color", false, "Disable colored output")
+	PlanCmd.Flags().StringVar(&planSetRole, "set-role", "", "Role to run as on the target database, as SET ROLE does. New objects belong to it. The login must be a member of the role")
 	PlanCmd.Flags().StringVar(&planLockTimeout, "lock-timeout", "", "Maximum time to wait for a database lock while reading the schema (e.g., 30s, 5m, 1h). When set, a read that fails to acquire a lock is automatically retried with exponential backoff")
 
 	PlanCmd.MarkFlagRequired("file")
@@ -113,6 +115,7 @@ func runPlan(cmd *cobra.Command, args []string) error {
 		File:             planFile,
 		ConfigFile:       configFile,
 		LockTimeout:      planLockTimeout,
+		SetRole:          planSetRole,
 	}
 	config.PlanDBConnection, err = util.PlanDBFromFlags(cmd, util.ConnectionConfig{
 		Host:            planDBHost,
@@ -172,6 +175,10 @@ type PlanConfig struct {
 	// database never gets. When set, a read that times out is retried.
 	LockTimeout string
 
+	// SetRole is the role the target sessions switch to, which the plan
+	// database never does. The plan records it for apply.
+	SetRole string
+
 	// ConfigFile is the project configuration file. Empty means pgschema.toml in
 	// the current directory, if present.
 	ConfigFile string
@@ -196,6 +203,9 @@ func (c *PlanConfig) TargetConfig() util.ConnectionConfig {
 	target := c.targetConnection()
 	if c.LockTimeout != "" {
 		target.LockTimeout = c.LockTimeout
+	}
+	if c.SetRole != "" {
+		target.Role = c.SetRole
 	}
 	return target
 }
@@ -487,6 +497,7 @@ func GeneratePlan(config *PlanConfig, provider postgres.DesiredStateProvider) (*
 
 	// Create plan from diffs with fingerprint
 	migrationPlan := plan.NewPlanWithFingerprint(diffs, sourceFingerprint, targetMajorVersion, currentStateIR)
+	migrationPlan.SetRole = config.SetRole
 
 	if err := rejectForeignKeyActions(migrationPlan.DataGuards, currentStateIR, desiredStateIR, config.Schema); err != nil {
 		return nil, err

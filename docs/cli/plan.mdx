@@ -197,6 +197,14 @@ By default, the plan command uses an embedded PostgreSQL instance to validate yo
   Note: This flag only affects human format output to stdout. File output and JSON/SQL formats are never colored.
 </ParamField>
 
+<ParamField path="--set-role" type="string">
+  Role to run as on the target database, as `SET ROLE` does
+
+  `plan` reads the target database as that role, and the plan records it so that [apply](/cli/apply) creates the objects as the same role. The role is not set on the [plan database](/cli/plan-db).
+
+  The login must be a member of the role, and the role must already exist. See [Running as Another Role](/cli/owner#running-as-another-role).
+</ParamField>
+
 <ParamField path="--lock-timeout" type="string">
   Maximum time to wait for a database lock while reading the schema (e.g., '30s', '5m', '1h')
 
