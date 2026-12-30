@@ -1522,8 +1522,15 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 		key := p.GetObjectKey()
 		newPrivsByObjectKey[key] = append(newPrivsByObjectKey[key], p)
 	}
+	// Collect default privileges from the desired state (new IR)
+	// These are used to filter out privileges that are covered by default privileges
+	var newDefaultPrivileges []*ir.DefaultPrivilege
+	for _, dbSchema := range newIR.Schemas {
+		newDefaultPrivileges = append(newDefaultPrivileges, dbSchema.DefaultPrivileges...)
+	}
+
 	implicit := globalObjectPrivileges(oldIR.Database, newIR.Database, oldIR.Schemas[targetSchema])
-	implicit.excludeGrants(oldPrivs, newPrivsByObjectKey, newIR.Database, diff)
+	implicit.excludeGrants(oldPrivs, newPrivsByObjectKey, newIR.Database, newDefaultPrivileges, diff)
 	for _, p := range oldPrivs {
 		key := p.GetObjectKey()
 		oldPrivsByObjectKey[key] = append(oldPrivsByObjectKey[key], p)
@@ -1569,13 +1576,6 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 				matchedNew[fullKey] = true
 			}
 		}
-	}
-
-	// Collect default privileges from the desired state (new IR)
-	// These are used to filter out privileges that are covered by default privileges
-	var newDefaultPrivileges []*ir.DefaultPrivilege
-	for _, dbSchema := range newIR.Schemas {
-		newDefaultPrivileges = append(newDefaultPrivileges, dbSchema.DefaultPrivileges...)
 	}
 
 	// Build "active" default privileges - defaults that will be active when new tables are created.
