@@ -44,28 +44,7 @@ func BuildTableStubSQL(ctx context.Context, db *sql.DB, schema, table, targetSch
 	b.WriteString(qualified)
 	b.WriteString(" (\n")
 
-	for i, col := range cols {
-		b.WriteString("    ")
-		b.WriteString(QuoteIdentifier(col.name))
-		b.WriteString(" ")
-		b.WriteString(col.dataType)
-		if col.notNull {
-			b.WriteString(" NOT NULL")
-		}
-		if i < len(cols)-1 || len(constraints) > 0 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
-	}
-
-	for i, def := range constraints {
-		b.WriteString("    ")
-		b.WriteString(def)
-		if i < len(constraints)-1 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
-	}
+	writeStubDefinitions(&b, cols, constraints)
 
 	b.WriteString(");\n")
 	return b.String(), nil
@@ -111,28 +90,7 @@ func BuildPartitionedTableStubSQL(ctx context.Context, db *sql.DB, schema, table
 	b.WriteString(QuoteIdentifier(stubName))
 	b.WriteString(" (\n")
 
-	for i, col := range cols {
-		b.WriteString("    ")
-		b.WriteString(QuoteIdentifier(col.name))
-		b.WriteString(" ")
-		b.WriteString(col.dataType)
-		if col.notNull {
-			b.WriteString(" NOT NULL")
-		}
-		if i < len(cols)-1 || len(constraints) > 0 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
-	}
-
-	for i, def := range constraints {
-		b.WriteString("    ")
-		b.WriteString(def)
-		if i < len(constraints)-1 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
-	}
+	writeStubDefinitions(&b, cols, constraints)
 
 	b.WriteString(") PARTITION BY ")
 	b.WriteString(partDef)
@@ -253,4 +211,31 @@ func sanitizeComment(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// writeStubDefinitions writes the column and constraint lines of a stub
+// table, between the parentheses of its CREATE TABLE.
+func writeStubDefinitions(b *strings.Builder, cols []stubColumn, constraints []string) {
+	for i, col := range cols {
+		b.WriteString("    ")
+		b.WriteString(QuoteIdentifier(col.name))
+		b.WriteString(" ")
+		b.WriteString(col.dataType)
+		if col.notNull {
+			b.WriteString(" NOT NULL")
+		}
+		if i < len(cols)-1 || len(constraints) > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString("\n")
+	}
+
+	for i, def := range constraints {
+		b.WriteString("    ")
+		b.WriteString(def)
+		if i < len(constraints)-1 {
+			b.WriteString(",")
+		}
+		b.WriteString("\n")
+	}
 }

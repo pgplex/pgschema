@@ -19,14 +19,6 @@ func schemaOwnerSteps(current, desired *ir.Schema) []Diff {
 	if current.Owner == DatabaseOwnerRole && current.DatabaseOwner == desired.Owner {
 		return nil
 	}
-	return []Diff{{
-		Statements: []SQLStatement{{
-			SQL:                 fmt.Sprintf("ALTER SCHEMA %s OWNER TO %s;", ir.QuoteIdentifier(desired.Name), ir.QuoteIdentifier(desired.Owner)),
-			CanRunInTransaction: true,
-		}},
-		Type:      DiffTypeSchemaOwner,
-		Operation: DiffOperationAlter,
-		Path:      Path(desired.Name),
-		Source:    &schemaDiff{Old: current, New: desired},
-	}}
+	statement := fmt.Sprintf("ALTER SCHEMA %s OWNER TO %s;", ir.QuoteIdentifier(desired.Name), ir.QuoteIdentifier(desired.Owner))
+	return []Diff{statementStep(DiffTypeSchemaOwner, DiffOperationAlter, Path(desired.Name), statement, &schemaDiff{Old: current, New: desired})}
 }

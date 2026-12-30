@@ -30,8 +30,8 @@ func executeDataGroup(ctx context.Context, conn *sql.Conn, steps []plan.Step, fi
 
 	if firstRow > 0 {
 		sqlText := strings.Join(stepStatements(steps[:firstRow]), ";\n")
-		if _, err := util.ExecContextWithLogging(ctx, tx, sqlText, "execute schema changes before row checks"); err != nil {
-			return fmt.Errorf("execute schema changes before row checks: %w", err)
+		if err := execLogged(ctx, tx, sqlText, "execute schema changes before row checks"); err != nil {
+			return err
 		}
 	}
 	schema := steps[firstRow].Row.Schema
@@ -43,8 +43,8 @@ func executeDataGroup(ctx context.Context, conn *sql.Conn, steps []plan.Step, fi
 		return err
 	}
 	sqlText := strings.Join(stepStatements(steps[firstRow:]), ";\n")
-	if _, err := util.ExecContextWithLogging(ctx, tx, sqlText, "execute row changes and remaining steps"); err != nil {
-		return fmt.Errorf("execute row changes and remaining steps: %w", err)
+	if err := execLogged(ctx, tx, sqlText, "execute row changes and remaining steps"); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -100,11 +100,11 @@ func lockAndCheckRows(ctx context.Context, tx *sql.Tx, schema string, guards []d
 		locks[i] = "ONLY " + ir.QuoteIdentifier(schema) + "." + ir.QuoteIdentifier(table)
 	}
 	lockSQL := "LOCK TABLE " + strings.Join(locks, ", ") + " IN SHARE ROW EXCLUSIVE MODE"
-	if _, err := util.ExecContextWithLogging(ctx, tx, lockSQL, "lock [data] tables"); err != nil {
-		return nil, fmt.Errorf("lock [data] tables: %w", err)
+	if err := execLogged(ctx, tx, lockSQL, "lock [data] tables"); err != nil {
+		return nil, err
 	}
-	if _, err := util.ExecContextWithLogging(ctx, tx, ir.DataWriteSettings, "set row input and output settings"); err != nil {
-		return nil, fmt.Errorf("set row input and output settings: %w", err)
+	if err := execLogged(ctx, tx, ir.DataWriteSettings, "set row input and output settings"); err != nil {
+		return nil, err
 	}
 
 	states, err := queries.New(tx).GetDataTableState(ctx, queries.GetDataTableStateParams{TableSchema: schema, TableNames: tables})
@@ -139,4 +139,12 @@ func lockAndCheckRows(ctx context.Context, tx *sql.Tx, schema string, guards []d
 		}
 	}
 	return byTable, nil
+}
+
+// execLogged runs sql in the transaction and names what failed in the error.
+func execLogged(ctx context.Context, tx *sql.Tx, sqlText, what string) error {
+	if _, err := util.ExecContextWithLogging(ctx, tx, sqlText, what); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return nil
 }

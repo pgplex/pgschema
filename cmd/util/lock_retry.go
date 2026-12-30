@@ -69,10 +69,7 @@ func (retry LockRetry) Do(ctx context.Context, progress io.Writer, run func() er
 		case <-timer.C:
 		}
 
-		backoff *= 2
-		if backoff > lockRetryMaxBackoff {
-			backoff = lockRetryMaxBackoff
-		}
+		backoff = min(backoff*2, lockRetryMaxBackoff)
 	}
 }
 

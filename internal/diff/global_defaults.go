@@ -36,10 +36,7 @@ func GlobalDefaultSteps(current, desired *ir.GlobalDefaults) []Diff {
 	var steps []Diff
 	for _, key := range keys {
 		tr := changes[key]
-		grantee := "PUBLIC"
-		if key.Grantee != "" {
-			grantee = ir.QuoteIdentifier(key.Grantee)
-		}
+		grantee := formatGrantee(key.Grantee)
 		sql := "ALTER DEFAULT PRIVILEGES FOR ROLE " + ir.QuoteIdentifier(key.Creator) + " "
 		op := DiffOperationAlter
 		switch {
@@ -57,11 +54,8 @@ func GlobalDefaultSteps(current, desired *ir.GlobalDefaults) []Diff {
 				op = DiffOperationCreate
 			}
 		}
-		steps = append(steps, Diff{
-			Type: DiffTypeGlobalDefaultPrivilege, Operation: op,
-			Path:   Path(key.Creator, key.ObjectType, key.GranteeName(), key.Privilege),
-			Source: key, Statements: []SQLStatement{{SQL: sql + ";", CanRunInTransaction: true}},
-		})
+		path := Path(key.Creator, key.ObjectType, key.GranteeName(), key.Privilege)
+		steps = append(steps, statementStep(DiffTypeGlobalDefaultPrivilege, op, path, sql+";", key))
 	}
 	return steps
 }

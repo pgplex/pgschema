@@ -174,18 +174,10 @@ func diffTriggers(oldTable, newTable *ir.Table, diff *tableDiff, recreatedColumn
 	}
 }
 
-// diffTables compares two tables and returns the differences
-// targetSchema is used to normalize type names before comparison
-// targetMajorVersion is the target database's PostgreSQL major version (0 if
-// unknown); it decides whether a generated-column expression change can use
-// SET EXPRESSION AS (PG17+) or must re-create the column (issue #591).
-// oldTables and newTables are the old and new states' tables (keyed by
-// schema.name), which a child's inheritance parent change needs to tell the
-// columns it still gets from a retained parent from the ones it gains or loses
-// with the change (see inherit.go).
-func diffTables(oldTable, newTable *ir.Table, targetSchema string, targetMajorVersion int, oldTables, newTables map[string]*ir.Table) *tableDiff {
-	diff := &tableDiff{
-		Table:               newTable,
+// newTableDiff returns the diff of a table with nothing changed yet.
+func newTableDiff(table *ir.Table) *tableDiff {
+	return &tableDiff{
+		Table:               table,
 		AddedColumns:        []*ir.Column{},
 		DroppedColumns:      []*ir.Column{},
 		ModifiedColumns:     []*ColumnDiff{},
@@ -203,6 +195,19 @@ func diffTables(oldTable, newTable *ir.Table, targetSchema string, targetMajorVe
 		ModifiedPolicies:    []*policyDiff{},
 		RLSChanges:          []*rlsChange{},
 	}
+}
+
+// diffTables compares two tables and returns the differences
+// targetSchema is used to normalize type names before comparison
+// targetMajorVersion is the target database's PostgreSQL major version (0 if
+// unknown); it decides whether a generated-column expression change can use
+// SET EXPRESSION AS (PG17+) or must re-create the column (issue #591).
+// oldTables and newTables are the old and new states' tables (keyed by
+// schema.name), which a child's inheritance parent change needs to tell the
+// columns it still gets from a retained parent from the ones it gains or loses
+// with the change (see inherit.go).
+func diffTables(oldTable, newTable *ir.Table, targetSchema string, targetMajorVersion int, oldTables, newTables map[string]*ir.Table) *tableDiff {
+	diff := newTableDiff(newTable)
 
 	// Build maps for efficient lookup
 	oldColumns := make(map[string]*ir.Column)
@@ -609,25 +614,7 @@ func diffTables(oldTable, newTable *ir.Table, targetSchema string, targetMajorVe
 // diffExternalTable compares two external tables and returns only trigger differences
 // External tables are not managed by pgschema, so we only track triggers on them
 func diffExternalTable(oldTable, newTable *ir.Table) *tableDiff {
-	diff := &tableDiff{
-		Table:               newTable,
-		AddedColumns:        []*ir.Column{},
-		DroppedColumns:      []*ir.Column{},
-		ModifiedColumns:     []*ColumnDiff{},
-		AddedConstraints:    []*ir.Constraint{},
-		DroppedConstraints:  []*ir.Constraint{},
-		ModifiedConstraints: []*ConstraintDiff{},
-		AddedIndexes:        []*ir.Index{},
-		DroppedIndexes:      []*ir.Index{},
-		ModifiedIndexes:     []*IndexDiff{},
-		AddedTriggers:       []*ir.Trigger{},
-		DroppedTriggers:     []*ir.Trigger{},
-		ModifiedTriggers:    []*triggerDiff{},
-		AddedPolicies:       []*ir.RLSPolicy{},
-		DroppedPolicies:     []*ir.RLSPolicy{},
-		ModifiedPolicies:    []*policyDiff{},
-		RLSChanges:          []*rlsChange{},
-	}
+	diff := newTableDiff(newTable)
 
 	// For external tables, only compare triggers (not table structure)
 	diffTriggers(oldTable, newTable, diff, nil)

@@ -170,75 +170,9 @@ func generateProcedureSQL(procedure *ir.Procedure, targetSchema string, qualifyS
 	}
 	writeSetConfig(&stmt, procedure.SetConfig)
 
-	// Add the procedure body
-	if procedure.Definition != "" {
-		// Check if this uses SQL-standard body syntax (PG14+)
-		// pg_get_function_sqlbody returns "BEGIN ATOMIC ... END" for SQL-standard procedure bodies
-		// These should not be wrapped with AS $$ ... $$
-		// Note: The RETURN check is kept for consistency with function handling,
-		// though procedures don't support value-returning RETURN statements
-		trimmedDef := strings.TrimSpace(procedure.Definition)
-		isSQLStandardBody := (len(trimmedDef) >= 7 && strings.EqualFold(trimmedDef[:7], "RETURN ")) ||
-			(len(trimmedDef) >= 12 && strings.EqualFold(trimmedDef[:12], "BEGIN ATOMIC"))
-		if isSQLStandardBody {
-			stmt.WriteString(fmt.Sprintf("\n%s;", trimmedDef))
-		} else {
-			// Traditional AS $$ ... $$ syntax
-			tag := generateProcedureDollarQuoteTag(procedure.Definition)
-			stmt.WriteString(fmt.Sprintf("\nAS %s%s%s;", tag, procedure.Definition, tag))
-		}
-	} else {
-		stmt.WriteString("\nAS $$$$;")
-	}
+	writeRoutineBody(&stmt, procedure.Definition, "procedure")
 
 	return stmt.String()
-}
-
-// generateProcedureDollarQuoteTag creates a safe dollar quote tag that doesn't conflict with the procedure body content.
-// This implements the same algorithm used by pg_dump to avoid conflicts.
-func generateProcedureDollarQuoteTag(body string) string {
-	// Check if the body contains potential conflicts with $$ quoting:
-	// 1. Direct $$ sequences
-	// 2. Parameter references like $1, $2, etc. that could be ambiguous
-	needsTagged := strings.Contains(body, "$$") || containsProcedureParameterReferences(body)
-
-	if !needsTagged {
-		return "$$"
-	}
-
-	// Start with the pg_dump preferred tag
-	candidates := []string{"$_$", "$procedure$", "$body$", "$pgdump$"}
-
-	// Try each candidate tag
-	for _, tag := range candidates {
-		if !strings.Contains(body, tag) {
-			return tag
-		}
-	}
-
-	// If all predefined tags conflict, generate a unique one
-	// Use a simple incrementing number approach like pg_dump does
-	for i := 1; i < 1000; i++ {
-		tag := fmt.Sprintf("$tag%d$", i)
-		if !strings.Contains(body, tag) {
-			return tag
-		}
-	}
-
-	// Fallback - this should rarely happen
-	return "$fallback$"
-}
-
-// containsProcedureParameterReferences checks if the body contains PostgreSQL parameter references ($1, $2, etc.)
-// that could be confused with dollar quoting delimiters
-func containsProcedureParameterReferences(body string) bool {
-	// Simple check for $digit patterns which are PostgreSQL parameter references
-	for i := 0; i < len(body)-1; i++ {
-		if body[i] == '$' && i+1 < len(body) && body[i+1] >= '0' && body[i+1] <= '9' {
-			return true
-		}
-	}
-	return false
 }
 
 func proceduresEqual(old, new *ir.Procedure) bool {

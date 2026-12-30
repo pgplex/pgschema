@@ -28,138 +28,82 @@ var referencesFollowKeywords = map[string]bool{
 // as REFERENCES targets in sql. Unqualified names use defaultSchema.
 // String literals, comments, and dollar-quoted bodies are skipped.
 func ExtractForeignKeyTargets(sql, defaultSchema string) []QualifiedName {
-	seen := make(map[string]bool)
-	var out []QualifiedName
-
-	walkSQLCode(sql, func(code string) {
-		i := 0
-		for i < len(code) {
-			idx := indexKeyword(code, i, "references")
-			if idx < 0 {
-				return
-			}
-			i = idx + len("references")
-			schema, table, next, ok := parseQualifiedName(code, i)
-			if !ok {
-				i = next
-				continue
-			}
-			i = next
-			if referencesFollowKeywords[table] {
-				continue
-			}
-			if schema == "" {
-				schema = defaultSchema
-			}
-			key := schema + "." + table
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, QualifiedName{Schema: schema, Table: table})
-		}
+	return extractNames(sql, defaultSchema, "references", func(code string, i int) (string, string, int, bool) {
+		schema, table, next, ok := parseQualifiedName(code, i)
+		return schema, table, next, ok && !referencesFollowKeywords[table]
 	})
-
-	return out
 }
 
 // ExtractCreateTableNames returns schema-qualified table names from CREATE TABLE
 // statements in sql. Unqualified names use defaultSchema.
 func ExtractCreateTableNames(sql, defaultSchema string) []QualifiedName {
-	seen := make(map[string]bool)
-	var out []QualifiedName
-
-	walkSQLCode(sql, func(code string) {
-		i := 0
-		for i < len(code) {
-			idx := indexKeyword(code, i, "create")
-			if idx < 0 {
-				return
+	return extractNames(sql, defaultSchema, "create", func(code string, i int) (string, string, int, bool) {
+		i = skipSpace(code, i)
+		// Optional TEMP/TEMPORARY/UNLOGGED/GLOBAL/LOCAL modifiers before TABLE
+	modifiers:
+		for {
+			word, next, ok := parseUnquotedIdent(code, i)
+			if !ok {
+				break
 			}
-			i = idx + len("create")
-			i = skipSpace(code, i)
-			// Optional TEMP/TEMPORARY/UNLOGGED/GLOBAL/LOCAL modifiers before TABLE
-			for {
-				word, next, ok := parseUnquotedIdent(code, i)
-				if !ok {
-					break
-				}
-				switch word {
-				case "global", "local", "temp", "temporary", "unlogged":
-					i = next
-					i = skipSpace(code, i)
-				default:
-					goto afterMods
-				}
+			switch word {
+			case "global", "local", "temp", "temporary", "unlogged":
+				i = skipSpace(code, next)
+			default:
+				break modifiers
 			}
-		afterMods:
-			if !hasKeywordAt(code, i, "table") {
-				continue
-			}
-			i += len("table")
-			i = skipSpace(code, i)
-			if hasKeywordAt(code, i, "if") {
-				i += 2
-				i = skipSpace(code, i)
-				if hasKeywordAt(code, i, "not") {
-					i += 3
-					i = skipSpace(code, i)
-					if hasKeywordAt(code, i, "exists") {
-						i += 6
-						i = skipSpace(code, i)
-					}
-				}
-			}
-			if hasKeywordAt(code, i, "only") {
-				i += 4
-				i = skipSpace(code, i)
-			}
-			schema, table, next, ok := parseQualifiedName(code, i)
-			i = next
-			if !ok || table == "" {
-				continue
-			}
-			if schema == "" {
-				schema = defaultSchema
-			}
-			key := schema + "." + table
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, QualifiedName{Schema: schema, Table: table})
 		}
+		if !hasKeywordAt(code, i, "table") {
+			return "", "", i, false
+		}
+		i = skipSpace(code, i+len("table"))
+		if hasKeywordAt(code, i, "if") {
+			i = skipSpace(code, i+len("if"))
+			if hasKeywordAt(code, i, "not") {
+				i = skipSpace(code, i+len("not"))
+				if hasKeywordAt(code, i, "exists") {
+					i = skipSpace(code, i+len("exists"))
+				}
+			}
+		}
+		if hasKeywordAt(code, i, "only") {
+			i = skipSpace(code, i+len("only"))
+		}
+		return parseQualifiedName(code, i)
 	})
-
-	return out
 }
 
 // ExtractPartitionOfTargets returns schema-qualified table names that appear
 // as PARTITION OF targets in sql. Unqualified names use defaultSchema.
 // String literals, comments, and dollar-quoted bodies are skipped.
 func ExtractPartitionOfTargets(sql, defaultSchema string) []QualifiedName {
+	return extractNames(sql, defaultSchema, "partition", func(code string, i int) (string, string, int, bool) {
+		i = skipSpace(code, i)
+		if !hasKeywordAt(code, i, "of") {
+			return "", "", i, false
+		}
+		return parseQualifiedName(code, i+len("of"))
+	})
+}
+
+// extractNames returns the distinct tables that follow keyword in the code of
+// sql, in order of first appearance. target reads the name that starts at i,
+// just past the keyword, and returns where to look for the next keyword.
+// Unqualified names use defaultSchema.
+func extractNames(sql, defaultSchema, keyword string, target func(code string, i int) (schema, table string, next int, ok bool)) []QualifiedName {
 	seen := make(map[string]bool)
 	var out []QualifiedName
-
 	walkSQLCode(sql, func(code string) {
-		i := 0
-		for i < len(code) {
-			idx := indexKeyword(code, i, "partition")
+		for i := 0; i < len(code); {
+			idx := indexKeyword(code, i, keyword)
 			if idx < 0 {
 				return
 			}
-			i = idx + len("partition")
-			i = skipSpace(code, i)
-			if !hasKeywordAt(code, i, "of") {
-				continue
-			}
-			i += len("of")
-			schema, table, next, ok := parseQualifiedName(code, i)
-			if !ok {
-				i = next
-				continue
-			}
+			schema, table, next, ok := target(code, idx+len(keyword))
 			i = next
+			if !ok {
+				continue
+			}
 			if schema == "" {
 				schema = defaultSchema
 			}
@@ -171,23 +115,49 @@ func ExtractPartitionOfTargets(sql, defaultSchema string) []QualifiedName {
 			out = append(out, QualifiedName{Schema: schema, Table: table})
 		}
 	})
-
 	return out
 }
 
+// walkSQLCode calls fn with each stretch of sql that is code: outside
+// dollar-quoted bodies, string literals and comments.
 func walkSQLCode(sql string, fn func(code string)) {
+	walkCodeSpans(sql, func(start, end int) { fn(sql[start:end]) })
+}
+
+// walkCodeSpans reports the [start, end) byte ranges of sql that are code.
+func walkCodeSpans(sql string, fn func(start, end int)) {
+	offset := 0
 	for _, seg := range splitDollarQuotedSegments(sql) {
-		if seg.quoted {
-			continue
+		if !seg.quoted {
+			base := offset
+			walkSQLCodeSpans(seg.text, func(start, end int) { fn(base+start, base+end) })
 		}
-		walkSQLCodePreservingStringsAndComments(seg.text, fn)
+		offset += len(seg.text)
 	}
 }
 
-func walkSQLCodePreservingStringsAndComments(text string, fn func(code string)) {
-	walkSQLCodeSpans(text, func(start, end int) {
-		fn(text[start:end])
+// mapSQLCode applies fn to the code of sql and leaves dollar-quoted bodies,
+// string literals and comments as they are.
+//
+// A quote inside a string is written as two quotes. In an escape string (E'...'
+// or e'...') a backslash also escapes the character after it, so a backslash
+// and a quote do not end the string. In an ordinary string a backslash is an
+// ordinary character, as it is with standard_conforming_strings on.
+//
+// A double-quoted identifier is code and is passed to fn. A quote or a comment
+// marker inside it ("driver's license", "a--b") does not start a string or a
+// comment.
+func mapSQLCode(sql string, fn func(code string) string) string {
+	var result strings.Builder
+	result.Grow(len(sql))
+	last := 0
+	walkCodeSpans(sql, func(start, end int) {
+		result.WriteString(sql[last:start])
+		result.WriteString(fn(sql[start:end]))
+		last = end
 	})
+	result.WriteString(sql[last:])
+	return result.String()
 }
 
 // walkSQLCodeSpans reports the [start, end) byte ranges of text that are code,

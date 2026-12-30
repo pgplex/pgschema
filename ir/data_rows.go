@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -10,6 +11,46 @@ import (
 // MaxDataRows is the most rows a table listed under [data] may have. The rows
 // are held in memory and compared one by one, which suits config tables only.
 const MaxDataRows = 10000
+
+// DataTables returns the tables of the schema that are listed under [data],
+// in name order. One with no row is among them: Table.DataManaged says that
+// a table is listed, whatever it holds.
+func (s *Schema) DataTables() []*Table {
+	if s == nil {
+		return nil
+	}
+	var tables []*Table
+	for _, name := range slices.Sorted(maps.Keys(s.Tables)) {
+		if table := s.Tables[name]; table.DataManaged && !table.IsExternal {
+			tables = append(tables, table)
+		}
+	}
+	return tables
+}
+
+// ConstraintColumnNames returns the names of the columns of a constraint, in
+// the order given.
+func ConstraintColumnNames(columns []*ConstraintColumn) []string {
+	names := make([]string, len(columns))
+	for i, column := range columns {
+		names[i] = column.Name
+	}
+	return names
+}
+
+// InheritanceChildNames returns the tables that inherit from the table, each
+// in double quotes and with its schema when that is another one, sorted.
+func (t *Table) InheritanceChildNames() []string {
+	children := make([]string, len(t.AllInheritanceChildren))
+	for i, child := range t.AllInheritanceChildren {
+		children[i] = fmt.Sprintf("%q", child.Name)
+		if child.Schema != t.Schema {
+			children[i] = fmt.Sprintf("%q.%q", child.Schema, child.Name)
+		}
+	}
+	slices.Sort(children)
+	return children
+}
 
 // Row is one row of a table listed under [data]. Values has one entry per
 // column of Table.DataColumns, in that order, holding the text PostgreSQL
@@ -50,11 +91,7 @@ func (t *Table) PrimaryKeyColumns() []string {
 		}
 		columns := slices.Clone(constraint.Columns)
 		sort.SliceStable(columns, func(a, b int) bool { return columns[a].Position < columns[b].Position })
-		names := make([]string, len(columns))
-		for i, column := range columns {
-			names[i] = column.Name
-		}
-		return names
+		return ConstraintColumnNames(columns)
 	}
 	return nil
 }

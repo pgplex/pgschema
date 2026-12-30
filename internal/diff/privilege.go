@@ -62,10 +62,7 @@ func generateModifyPrivilegesSQL(diffs []*privilegeDiff, targetSchema string, co
 
 // generateGrantPrivilegeSQL generates a GRANT statement
 func generateGrantPrivilegeSQL(p *ir.Privilege) string {
-	// Sort privileges for deterministic output
-	sortedPrivs := make([]string, len(p.Privileges))
-	copy(sortedPrivs, p.Privileges)
-	sort.Strings(sortedPrivs)
+	sortedPrivs := sortedPrivileges(p.Privileges)
 
 	privStr := strings.Join(sortedPrivs, ", ")
 	grantee := formatGrantee(p.Grantee)
@@ -82,10 +79,7 @@ func generateGrantPrivilegeSQL(p *ir.Privilege) string {
 
 // generateRevokePrivilegeSQL generates a REVOKE statement
 func generateRevokePrivilegeSQL(p *ir.Privilege) string {
-	// Sort privileges for deterministic output
-	sortedPrivs := make([]string, len(p.Privileges))
-	copy(sortedPrivs, p.Privileges)
-	sort.Strings(sortedPrivs)
+	sortedPrivs := sortedPrivileges(p.Privileges)
 
 	privStr := strings.Join(sortedPrivs, ", ")
 	grantee := formatGrantee(p.Grantee)
@@ -98,43 +92,19 @@ func generateRevokePrivilegeSQL(p *ir.Privilege) string {
 func (d *privilegeDiff) generateAlterPrivilegeStatements() []string {
 	var statements []string
 
-	// Find privileges to revoke (in old but not in new)
-	oldPrivSet := make(map[string]bool)
-	for _, p := range d.Old.Privileges {
-		oldPrivSet[p] = true
-	}
-	newPrivSet := make(map[string]bool)
-	for _, p := range d.New.Privileges {
-		newPrivSet[p] = true
-	}
-
-	var toRevoke []string
-	for p := range oldPrivSet {
-		if !newPrivSet[p] {
-			toRevoke = append(toRevoke, p)
-		}
-	}
-
-	var toGrant []string
-	for p := range newPrivSet {
-		if !oldPrivSet[p] {
-			toGrant = append(toGrant, p)
-		}
-	}
+	toRevoke, toGrant, unchanged := privilegeChanges(d.Old.Privileges, d.New.Privileges)
 
 	grantee := formatGrantee(d.New.Grantee)
 	objectRef := formatObjectReference(d.New.ObjectType, d.New.ObjectName)
 
 	// Generate REVOKE for removed privileges
 	if len(toRevoke) > 0 {
-		sort.Strings(toRevoke)
 		statements = append(statements, fmt.Sprintf("REVOKE %s ON %s FROM %s;",
 			strings.Join(toRevoke, ", "), objectRef, grantee))
 	}
 
 	// Generate GRANT for added privileges
 	if len(toGrant) > 0 {
-		sort.Strings(toGrant)
 		sql := fmt.Sprintf("GRANT %s ON %s TO %s", strings.Join(toGrant, ", "), objectRef, grantee)
 		if d.New.WithGrantOption {
 			sql += " WITH GRANT OPTION"
@@ -144,16 +114,7 @@ func (d *privilegeDiff) generateAlterPrivilegeStatements() []string {
 
 	// Handle WITH GRANT OPTION changes for unchanged privileges
 	if d.Old.WithGrantOption != d.New.WithGrantOption {
-		// Find unchanged privileges (in both old and new)
-		var unchanged []string
-		for p := range oldPrivSet {
-			if newPrivSet[p] {
-				unchanged = append(unchanged, p)
-			}
-		}
-
 		if len(unchanged) > 0 {
-			sort.Strings(unchanged)
 			unchangedStr := strings.Join(unchanged, ", ")
 
 			if d.Old.WithGrantOption && !d.New.WithGrantOption {
@@ -207,9 +168,7 @@ func generateRestoreDefaultPrivilegesSQL(revoked []*ir.RevokedDefaultPrivilege, 
 
 // generateRevokeDefaultPublicSQL generates REVOKE ... FROM PUBLIC statement
 func generateRevokeDefaultPublicSQL(r *ir.RevokedDefaultPrivilege) string {
-	sortedPrivs := make([]string, len(r.Privileges))
-	copy(sortedPrivs, r.Privileges)
-	sort.Strings(sortedPrivs)
+	sortedPrivs := sortedPrivileges(r.Privileges)
 
 	privStr := strings.Join(sortedPrivs, ", ")
 	objectRef := formatObjectReference(r.ObjectType, r.ObjectName)
@@ -219,14 +178,68 @@ func generateRevokeDefaultPublicSQL(r *ir.RevokedDefaultPrivilege) string {
 
 // generateGrantDefaultPublicSQL generates GRANT ... TO PUBLIC statement (restore default)
 func generateGrantDefaultPublicSQL(r *ir.RevokedDefaultPrivilege) string {
-	sortedPrivs := make([]string, len(r.Privileges))
-	copy(sortedPrivs, r.Privileges)
-	sort.Strings(sortedPrivs)
+	sortedPrivs := sortedPrivileges(r.Privileges)
 
 	privStr := strings.Join(sortedPrivs, ", ")
 	objectRef := formatObjectReference(r.ObjectType, r.ObjectName)
 
 	return fmt.Sprintf("GRANT %s ON %s TO PUBLIC;", privStr, objectRef)
+}
+
+// sortedPrivileges returns a sorted copy of privs, for deterministic output.
+func sortedPrivileges(privs []string) []string {
+	sorted := make([]string, len(privs))
+	copy(sorted, privs)
+	sort.Strings(sorted)
+	return sorted
+}
+
+// privilegeChanges compares the privilege lists of an old and a new grant. It
+// returns the privileges to revoke (only in old), to grant (only in new) and
+// the unchanged ones (in both), each sorted.
+func privilegeChanges(old, new []string) (toRevoke, toGrant, unchanged []string) {
+	oldSet := make(map[string]bool, len(old))
+	for _, p := range old {
+		oldSet[p] = true
+	}
+	newSet := make(map[string]bool, len(new))
+	for _, p := range new {
+		newSet[p] = true
+	}
+	for p := range oldSet {
+		if newSet[p] {
+			unchanged = append(unchanged, p)
+		} else {
+			toRevoke = append(toRevoke, p)
+		}
+	}
+	for p := range newSet {
+		if !oldSet[p] {
+			toGrant = append(toGrant, p)
+		}
+	}
+	sort.Strings(toRevoke)
+	sort.Strings(toGrant)
+	sort.Strings(unchanged)
+	return toRevoke, toGrant, unchanged
+}
+
+// sameMembers reports whether two lists have the same length and every entry
+// of b is in a, whatever the order.
+func sameMembers(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]bool, len(a))
+	for _, s := range a {
+		set[s] = true
+	}
+	for _, s := range b {
+		if !set[s] {
+			return false
+		}
+	}
+	return true
 }
 
 // formatGrantee formats the grantee for use in GRANT/REVOKE statements
@@ -273,21 +286,7 @@ func privilegesEqual(old, new *ir.Privilege) bool {
 	}
 
 	// Compare privileges (order-independent)
-	if len(old.Privileges) != len(new.Privileges) {
-		return false
-	}
-
-	oldPrivSet := make(map[string]bool)
-	for _, p := range old.Privileges {
-		oldPrivSet[p] = true
-	}
-	for _, p := range new.Privileges {
-		if !oldPrivSet[p] {
-			return false
-		}
-	}
-
-	return true
+	return sameMembers(old.Privileges, new.Privileges)
 }
 
 // GetObjectName returns a unique identifier for the privilege diff

@@ -212,12 +212,17 @@ func revokeMemberships(current *ir.Cluster, extra map[ir.RoleMembershipPair][]*i
 }
 
 func roleStep(operation DiffOperation, role *ir.Role, statement string) Diff {
+	return statementStep(DiffTypeRole, operation, Path(role.Name), statement, role)
+}
+
+// statementStep returns a step of one statement that can run in a transaction.
+func statementStep(diffType DiffType, operation DiffOperation, path, statement string, source DiffSource) Diff {
 	return Diff{
 		Statements: []SQLStatement{{SQL: statement, CanRunInTransaction: true}},
-		Type:       DiffTypeRole,
+		Type:       diffType,
 		Operation:  operation,
-		Path:       Path(role.Name),
-		Source:     role,
+		Path:       path,
+		Source:     source,
 	}
 }
 

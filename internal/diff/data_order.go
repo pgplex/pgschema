@@ -165,15 +165,8 @@ func (deps rowDependencies) unique(d *tableDataDiff, key uniqueKey) error {
 }
 
 func (deps rowDependencies) foreignKey(child, parent *tableDataDiff, fk *ir.Constraint) {
-	names := func(cols []*ir.ConstraintColumn) []string {
-		names := make([]string, len(cols))
-		for i, col := range cols {
-			names[i] = col.Name
-		}
-		return names
-	}
-	keys := parent.keyChanges(names(fk.ReferencedColumns), false, keyFilter{})
-	refs := child.keyChanges(names(fk.Columns), false, keyFilter{})
+	keys := parent.keyChanges(ir.ConstraintColumnNames(fk.ReferencedColumns), false, keyFilter{})
+	refs := child.keyChanges(ir.ConstraintColumnNames(fk.Columns), false, keyFilter{})
 	// Release a reference before its parent key disappears. RESTRICT
 	// still fires immediately on an initially deferred foreign key.
 	for k, drops := range keys.released {
@@ -309,11 +302,7 @@ func secondaryUniqueKeys(table *ir.Table, pk []string) []uniqueKey {
 		if c.Type != ir.ConstraintTypeUnique || c.InitiallyDeferred {
 			continue
 		}
-		cols := make([]string, len(c.Columns))
-		for i, cc := range c.Columns {
-			cols[i] = cc.Name
-		}
-		add(cols, c.NullsNotDistinct, nil)
+		add(ir.ConstraintColumnNames(c.Columns), c.NullsNotDistinct, nil)
 	}
 	for _, name := range sortedKeys(table.Indexes) {
 		idx := table.Indexes[name]

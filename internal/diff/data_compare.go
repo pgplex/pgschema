@@ -364,13 +364,7 @@ func rowKey(row *ir.Row, pkIdx []int) string {
 // joined with commas; a value containing a comma or a quote is quoted CSV
 // style so distinct keys never render the same.
 func displayKey(key string) string {
-	parts := strings.Split(key, keySeparator)
-	for i, part := range parts {
-		if strings.ContainsAny(part, keyDisplaySeparator+`"`) {
-			parts[i] = `"` + strings.ReplaceAll(part, `"`, `""`) + `"`
-		}
-	}
-	return strings.Join(parts, keyDisplaySeparator)
+	return joinQuoted(keyDisplaySeparator, strings.Split(key, keySeparator)...)
 }
 
 func equalValue(a, b *string) bool {

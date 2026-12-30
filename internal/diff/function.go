@@ -320,31 +320,35 @@ func generateFunctionSQL(function *ir.Function, targetSchema string, qualifySche
 
 	writeSetConfig(&stmt, function.SetConfig)
 
-	// Add the function body
-	if function.Definition != "" {
-		// Check if this uses SQL-standard body syntax (PG14+)
-		// pg_get_function_sqlbody returns:
-		// - "RETURN expression" for simple SQL-standard bodies
-		// - "BEGIN ATOMIC ... END" for multi-statement SQL-standard bodies
-		// These should not be wrapped with AS $$ ... $$
-		trimmedDef := strings.TrimSpace(function.Definition)
-		if hasSQLStandardBody(function.Definition) {
-			stmt.WriteString(fmt.Sprintf("\n%s;", trimmedDef))
-		} else {
-			// Traditional AS $$ ... $$ syntax
-			tag := generateDollarQuoteTag(function.Definition)
-			stmt.WriteString(fmt.Sprintf("\nAS %s%s%s;", tag, function.Definition, tag))
-		}
-	} else {
-		stmt.WriteString("\nAS $$$$;")
-	}
+	writeRoutineBody(&stmt, function.Definition, "function")
 
 	return stmt.String()
 }
 
-// generateDollarQuoteTag creates a safe dollar quote tag that doesn't conflict with the function body content.
-// This implements the same algorithm used by pg_dump to avoid conflicts.
-func generateDollarQuoteTag(body string) string {
+// writeRoutineBody writes the body of a function or procedure. kind is
+// "function" or "procedure".
+func writeRoutineBody(stmt *strings.Builder, definition, kind string) {
+	if definition == "" {
+		stmt.WriteString("\nAS $$$$;")
+		return
+	}
+	// Check if this uses SQL-standard body syntax (PG14+)
+	// pg_get_function_sqlbody returns:
+	// - "RETURN expression" for simple SQL-standard bodies (functions only)
+	// - "BEGIN ATOMIC ... END" for multi-statement SQL-standard bodies
+	// These should not be wrapped with AS $$ ... $$
+	if hasSQLStandardBody(definition) {
+		stmt.WriteString(fmt.Sprintf("\n%s;", strings.TrimSpace(definition)))
+		return
+	}
+	// Traditional AS $$ ... $$ syntax
+	tag := generateDollarQuoteTag(definition, kind)
+	stmt.WriteString(fmt.Sprintf("\nAS %s%s%s;", tag, definition, tag))
+}
+
+// generateDollarQuoteTag creates a safe dollar quote tag that doesn't conflict with the body of a routine.
+// kind is "function" or "procedure". This implements the same algorithm used by pg_dump to avoid conflicts.
+func generateDollarQuoteTag(body, kind string) string {
 	// Check if the body contains potential conflicts with $$ quoting:
 	// 1. Direct $$ sequences
 	// 2. Parameter references like $1, $2, etc. that could be ambiguous
@@ -355,7 +359,7 @@ func generateDollarQuoteTag(body string) string {
 	}
 
 	// Start with the pg_dump preferred tag
-	candidates := []string{"$_$", "$function$", "$body$", "$pgdump$"}
+	candidates := []string{"$_$", "$" + kind + "$", "$body$", "$pgdump$"}
 
 	// Try each candidate tag
 	for _, tag := range candidates {
@@ -425,7 +429,7 @@ func formatFunctionParameter(param *ir.Parameter, includeDefault bool, targetSch
 }
 
 // functionsEqualExceptAttributes compares two functions ignoring the LEAKPROOF, PARALLEL, COST and ROWS attributes
-// Used to determine if ALTER FUNCTION can be used instead of CREATE OR REPLACE
+// and the comment. Used to determine if ALTER FUNCTION can be used instead of CREATE OR REPLACE
 func functionsEqualExceptAttributes(old, new *ir.Function) bool {
 	if old.Schema != new.Schema {
 		return false
@@ -458,57 +462,6 @@ func functionsEqualExceptAttributes(old, new *ir.Function) bool {
 	// That's the whole point - we want to detect when only those attributes changed
 
 	// Compare using normalized Parameters array
-	oldInputParams := filterNonTableParameters(old.Parameters)
-	newInputParams := filterNonTableParameters(new.Parameters)
-	return parametersEqual(oldInputParams, newInputParams)
-}
-
-// functionsEqual compares two functions for equality
-func functionsEqual(old, new *ir.Function) bool {
-	if old.Schema != new.Schema {
-		return false
-	}
-	if old.Name != new.Name {
-		return false
-	}
-	if !routineDefinitionsEqual(old.Definition, new.Definition, old.QualifiedDefinition, new.QualifiedDefinition, old.Schema) {
-		return false
-	}
-	if old.ReturnType != new.ReturnType {
-		return false
-	}
-	if old.Language != new.Language {
-		return false
-	}
-	if old.Volatility != new.Volatility {
-		return false
-	}
-	if old.IsStrict != new.IsStrict {
-		return false
-	}
-	if old.IsSecurityDefiner != new.IsSecurityDefiner {
-		return false
-	}
-	if old.Cost != new.Cost {
-		return false
-	}
-	if old.Rows != new.Rows {
-		return false
-	}
-	if old.IsLeakproof != new.IsLeakproof {
-		return false
-	}
-	if old.Parallel != new.Parallel {
-		return false
-	}
-	if !setConfigEqual(old.SetConfig, new.SetConfig) {
-		return false
-	}
-	if old.Comment != new.Comment {
-		return false
-	}
-
-	// Compare using normalized Parameters array
 	// This ensures type aliases like "character varying" vs "varchar" are treated as equal
 	// For RETURNS TABLE functions, exclude TABLE mode parameters (they're in ReturnType)
 	// Only compare input parameters (IN, INOUT, VARIADIC, OUT)
@@ -517,53 +470,19 @@ func functionsEqual(old, new *ir.Function) bool {
 	return parametersEqual(oldInputParams, newInputParams)
 }
 
+// functionsEqual compares two functions for equality
+func functionsEqual(old, new *ir.Function) bool {
+	return functionsEqualExceptComment(old, new) && old.Comment == new.Comment
+}
+
 // functionsEqualExceptComment compares two functions ignoring comment differences
 // Used to determine if only the comment changed (no body/attribute changes needed)
 func functionsEqualExceptComment(old, new *ir.Function) bool {
-	if old.Schema != new.Schema {
-		return false
-	}
-	if old.Name != new.Name {
-		return false
-	}
-	if !routineDefinitionsEqual(old.Definition, new.Definition, old.QualifiedDefinition, new.QualifiedDefinition, old.Schema) {
-		return false
-	}
-	if old.ReturnType != new.ReturnType {
-		return false
-	}
-	if old.Language != new.Language {
-		return false
-	}
-	if old.Volatility != new.Volatility {
-		return false
-	}
-	if old.IsStrict != new.IsStrict {
-		return false
-	}
-	if old.IsSecurityDefiner != new.IsSecurityDefiner {
-		return false
-	}
-	if old.Cost != new.Cost {
-		return false
-	}
-	if old.Rows != new.Rows {
-		return false
-	}
-	if old.IsLeakproof != new.IsLeakproof {
-		return false
-	}
-	if old.Parallel != new.Parallel {
-		return false
-	}
-	if !setConfigEqual(old.SetConfig, new.SetConfig) {
-		return false
-	}
-	// Note: We intentionally do NOT compare Comment here
-
-	oldInputParams := filterNonTableParameters(old.Parameters)
-	newInputParams := filterNonTableParameters(new.Parameters)
-	return parametersEqual(oldInputParams, newInputParams)
+	return functionsEqualExceptAttributes(old, new) &&
+		old.Cost == new.Cost &&
+		old.Rows == new.Rows &&
+		old.IsLeakproof == new.IsLeakproof &&
+		old.Parallel == new.Parallel
 }
 
 // functionRequiresRecreate checks if a function modification requires DROP+CREATE
