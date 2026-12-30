@@ -19,20 +19,7 @@ func membershipSQL(grant *ir.RoleMembership, options ir.MembershipConfig, pg16 b
 			sql = "REVOKE ADMIN OPTION FOR " + role + " FROM " + member
 		}
 	} else {
-		var clauses []string
-		add := func(keyword string, value *bool) {
-			if value != nil {
-				if *value {
-					clauses = append(clauses, keyword+" TRUE")
-				} else {
-					clauses = append(clauses, keyword+" FALSE")
-				}
-			}
-		}
-		add("ADMIN", options.Admin)
-		add("INHERIT", options.Inherit)
-		add("SET", options.Set)
-		if len(clauses) > 0 {
+		if clauses := options.OptionClauses(); len(clauses) > 0 {
 			sql += " WITH " + strings.Join(clauses, ", ")
 		}
 		if grant.Grantor != "" {

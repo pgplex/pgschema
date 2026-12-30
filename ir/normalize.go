@@ -871,16 +871,7 @@ func StripCastQualifiers(value string, castQualifier *regexp.Regexp, shadowedTyp
 // nextIdentifier returns the bare or quoted identifier at the start of s.
 func nextIdentifier(s string) string {
 	if strings.HasPrefix(s, `"`) {
-		for j := 1; j < len(s); j++ {
-			if s[j] == '"' {
-				if j+1 < len(s) && s[j+1] == '"' {
-					j++
-					continue
-				}
-				return s[:j+1]
-			}
-		}
-		return s
+		return s[:closingQuote(s, 0)]
 	}
 	j := 0
 	for j < len(s) && isIdentChar(s[j]) {
@@ -1779,21 +1770,7 @@ func splitQuotedSegments(expr string) []string {
 		if i > start {
 			segments = append(segments, expr[start:i])
 		}
-		// Find the matching closing quote, skipping doubled quotes.
-		j := i + 1
-		for j < len(expr) {
-			if expr[j] == c {
-				if j+1 < len(expr) && expr[j+1] == c {
-					j += 2
-					continue
-				}
-				break
-			}
-			j++
-		}
-		if j < len(expr) {
-			j++ // include the closing quote
-		}
+		j := closingQuote(expr, i)
 		segments = append(segments, expr[i:j])
 		start = j
 		i = j

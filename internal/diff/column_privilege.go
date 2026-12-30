@@ -79,10 +79,7 @@ func generateModifyColumnPrivilegesSQL(diffs []*columnPrivilegeDiff, targetSchem
 
 // generateGrantColumnPrivilegeSQL generates a GRANT statement for column privileges
 func generateGrantColumnPrivilegeSQL(cp *ir.ColumnPrivilege) string {
-	// Sort privileges for deterministic output
-	sortedPrivs := make([]string, len(cp.Privileges))
-	copy(sortedPrivs, cp.Privileges)
-	sort.Strings(sortedPrivs)
+	sortedPrivs := sortedPrivileges(cp.Privileges)
 
 	privStr := formatColumnPrivilegeList(sortedPrivs, formatColumnList(cp.Columns))
 
@@ -100,10 +97,7 @@ func generateGrantColumnPrivilegeSQL(cp *ir.ColumnPrivilege) string {
 
 // generateRevokeColumnPrivilegeSQL generates a REVOKE statement for column privileges
 func generateRevokeColumnPrivilegeSQL(cp *ir.ColumnPrivilege) string {
-	// Sort privileges for deterministic output
-	sortedPrivs := make([]string, len(cp.Privileges))
-	copy(sortedPrivs, cp.Privileges)
-	sort.Strings(sortedPrivs)
+	sortedPrivs := sortedPrivileges(cp.Privileges)
 
 	privStr := formatColumnPrivilegeList(sortedPrivs, formatColumnList(cp.Columns))
 
@@ -117,29 +111,7 @@ func generateRevokeColumnPrivilegeSQL(cp *ir.ColumnPrivilege) string {
 func (d *columnPrivilegeDiff) generateAlterColumnPrivilegeStatements() []string {
 	var statements []string
 
-	// Find privileges to revoke (in old but not in new)
-	oldPrivSet := make(map[string]bool)
-	for _, p := range d.Old.Privileges {
-		oldPrivSet[p] = true
-	}
-	newPrivSet := make(map[string]bool)
-	for _, p := range d.New.Privileges {
-		newPrivSet[p] = true
-	}
-
-	var toRevoke []string
-	for p := range oldPrivSet {
-		if !newPrivSet[p] {
-			toRevoke = append(toRevoke, p)
-		}
-	}
-
-	var toGrant []string
-	for p := range newPrivSet {
-		if !oldPrivSet[p] {
-			toGrant = append(toGrant, p)
-		}
-	}
+	toRevoke, toGrant, unchanged := privilegeChanges(d.Old.Privileges, d.New.Privileges)
 
 	grantee := formatGrantee(d.New.Grantee)
 	tableName := ir.QuoteIdentifier(d.New.TableName)
@@ -148,14 +120,12 @@ func (d *columnPrivilegeDiff) generateAlterColumnPrivilegeStatements() []string 
 
 	// Generate REVOKE for removed privileges
 	if len(toRevoke) > 0 {
-		sort.Strings(toRevoke)
 		statements = append(statements, fmt.Sprintf("REVOKE %s ON TABLE %s FROM %s;",
 			formatColumnPrivilegeList(toRevoke, colStr), tableName, grantee))
 	}
 
 	// Generate GRANT for added privileges
 	if len(toGrant) > 0 {
-		sort.Strings(toGrant)
 		sql := fmt.Sprintf("GRANT %s ON TABLE %s TO %s",
 			formatColumnPrivilegeList(toGrant, colStr), tableName, grantee)
 		if d.New.WithGrantOption {
@@ -166,16 +136,7 @@ func (d *columnPrivilegeDiff) generateAlterColumnPrivilegeStatements() []string 
 
 	// Handle WITH GRANT OPTION changes for unchanged privileges
 	if d.Old.WithGrantOption != d.New.WithGrantOption {
-		// Find unchanged privileges (in both old and new)
-		var unchanged []string
-		for p := range oldPrivSet {
-			if newPrivSet[p] {
-				unchanged = append(unchanged, p)
-			}
-		}
-
 		if len(unchanged) > 0 {
-			sort.Strings(unchanged)
 			unchangedStr := formatColumnPrivilegeList(unchanged, colStr)
 
 			if d.Old.WithGrantOption && !d.New.WithGrantOption {
@@ -205,35 +166,8 @@ func columnPrivilegesEqual(old, new *ir.ColumnPrivilege) bool {
 		return false
 	}
 
-	// Compare columns (order-independent)
-	if len(old.Columns) != len(new.Columns) {
-		return false
-	}
-	oldColSet := make(map[string]bool)
-	for _, c := range old.Columns {
-		oldColSet[c] = true
-	}
-	for _, c := range new.Columns {
-		if !oldColSet[c] {
-			return false
-		}
-	}
-
-	// Compare privileges (order-independent)
-	if len(old.Privileges) != len(new.Privileges) {
-		return false
-	}
-	oldPrivSet := make(map[string]bool)
-	for _, p := range old.Privileges {
-		oldPrivSet[p] = true
-	}
-	for _, p := range new.Privileges {
-		if !oldPrivSet[p] {
-			return false
-		}
-	}
-
-	return true
+	// Compare columns and privileges (order-independent)
+	return sameMembers(old.Columns, new.Columns) && sameMembers(old.Privileges, new.Privileges)
 }
 
 // GetObjectName returns a unique identifier for the column privilege diff

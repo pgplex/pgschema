@@ -298,16 +298,7 @@ func classifyNoEffect(tokens []sqlToken) (kind NoEffectKind, cut span, partial b
 // into the result are offsets into sql.
 func maskNonCode(sql string) string {
 	out := []byte(blankKeepingNewlines(sql))
-	offset := 0
-	for _, seg := range splitDollarQuotedSegments(sql) {
-		if !seg.quoted {
-			base := offset
-			walkSQLCodeSpans(seg.text, func(start, end int) {
-				copy(out[base+start:base+end], seg.text[start:end])
-			})
-		}
-		offset += len(seg.text)
-	}
+	walkCodeSpans(sql, func(start, end int) { copy(out[start:end], sql[start:end]) })
 	return string(out)
 }
 
@@ -450,10 +441,6 @@ var unmanagedGrantTargets = map[string]bool{
 	"foreign": true, "large": true, "parameter": true,
 }
 
-// sessionRoles are the grantee keywords that resolve to the login running the
-// statement.
-var sessionRoles = map[string]bool{"current_user": true, "current_role": true, "session_user": true}
-
 // GrantsToRole returns the object GRANT statements in sql that name role as a
 // grantee, with whitespace collapsed. role is the login that loads the schema
 // file into the plan database. It owns every object there, and PostgreSQL
@@ -501,7 +488,7 @@ func GrantsToRole(sql, role string) []string {
 			if grantee.depth != 0 || grantee.isKeyword(",") || grantee.isKeyword("group") {
 				continue
 			}
-			if grantee.text == role || !grantee.quoted && sessionRoles[grantee.text] {
+			if grantee.text == role || !grantee.quoted && pseudoRoles[grantee.text] {
 				found = append(found, strings.Join(strings.Fields(masked[span.start+tokens[0].pos:span.end]), " "))
 				break
 			}

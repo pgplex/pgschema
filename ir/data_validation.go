@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -105,15 +104,7 @@ func validateDataTable(dbSchema *Schema, table *Table, cfg *DataConfig) error {
 	}
 
 	if len(table.AllInheritanceChildren) > 0 {
-		children := make([]string, len(table.AllInheritanceChildren))
-		for i, child := range table.AllInheritanceChildren {
-			children[i] = fmt.Sprintf("%q", child.Name)
-			if child.Schema != table.Schema {
-				children[i] = fmt.Sprintf("%q.%q", child.Schema, child.Name)
-			}
-		}
-		sort.Strings(children)
-		return fmt.Errorf("table %q has INHERITS children (%s); [data] tables cannot list a table that other tables inherit from, because reading it returns their rows too", table.Name, strings.Join(children, ", "))
+		return fmt.Errorf("table %q has INHERITS children (%s); [data] tables cannot list a table that other tables inherit from, because reading it returns their rows too", table.Name, strings.Join(table.InheritanceChildNames(), ", "))
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(table.Constraints)) {

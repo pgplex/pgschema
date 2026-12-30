@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 
 	"github.com/pgplex/pgschema/ir"
 )
@@ -53,29 +51,13 @@ func ComputeFingerprint(schemaIR *ir.IR, schemaName string) (*SchemaFingerprint,
 		return nil, fmt.Errorf("failed to compute schema hash: %w", err)
 	}
 
-	if tables := dataTables(targetSchema); len(tables) > 0 {
+	if tables := targetSchema.DataTables(); len(tables) > 0 {
 		hash = hashWithRows(hash, tables)
 	}
 
 	return &SchemaFingerprint{
 		Hash: hash,
 	}, nil
-}
-
-// dataTables returns the tables of the schema that are listed under [data],
-// in name order. One with no row is among them: Table.DataManaged says that
-// a table is listed, whatever it holds.
-func dataTables(schema *ir.Schema) []*ir.Table {
-	if schema == nil {
-		return nil
-	}
-	var tables []*ir.Table
-	for _, name := range slices.Sorted(maps.Keys(schema.Tables)) {
-		if table := schema.Tables[name]; table.DataManaged {
-			tables = append(tables, table)
-		}
-	}
-	return tables
 }
 
 // hashWithRows returns the SHA256 of the schema hash followed by the rows of

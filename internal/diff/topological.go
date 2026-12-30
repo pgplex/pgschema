@@ -81,89 +81,15 @@ func TopologicallySortTables(tables []*ir.Table) []*ir.Table {
 		}
 	}
 
-	// Kahn's algorithm with deterministic cycle breaking
-	var queue []string
-	var result []string
-	processed := make(map[string]bool, len(tableMap))
-
-	// Seed queue with nodes that have no incoming edges
-	for key, degree := range inDegree {
-		if degree == 0 {
-			queue = append(queue, key)
-		}
-	}
-	sort.Strings(queue)
-
-	for len(result) < len(tableMap) {
-		if len(queue) == 0 {
-			// Cycle detected: pick the next unprocessed table using original insertion order
-			//
-			// CYCLE BREAKING STRATEGY:
-			// Setting inDegree[next] = 0 effectively declares "this table has no remaining dependencies"
-			// for the purpose of breaking the cycle. This is safe because:
-			//
-			// 1. The 'processed' map prevents any table from being added to the result twice, even if
-			//    its inDegree becomes zero or negative multiple times (see line 92 check).
-			//
-			// 2. For circular foreign key dependencies (e.g., A↔B), the table creation order doesn't
-			//    matter because pgschema follows PostgreSQL's pattern of creating tables first and
-			//    adding foreign key constraints afterwards via ALTER TABLE statements.
-			//
-			// 3. Using insertion order (alphabetical by schema.name) ensures deterministic output
-			//    when multiple valid orderings exist.
-			//
-			// This approach aligns with PostgreSQL's pg_dump, which breaks dependency cycles by
-			// separating table creation from constraint creation.
-			//
-			// Only the soft (foreign key) edges may be cut: among the
-			// unprocessed tables, the first in insertion order that no longer
-			// waits on a partition or inheritance parent.
-			next := ""
-			for _, key := range insertionOrder {
-				if !processed[key] && hardInDegree[key] <= 0 {
-					next = key
-					break
-				}
-			}
-			if next == "" {
-				next = nextInOrder(insertionOrder, processed)
-			}
-			if next == "" {
-				break
-			}
-			queue = append(queue, next)
-			inDegree[next] = 0
-		}
-
-		current := queue[0]
-		queue = queue[1:]
-		if processed[current] {
-			continue
-		}
-		processed[current] = true
-		result = append(result, current)
-
-		neighbors := append([]string(nil), adjList[current]...)
-		sort.Strings(neighbors)
-
-		for _, neighbor := range neighbors {
-			inDegree[neighbor]--
-			// A pair joined by both an inheritance and a foreign key edge
-			// appears twice among the neighbors; count the hard edge once
-			if hardEdge[current+"->"+neighbor] {
-				hardInDegree[neighbor]--
-				delete(hardEdge, current+"->"+neighbor)
-			}
-			// Add neighbor to queue if all its dependencies are satisfied.
-			// The '!processed[neighbor]' check is critical: it prevents re-adding tables
-			// that have already been processed, even if their inDegree becomes <= 0 again
-			// due to cycle breaking (where we artificially set inDegree to 0).
-			if inDegree[neighbor] <= 0 && !processed[neighbor] {
-				queue = append(queue, neighbor)
-				sort.Strings(queue)
-			}
-		}
-	}
+	// For circular foreign key dependencies (e.g., A↔B), the table creation
+	// order doesn't matter because pgschema follows PostgreSQL's pattern of
+	// creating tables first and adding foreign key constraints afterwards via
+	// ALTER TABLE statements, as pg_dump does. Only those soft (foreign key)
+	// edges may be cut: partition and inheritance parents are hard edges.
+	result := kahnOrder(depGraph{
+		order: insertionOrder, adj: adjList, inDegree: inDegree,
+		hardInDegree: hardInDegree, hardEdge: hardEdge,
+	})
 
 	// Convert result back to table slice
 	sortedTables := make([]*ir.Table, 0, len(result))
@@ -210,55 +136,10 @@ func topologicallySortViews(views []*ir.View) []*ir.View {
 		}
 	}
 
-	// Kahn's algorithm with deterministic cycle breaking
-	var queue []string
-	var result []string
-	processed := make(map[string]bool, len(viewMap))
-
-	for key, degree := range inDegree {
-		if degree == 0 {
-			queue = append(queue, key)
-		}
-	}
-	sort.Strings(queue)
-
-	for len(result) < len(viewMap) {
-		if len(queue) == 0 {
-			// Cycle detected: See detailed explanation in TopologicallySortTables.
-			// Views with circular dependencies are uncommon but possible via recursive CTEs
-			// or mutual references in view definitions. We apply the same cycle-breaking
-			// strategy: pick next in insertion order and set inDegree to 0.
-			next := nextInOrder(insertionOrder, processed)
-			if next == "" {
-				break
-			}
-			queue = append(queue, next)
-			inDegree[next] = 0
-		}
-
-		current := queue[0]
-		queue = queue[1:]
-		if processed[current] {
-			continue
-		}
-		processed[current] = true
-		result = append(result, current)
-
-		neighbors := append([]string(nil), adjList[current]...)
-		sort.Strings(neighbors)
-
-		for _, neighbor := range neighbors {
-			inDegree[neighbor]--
-			// Add neighbor to queue if all its dependencies are satisfied.
-			// The '!processed[neighbor]' check is critical: it prevents re-adding views
-			// that have already been processed, even if their inDegree becomes <= 0 again
-			// due to cycle breaking (where we artificially set inDegree to 0).
-			if inDegree[neighbor] <= 0 && !processed[neighbor] {
-				queue = append(queue, neighbor)
-				sort.Strings(queue)
-			}
-		}
-	}
+	// Views with circular dependencies are uncommon but possible via recursive
+	// CTEs or mutual references in view definitions. Such a cycle is broken in
+	// insertion order.
+	result := kahnOrder(depGraph{order: insertionOrder, adj: adjList, inDegree: inDegree})
 
 	// Convert result back to view slice
 	sortedViews := make([]*ir.View, 0, len(result))
@@ -287,6 +168,97 @@ func nextInOrder(order []string, processed map[string]bool) string {
 	return ""
 }
 
+// depGraph is a dependency graph over string keys, the input of kahnOrder.
+type depGraph struct {
+	// order lists the nodes as they were given. It decides where a cycle is
+	// broken, which keeps the output deterministic when several orders are valid.
+	order []string
+	// adj[a] lists the nodes that come after a. A pair joined by two edges is
+	// listed twice.
+	adj map[string][]string
+	// inDegree has one entry per node: the number of edges into it.
+	inDegree map[string]int
+	// hardInDegree counts, and hardEdge marks as "a->b", the edges a cycle must
+	// not be broken at. Both are nil for a graph without such edges.
+	hardInDegree map[string]int
+	hardEdge     map[string]bool
+	// onCut, if set, is called with the node a cycle is about to be broken at.
+	onCut func(next string, processed map[string]bool)
+}
+
+// kahnOrder returns the nodes of g with every node after the nodes it depends
+// on (Kahn's algorithm). Among the nodes that are ready, the smallest key goes
+// first.
+//
+// A cycle is broken at the first unprocessed node in g.order that does not
+// wait on a hard edge, or at the first unprocessed node if they all do, by
+// setting its inDegree to 0: "this node has no remaining dependencies". The
+// processed map keeps a node from being added twice, even if its inDegree
+// reaches zero or below more than once because of that.
+func kahnOrder(g depGraph) []string {
+	nodes := len(g.inDegree)
+	var queue []string
+	var result []string
+	processed := make(map[string]bool, nodes)
+
+	// Seed queue with nodes that have no incoming edges
+	for key, degree := range g.inDegree {
+		if degree == 0 {
+			queue = append(queue, key)
+		}
+	}
+	sort.Strings(queue)
+
+	for len(result) < nodes {
+		if len(queue) == 0 {
+			next := ""
+			for _, key := range g.order {
+				if !processed[key] && g.hardInDegree[key] <= 0 {
+					next = key
+					break
+				}
+			}
+			if next == "" {
+				next = nextInOrder(g.order, processed)
+			}
+			if next == "" {
+				break
+			}
+			if g.onCut != nil {
+				g.onCut(next, processed)
+			}
+			queue = append(queue, next)
+			g.inDegree[next] = 0
+		}
+
+		current := queue[0]
+		queue = queue[1:]
+		if processed[current] {
+			continue
+		}
+		processed[current] = true
+		result = append(result, current)
+
+		neighbors := append([]string(nil), g.adj[current]...)
+		sort.Strings(neighbors)
+
+		for _, neighbor := range neighbors {
+			g.inDegree[neighbor]--
+			// A pair joined by both a hard and a soft edge appears twice among
+			// the neighbors; count the hard edge once
+			if g.hardEdge[current+"->"+neighbor] {
+				g.hardInDegree[neighbor]--
+				delete(g.hardEdge, current+"->"+neighbor)
+			}
+			if g.inDegree[neighbor] <= 0 && !processed[neighbor] {
+				queue = append(queue, neighbor)
+				sort.Strings(queue)
+			}
+		}
+	}
+	return result
+}
+
 // topologicallySortTypes sorts types across all schemas in dependency order
 // Types that are referenced by composite types will come before the types that reference them
 func topologicallySortTypes(types []*ir.Type) []*ir.Type {
@@ -306,77 +278,16 @@ func topologicallySortTypes(types []*ir.Type) []*ir.Type {
 		}
 	}
 
-	// Kahn's algorithm with deterministic cycle breaking
-	var queue []string
-	var result []string
-	processed := make(map[string]bool, len(typeMap))
-
-	// Seed queue with nodes that have no incoming edges
-	for key, degree := range inDegree {
-		if degree == 0 {
-			queue = append(queue, key)
-		}
-	}
-	sort.Strings(queue)
-
-	for len(result) < len(typeMap) {
-		if len(queue) == 0 {
-			// Cycle detected: pick the next unprocessed type using original insertion order
-			//
-			// CYCLE BREAKING STRATEGY FOR TYPES:
-			// Setting inDegree[next] = 0 effectively declares "this type has no remaining dependencies"
-			// for the purpose of breaking the cycle. This is safe because:
-			//
-			// 1. The 'processed' map prevents any type from being added to the result twice, even if
-			//    its inDegree becomes zero or negative multiple times (see line 344 check).
-			//
-			// 2. For circular type dependencies in PostgreSQL, the dependency cycle can only occur
-			//    through composite types referencing each other. Unlike table foreign keys, type
-			//    dependencies cannot be added after creation - the entire type definition must be
-			//    complete at CREATE TYPE time.
-			//
-			// 3. PostgreSQL itself prohibits creating types with true circular dependencies
-			//    (composite type A containing type B, which contains type A) because it would
-			//    result in infinite size. The only cycles that can occur in practice involve
-			//    array types or indirection (e.g., A contains B[], B contains A[]), which
-			//    PostgreSQL allows because arrays don't expand the size infinitely.
-			//
-			// 4. Using insertion order (alphabetical by schema.name) ensures deterministic output
-			//    when multiple valid orderings exist.
-			//
-			// For types with unavoidable circular references (via arrays), the order doesn't
-			// affect correctness since PostgreSQL's type system handles these internally.
-			next := nextInOrder(insertionOrder, processed)
-			if next == "" {
-				break
-			}
-			queue = append(queue, next)
-			inDegree[next] = 0
-		}
-
-		current := queue[0]
-		queue = queue[1:]
-		if processed[current] {
-			continue
-		}
-		processed[current] = true
-		result = append(result, current)
-
-		neighbors := append([]string(nil), adjList[current]...)
-		sort.Strings(neighbors)
-
-		for _, neighbor := range neighbors {
-			inDegree[neighbor]--
-			// Add neighbor to queue if all its dependencies are satisfied.
-			// The '!processed[neighbor]' check is critical: it prevents re-adding types
-			// that have already been processed, even if their inDegree becomes <= 0 again
-			// due to cycle breaking (where we artificially set inDegree to 0).
-			if inDegree[neighbor] <= 0 && !processed[neighbor] {
-				queue = append(queue, neighbor)
-				sort.Strings(queue)
-			}
-		}
-	}
+	// A cycle is broken in insertion order (alphabetical by schema.name).
+	// Unlike table foreign keys, type dependencies cannot be added after
+	// creation: the entire type definition must be complete at CREATE TYPE
+	// time. PostgreSQL itself prohibits true circular dependencies (composite
+	// type A containing type B, which contains type A) because the type would
+	// have infinite size. The only cycles that occur in practice involve array
+	// types or indirection (A contains B[], B contains A[]), and for those the
+	// order doesn't affect correctness since PostgreSQL's type system handles
+	// them internally.
+	result := kahnOrder(depGraph{order: insertionOrder, adj: adjList, inDegree: inDegree})
 
 	// Convert result back to type slice
 	sortedTypes := make([]*ir.Type, 0, len(result))
@@ -589,66 +500,12 @@ func topologicallySortFunctions(functions []*ir.Function) []*ir.Function {
 		}
 	}
 
-	// Kahn's algorithm with deterministic cycle breaking
-	var queue []string
-	var result []string
-	processed := make(map[string]bool, len(funcMap))
-
-	// Seed queue with nodes that have no incoming edges
-	for key, degree := range inDegree {
-		if degree == 0 {
-			queue = append(queue, key)
-		}
-	}
-	sort.Strings(queue)
-
-	for len(result) < len(funcMap) {
-		if len(queue) == 0 {
-			// Cycle detected: pick the next unprocessed function using original insertion order
-			//
-			// CYCLE BREAKING STRATEGY FOR FUNCTIONS:
-			// Setting inDegree[next] = 0 effectively declares "this function has no remaining dependencies"
-			// for the purpose of breaking the cycle. This is safe because:
-			//
-			// 1. The 'processed' map prevents any function from being added to the result twice, even if
-			//    its inDegree becomes zero or negative multiple times (see processed[current] check below).
-			//
-			// 2. PostgreSQL allows mutually recursive functions through CREATE OR REPLACE FUNCTION.
-			//    When functions A and B call each other, the creation order doesn't matter because
-			//    PostgreSQL validates function bodies at call time, not at creation time (for most languages).
-			//
-			// 3. Using insertion order (alphabetical by schema.name(args)) ensures deterministic output
-			//    when multiple valid orderings exist.
-			//
-			// This approach aligns with how PostgreSQL handles function dependencies - it doesn't
-			// require strict ordering for mutually dependent functions.
-			next := nextInOrder(insertionOrder, processed)
-			if next == "" {
-				break
-			}
-			queue = append(queue, next)
-			inDegree[next] = 0
-		}
-
-		current := queue[0]
-		queue = queue[1:]
-		if processed[current] {
-			continue
-		}
-		processed[current] = true
-		result = append(result, current)
-
-		neighbors := append([]string(nil), adjList[current]...)
-		sort.Strings(neighbors)
-
-		for _, neighbor := range neighbors {
-			inDegree[neighbor]--
-			if inDegree[neighbor] <= 0 && !processed[neighbor] {
-				queue = append(queue, neighbor)
-				sort.Strings(queue)
-			}
-		}
-	}
+	// A cycle is broken in insertion order (alphabetical by schema.name(args)).
+	// PostgreSQL allows mutually recursive functions through CREATE OR REPLACE
+	// FUNCTION: when functions A and B call each other, the creation order
+	// doesn't matter because PostgreSQL validates function bodies at call time,
+	// not at creation time (for most languages).
+	result := kahnOrder(depGraph{order: insertionOrder, adj: adjList, inDegree: inDegree})
 
 	// Convert result back to function slice
 	sortedFunctions := make([]*ir.Function, 0, len(result))
@@ -763,38 +620,12 @@ func topologicallySortModifiedTables(tableDiffs []*tableDiff, tables map[string]
 		}
 	}
 
-	// Kahn's algorithm with deterministic cycle breaking
-	var queue []string
-	var result []string
-	processed := make(map[string]bool, len(tableDiffMap))
-
-	// Seed queue with nodes that have no incoming edges
-	for key, degree := range inDegree {
-		if degree == 0 {
-			queue = append(queue, key)
-		}
-	}
-	sort.Strings(queue)
-
-	for len(result) < len(tableDiffMap) {
-		if len(queue) == 0 {
-			// Cycle detected: pick the next unprocessed table using original
-			// insertion order, among those not waiting on an inheritance parent
-			next := ""
-			for _, key := range insertionOrder {
-				if !processed[key] && hardInDegree[key] <= 0 {
-					next = key
-					break
-				}
-			}
-			if next == "" {
-				next = nextInOrder(insertionOrder, processed)
-			}
-			if next == "" {
-				break
-			}
-			// The foreign keys behind the soft edges still pointing at next
-			// wait for the post-add step
+	result := kahnOrder(depGraph{
+		order: insertionOrder, adj: adjList, inDegree: inDegree,
+		hardInDegree: hardInDegree, hardEdge: hardEdge,
+		// The foreign keys behind the soft edges still pointing at the table
+		// a cycle is broken at wait for the post-add step
+		onCut: func(next string, processed map[string]bool) {
 			for keyB := range tableDiffMap {
 				if !processed[keyB] {
 					for _, fk := range fkEdges[keyB+"->"+next] {
@@ -802,33 +633,8 @@ func topologicallySortModifiedTables(tableDiffs []*tableDiff, tables map[string]
 					}
 				}
 			}
-			queue = append(queue, next)
-			inDegree[next] = 0
-		}
-
-		current := queue[0]
-		queue = queue[1:]
-		if processed[current] {
-			continue
-		}
-		processed[current] = true
-		result = append(result, current)
-
-		neighbors := append([]string(nil), adjList[current]...)
-		sort.Strings(neighbors)
-
-		for _, neighbor := range neighbors {
-			inDegree[neighbor]--
-			if hardEdge[current+"->"+neighbor] {
-				hardInDegree[neighbor]--
-				delete(hardEdge, current+"->"+neighbor)
-			}
-			if inDegree[neighbor] <= 0 && !processed[neighbor] {
-				queue = append(queue, neighbor)
-				sort.Strings(queue)
-			}
-		}
-	}
+		},
+	})
 
 	// Convert result back to tableDiff slice
 	sortedTableDiffs := make([]*tableDiff, 0, len(result))
@@ -936,47 +742,7 @@ func topologicallySortDeferredConstraints(deferred []*deferredConstraint) []*def
 		}
 	}
 
-	// Kahn's algorithm with deterministic cycle breaking
-	var queue []string
-	var result []string
-	processed := make(map[string]bool, len(byGraphKey))
-
-	for graphKey, degree := range inDegree {
-		if degree == 0 {
-			queue = append(queue, graphKey)
-		}
-	}
-	sort.Strings(queue)
-
-	for len(result) < len(byGraphKey) {
-		if len(queue) == 0 {
-			next := nextInOrder(insertionOrder, processed)
-			if next == "" {
-				break
-			}
-			queue = append(queue, next)
-			inDegree[next] = 0
-		}
-
-		current := queue[0]
-		queue = queue[1:]
-		if processed[current] {
-			continue
-		}
-		processed[current] = true
-		result = append(result, current)
-
-		neighbors := append([]string(nil), adjList[current]...)
-		sort.Strings(neighbors)
-
-		for _, neighbor := range neighbors {
-			inDegree[neighbor]--
-			if inDegree[neighbor] <= 0 && !processed[neighbor] {
-				queue = append(queue, neighbor)
-				sort.Strings(queue)
-			}
-		}
-	}
+	result := kahnOrder(depGraph{order: insertionOrder, adj: adjList, inDegree: inDegree})
 
 	sorted := make([]*deferredConstraint, 0, len(result))
 	for _, graphKey := range result {

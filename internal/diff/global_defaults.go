@@ -36,6 +36,9 @@ func GlobalDefaultSteps(current, desired *ir.GlobalDefaults) []Diff {
 	var steps []Diff
 	for _, key := range keys {
 		tr := changes[key]
+		// Only an empty grantee is the PUBLIC pseudo-role here: a role that is
+		// itself named "PUBLIC" stays a quoted identifier, so formatGrantee,
+		// which takes that name as the keyword too, cannot be used.
 		grantee := "PUBLIC"
 		if key.Grantee != "" {
 			grantee = ir.QuoteIdentifier(key.Grantee)
@@ -57,11 +60,8 @@ func GlobalDefaultSteps(current, desired *ir.GlobalDefaults) []Diff {
 				op = DiffOperationCreate
 			}
 		}
-		steps = append(steps, Diff{
-			Type: DiffTypeGlobalDefaultPrivilege, Operation: op,
-			Path:   Path(key.Creator, key.ObjectType, key.GranteeName(), key.Privilege),
-			Source: key, Statements: []SQLStatement{{SQL: sql + ";", CanRunInTransaction: true}},
-		})
+		path := Path(key.Creator, key.ObjectType, key.GranteeName(), key.Privilege)
+		steps = append(steps, statementStep(DiffTypeGlobalDefaultPrivilege, op, path, sql+";", key))
 	}
 	return steps
 }

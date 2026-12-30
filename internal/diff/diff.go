@@ -875,273 +875,59 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	// Columns re-created by this migration, keyed by schema.table (issue #591)
 	recreatedColumnsByTable := collectRecreatedColumns(diff.modifiedTables)
 
-	// Compare functions across all schemas
-	oldFunctions := make(map[string]*ir.Function)
-	newFunctions := make(map[string]*ir.Function)
-
-	// Extract functions from all schemas in oldIR in deterministic order
-	for _, dbSchema := range oldIR.Schemas {
-		funcNames := sortedKeys(dbSchema.Functions)
-		for _, funcName := range funcNames {
-			function := dbSchema.Functions[funcName]
-			// funcName already contains signature as name(arguments) from inspector
-			key := function.Schema + "." + funcName
-			oldFunctions[key] = function
+	// Compare functions across all schemas. The key of a routine already
+	// contains its signature as name(arguments) from the inspector.
+	oldFunctions := schemaObjects(oldIR, func(s *ir.Schema) map[string]*ir.Function { return s.Functions }, func(o *ir.Function) string { return o.Schema })
+	newFunctions := schemaObjects(newIR, func(s *ir.Schema) map[string]*ir.Function { return s.Functions }, func(o *ir.Function) string { return o.Schema })
+	var keptFunctions []oldNew[*ir.Function]
+	diff.addedFunctions, diff.droppedFunctions, keptFunctions = splitByKey(oldFunctions, newFunctions)
+	for _, function := range keptFunctions {
+		if !functionsEqual(function.Old, function.New) {
+			diff.modifiedFunctions = append(diff.modifiedFunctions, &functionDiff{Old: function.Old, New: function.New})
 		}
 	}
 
-	// Extract functions from all schemas in newIR in deterministic order
-	for _, dbSchema := range newIR.Schemas {
-		funcNames := sortedKeys(dbSchema.Functions)
-		for _, funcName := range funcNames {
-			function := dbSchema.Functions[funcName]
-			// funcName already contains signature as name(arguments) from inspector
-			key := function.Schema + "." + funcName
-			newFunctions[key] = function
+	// Compare procedures across all schemas. The key of a routine already
+	// contains its signature as name(arguments) from the inspector.
+	oldProcedures := schemaObjects(oldIR, func(s *ir.Schema) map[string]*ir.Procedure { return s.Procedures }, func(o *ir.Procedure) string { return o.Schema })
+	newProcedures := schemaObjects(newIR, func(s *ir.Schema) map[string]*ir.Procedure { return s.Procedures }, func(o *ir.Procedure) string { return o.Schema })
+	var keptProcedures []oldNew[*ir.Procedure]
+	diff.addedProcedures, diff.droppedProcedures, keptProcedures = splitByKey(oldProcedures, newProcedures)
+	for _, procedure := range keptProcedures {
+		if !proceduresEqual(procedure.Old, procedure.New) {
+			diff.modifiedProcedures = append(diff.modifiedProcedures, &procedureDiff{Old: procedure.Old, New: procedure.New})
 		}
 	}
 
-	// Find added functions in deterministic order
-	functionKeys := sortedKeys(newFunctions)
-	for _, key := range functionKeys {
-		function := newFunctions[key]
-		if _, exists := oldFunctions[key]; !exists {
-			diff.addedFunctions = append(diff.addedFunctions, function)
-		}
-	}
-
-	// Find dropped functions in deterministic order
-	oldFunctionKeys := sortedKeys(oldFunctions)
-	for _, key := range oldFunctionKeys {
-		function := oldFunctions[key]
-		if _, exists := newFunctions[key]; !exists {
-			diff.droppedFunctions = append(diff.droppedFunctions, function)
-		}
-	}
-
-	// Find modified functions in deterministic order
-	for _, key := range functionKeys {
-		newFunction := newFunctions[key]
-		if oldFunction, exists := oldFunctions[key]; exists {
-			if !functionsEqual(oldFunction, newFunction) {
-				diff.modifiedFunctions = append(diff.modifiedFunctions, &functionDiff{
-					Old: oldFunction,
-					New: newFunction,
-				})
-			}
-		}
-	}
-
-	// Compare procedures across all schemas
-	oldProcedures := make(map[string]*ir.Procedure)
-	newProcedures := make(map[string]*ir.Procedure)
-
-	// Extract procedures from all schemas in oldIR in deterministic order
-	for _, dbSchema := range oldIR.Schemas {
-		procNames := sortedKeys(dbSchema.Procedures)
-		for _, procName := range procNames {
-			procedure := dbSchema.Procedures[procName]
-			// procName already contains signature as name(arguments) from inspector
-			key := procedure.Schema + "." + procName
-			oldProcedures[key] = procedure
-		}
-	}
-
-	// Extract procedures from all schemas in newIR in deterministic order
-	for _, dbSchema := range newIR.Schemas {
-		procNames := sortedKeys(dbSchema.Procedures)
-		for _, procName := range procNames {
-			procedure := dbSchema.Procedures[procName]
-			// procName already contains signature as name(arguments) from inspector
-			key := procedure.Schema + "." + procName
-			newProcedures[key] = procedure
-		}
-	}
-
-	// Find added procedures in deterministic order
-	procedureKeys := sortedKeys(newProcedures)
-	for _, key := range procedureKeys {
-		procedure := newProcedures[key]
-		if _, exists := oldProcedures[key]; !exists {
-			diff.addedProcedures = append(diff.addedProcedures, procedure)
-		}
-	}
-
-	// Find dropped procedures in deterministic order
-	oldProcedureKeys := sortedKeys(oldProcedures)
-	for _, key := range oldProcedureKeys {
-		procedure := oldProcedures[key]
-		if _, exists := newProcedures[key]; !exists {
-			diff.droppedProcedures = append(diff.droppedProcedures, procedure)
-		}
-	}
-
-	// Find modified procedures in deterministic order
-	for _, key := range procedureKeys {
-		newProcedure := newProcedures[key]
-		if oldProcedure, exists := oldProcedures[key]; exists {
-			if !proceduresEqual(oldProcedure, newProcedure) {
-				diff.modifiedProcedures = append(diff.modifiedProcedures, &procedureDiff{
-					Old: oldProcedure,
-					New: newProcedure,
-				})
-			}
-		}
-	}
-
-	// Compare aggregates across all schemas
-	oldAggregates := make(map[string]*ir.Aggregate)
-	newAggregates := make(map[string]*ir.Aggregate)
-
-	// Extract aggregates from all schemas in oldIR in deterministic order
-	for _, dbSchema := range oldIR.Schemas {
-		aggNames := sortedKeys(dbSchema.Aggregates)
-		for _, aggName := range aggNames {
-			aggregate := dbSchema.Aggregates[aggName]
-			// aggName already contains signature as name(arguments) from inspector
-			key := aggregate.Schema + "." + aggName
-			oldAggregates[key] = aggregate
-		}
-	}
-
-	// Extract aggregates from all schemas in newIR in deterministic order
-	for _, dbSchema := range newIR.Schemas {
-		aggNames := sortedKeys(dbSchema.Aggregates)
-		for _, aggName := range aggNames {
-			aggregate := dbSchema.Aggregates[aggName]
-			// aggName already contains signature as name(arguments) from inspector
-			key := aggregate.Schema + "." + aggName
-			newAggregates[key] = aggregate
-		}
-	}
-
-	// Find added aggregates in deterministic order
-	aggregateKeys := sortedKeys(newAggregates)
-	for _, key := range aggregateKeys {
-		aggregate := newAggregates[key]
-		if _, exists := oldAggregates[key]; !exists {
-			diff.addedAggregates = append(diff.addedAggregates, aggregate)
-		}
-	}
-
-	// Find dropped aggregates in deterministic order
-	oldAggregateKeys := sortedKeys(oldAggregates)
-	for _, key := range oldAggregateKeys {
-		aggregate := oldAggregates[key]
-		if _, exists := newAggregates[key]; !exists {
-			diff.droppedAggregates = append(diff.droppedAggregates, aggregate)
-		}
-	}
-
-	// Find modified aggregates in deterministic order
-	for _, key := range aggregateKeys {
-		newAggregate := newAggregates[key]
-		if oldAggregate, exists := oldAggregates[key]; exists {
-			if !aggregatesEqual(oldAggregate, newAggregate) {
-				diff.modifiedAggregates = append(diff.modifiedAggregates, &aggregateDiff{
-					Old: oldAggregate,
-					New: newAggregate,
-				})
-			}
+	// Compare aggregates across all schemas. The key of a routine already
+	// contains its signature as name(arguments) from the inspector.
+	oldAggregates := schemaObjects(oldIR, func(s *ir.Schema) map[string]*ir.Aggregate { return s.Aggregates }, func(o *ir.Aggregate) string { return o.Schema })
+	newAggregates := schemaObjects(newIR, func(s *ir.Schema) map[string]*ir.Aggregate { return s.Aggregates }, func(o *ir.Aggregate) string { return o.Schema })
+	var keptAggregates []oldNew[*ir.Aggregate]
+	diff.addedAggregates, diff.droppedAggregates, keptAggregates = splitByKey(oldAggregates, newAggregates)
+	for _, aggregate := range keptAggregates {
+		if !aggregatesEqual(aggregate.Old, aggregate.New) {
+			diff.modifiedAggregates = append(diff.modifiedAggregates, &aggregateDiff{Old: aggregate.Old, New: aggregate.New})
 		}
 	}
 
 	// Compare types across all schemas
-	oldTypes := make(map[string]*ir.Type)
-	newTypes := make(map[string]*ir.Type)
-
-	// Extract types from all schemas in oldIR in deterministic order
-	for _, dbSchema := range oldIR.Schemas {
-		typeNames := sortedKeys(dbSchema.Types)
-		for _, typeName := range typeNames {
-			typeObj := dbSchema.Types[typeName]
-			key := typeObj.Schema + "." + typeName
-			oldTypes[key] = typeObj
-		}
-	}
-
-	// Extract types from all schemas in newIR in deterministic order
-	for _, dbSchema := range newIR.Schemas {
-		typeNames := sortedKeys(dbSchema.Types)
-		for _, typeName := range typeNames {
-			typeObj := dbSchema.Types[typeName]
-			key := typeObj.Schema + "." + typeName
-			newTypes[key] = typeObj
-		}
-	}
-
-	// Find added types in deterministic order
-	typeKeys := sortedKeys(newTypes)
-	for _, key := range typeKeys {
-		typeObj := newTypes[key]
-		if _, exists := oldTypes[key]; !exists {
-			diff.addedTypes = append(diff.addedTypes, typeObj)
-		}
-	}
-
-	// Find dropped types in deterministic order
-	oldTypeKeys := sortedKeys(oldTypes)
-	for _, key := range oldTypeKeys {
-		typeObj := oldTypes[key]
-		if _, exists := newTypes[key]; !exists {
-			diff.droppedTypes = append(diff.droppedTypes, typeObj)
-		}
-	}
-
-	// Find modified types in deterministic order
-	for _, key := range typeKeys {
-		newType := newTypes[key]
-		if oldType, exists := oldTypes[key]; exists {
-			if !typesEqual(oldType, newType) {
-				diff.modifiedTypes = append(diff.modifiedTypes, &typeDiff{
-					Old: oldType,
-					New: newType,
-				})
-			}
+	oldTypes := schemaObjects(oldIR, func(s *ir.Schema) map[string]*ir.Type { return s.Types }, func(o *ir.Type) string { return o.Schema })
+	newTypes := schemaObjects(newIR, func(s *ir.Schema) map[string]*ir.Type { return s.Types }, func(o *ir.Type) string { return o.Schema })
+	var keptTypes []oldNew[*ir.Type]
+	diff.addedTypes, diff.droppedTypes, keptTypes = splitByKey(oldTypes, newTypes)
+	for _, typeObj := range keptTypes {
+		if !typesEqual(typeObj.Old, typeObj.New) {
+			diff.modifiedTypes = append(diff.modifiedTypes, &typeDiff{Old: typeObj.Old, New: typeObj.New})
 		}
 	}
 
 	// Compare views across all schemas
-	oldViews := make(map[string]*ir.View)
-	newViews := make(map[string]*ir.View)
-
-	// Extract views from all schemas in oldIR in deterministic order
-	for _, dbSchema := range oldIR.Schemas {
-		viewNames := sortedKeys(dbSchema.Views)
-		for _, viewName := range viewNames {
-			view := dbSchema.Views[viewName]
-			key := view.Schema + "." + viewName
-			oldViews[key] = view
-		}
-	}
-
-	// Extract views from all schemas in newIR in deterministic order
-	for _, dbSchema := range newIR.Schemas {
-		viewNames := sortedKeys(dbSchema.Views)
-		for _, viewName := range viewNames {
-			view := dbSchema.Views[viewName]
-			key := view.Schema + "." + viewName
-			newViews[key] = view
-		}
-	}
-
-	// Find added views in deterministic order
+	oldViews := schemaObjects(oldIR, func(s *ir.Schema) map[string]*ir.View { return s.Views }, func(o *ir.View) string { return o.Schema })
+	newViews := schemaObjects(newIR, func(s *ir.Schema) map[string]*ir.View { return s.Views }, func(o *ir.View) string { return o.Schema })
+	diff.addedViews, diff.droppedViews, _ = splitByKey(oldViews, newViews)
 	viewKeys := sortedKeys(newViews)
-	for _, key := range viewKeys {
-		view := newViews[key]
-		if _, exists := oldViews[key]; !exists {
-			diff.addedViews = append(diff.addedViews, view)
-		}
-	}
-
-	// Find dropped views in deterministic order
 	oldViewKeys := sortedKeys(oldViews)
-	for _, key := range oldViewKeys {
-		view := oldViews[key]
-		if _, exists := newViews[key]; !exists {
-			diff.droppedViews = append(diff.droppedViews, view)
-		}
-	}
 
 	// Find modified views in deterministic order
 	recreatedFunctionLookup := buildRoutineLookup(recreatedFunctions(diff.modifiedFunctions), nil)
@@ -1463,28 +1249,8 @@ func generateMigration(oldIR, newIR *ir.IR, targetSchema string, qualifySchema b
 	}
 
 	// Compare sequences across all schemas
-	oldSequences := make(map[string]*ir.Sequence)
-	newSequences := make(map[string]*ir.Sequence)
-
-	// Extract sequences from all schemas in oldIR in deterministic order
-	for _, dbSchema := range oldIR.Schemas {
-		seqNames := sortedKeys(dbSchema.Sequences)
-		for _, seqName := range seqNames {
-			seq := dbSchema.Sequences[seqName]
-			key := seq.Schema + "." + seqName
-			oldSequences[key] = seq
-		}
-	}
-
-	// Extract sequences from all schemas in newIR in deterministic order
-	for _, dbSchema := range newIR.Schemas {
-		seqNames := sortedKeys(dbSchema.Sequences)
-		for _, seqName := range seqNames {
-			seq := dbSchema.Sequences[seqName]
-			key := seq.Schema + "." + seqName
-			newSequences[key] = seq
-		}
-	}
+	oldSequences := schemaObjects(oldIR, func(s *ir.Schema) map[string]*ir.Sequence { return s.Sequences }, func(o *ir.Sequence) string { return o.Schema })
+	newSequences := schemaObjects(newIR, func(s *ir.Schema) map[string]*ir.Sequence { return s.Sequences }, func(o *ir.Sequence) string { return o.Schema })
 
 	// Find added sequences in deterministic order
 	seqKeys := sortedKeys(newSequences)
@@ -4056,6 +3822,43 @@ func sortTableObjects(tables []*tableDiff) {
 			return tableDiff.ModifiedColumns[i].New.Position < tableDiff.ModifiedColumns[j].New.Position
 		})
 	}
+}
+
+// schemaObjects gathers one kind of object from every schema of root. The key
+// is the object's schema and its key in that schema's map.
+func schemaObjects[T any](root *ir.IR, objects func(*ir.Schema) map[string]T, schemaOf func(T) string) map[string]T {
+	all := make(map[string]T)
+	for _, dbSchema := range root.Schemas {
+		for name, object := range objects(dbSchema) {
+			all[schemaOf(object)+"."+name] = object
+		}
+	}
+	return all
+}
+
+// oldNew is an object that is in both the old and the new state.
+type oldNew[T any] struct {
+	Old, New T
+}
+
+// splitByKey compares the objects of the old and the new state. It returns
+// those only in new (added), those only in old (dropped) and those in both
+// (kept), each in key order.
+func splitByKey[T any](old, new map[string]T) (added, dropped []T, kept []oldNew[T]) {
+	added, dropped = []T{}, []T{}
+	for _, key := range sortedKeys(new) {
+		if oldObject, exists := old[key]; exists {
+			kept = append(kept, oldNew[T]{Old: oldObject, New: new[key]})
+		} else {
+			added = append(added, new[key])
+		}
+	}
+	for _, key := range sortedKeys(old) {
+		if _, exists := new[key]; !exists {
+			dropped = append(dropped, old[key])
+		}
+	}
+	return added, dropped, kept
 }
 
 // sortedKeys returns sorted keys from a map[string]T

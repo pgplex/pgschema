@@ -52,6 +52,27 @@ type MembershipConfig struct {
 	Set     *bool  `toml:"set,omitempty"`
 }
 
+// OptionClauses returns the options that are set as the clauses of GRANT ...
+// WITH, such as "ADMIN TRUE" and "SET FALSE", in the order PostgreSQL lists
+// them.
+func (m MembershipConfig) OptionClauses() []string {
+	var clauses []string
+	add := func(keyword string, value *bool) {
+		if value == nil {
+			return
+		}
+		if *value {
+			clauses = append(clauses, keyword+" TRUE")
+		} else {
+			clauses = append(clauses, keyword+" FALSE")
+		}
+	}
+	add("ADMIN", m.Admin)
+	add("INHERIT", m.Inherit)
+	add("SET", m.Set)
+	return clauses
+}
+
 // UnmarshalTOML accepts a role name or an inline table in the same list.
 // The TOML decoder marks all keys consumed by this method as decoded, so
 // we must reject unknown keys here as well.
@@ -130,22 +151,9 @@ func (cluster *ClusterConfig) Creates(name string) bool {
 // Memberships returns the declared memberships, from members and member_of,
 // each pair once, sorted by role and then member.
 func (cluster *ClusterConfig) Memberships() []RoleMembershipPair {
-	if cluster == nil {
-		return nil
-	}
-	var pairs []RoleMembershipPair
-	for name, role := range cluster.Roles {
-		for _, member := range role.Members {
-			pairs = append(pairs, RoleMembershipPair{Role: name, Member: member.Role})
-		}
-		for _, parent := range role.MemberOf {
-			pairs = append(pairs, RoleMembershipPair{Role: parent.Role, Member: name})
-		}
-	}
-	slices.SortFunc(pairs, func(a, b RoleMembershipPair) int {
+	return slices.SortedFunc(maps.Keys(cluster.MembershipOptions()), func(a, b RoleMembershipPair) int {
 		return cmp.Or(strings.Compare(a.Role, b.Role), strings.Compare(a.Member, b.Member))
 	})
-	return slices.Compact(pairs)
 }
 
 // MembershipOptions returns the entry each membership was written as.

@@ -34,11 +34,7 @@ func warnMissingParentRows(w io.Writer, schemaIR *ir.IR, schemaName string) {
 	if !ok {
 		return
 	}
-	for _, name := range slices.Sorted(maps.Keys(dbSchema.Tables)) {
-		table := dbSchema.Tables[name]
-		if !table.DataManaged || table.IsExternal {
-			continue
-		}
+	for _, table := range dbSchema.DataTables() {
 		for _, constraintName := range slices.Sorted(maps.Keys(table.Constraints)) {
 			key := table.Constraints[constraintName]
 			if key.Type != ir.ConstraintTypeForeignKey || key.ReferencedSchema != schemaName {
@@ -50,7 +46,7 @@ func warnMissingParentRows(w io.Writer, schemaIR *ir.IR, schemaName string) {
 			}
 			fmt.Fprintf(w, "Warning: rows of table %q reference table %q (foreign key %q), whose rows are not in the dump, so plan cannot load it\n"+
 				"  Add %q to [data] tables in pgschema.toml, or leave a nullable referencing column out with ignore_columns\n",
-				name, key.ReferencedTable, constraintName, key.ReferencedTable)
+				table.Name, key.ReferencedTable, constraintName, key.ReferencedTable)
 		}
 	}
 }

@@ -16,14 +16,8 @@ func (f *DumpFormatter) DataSteps(db *ir.IR) []diff.Diff {
 	if !ok {
 		return nil
 	}
-	var tables []*ir.Table
-	for _, table := range schema.Tables {
-		if table.DataManaged && !table.IsExternal {
-			tables = append(tables, table)
-		}
-	}
 	var steps []diff.Diff
-	for _, table := range diff.TopologicallySortTables(tables) {
+	for _, table := range diff.TopologicallySortTables(schema.DataTables()) {
 		if len(table.Rows) == 0 {
 			continue
 		}

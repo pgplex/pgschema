@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -115,78 +116,13 @@ func stripSchemaQualifications(sql string, schemaName string) string {
 	// unstripped body references (Issue #399), callers should disable function
 	// body validation with SET check_function_bodies = off before executing
 	// the resulting SQL.
-	segments := splitDollarQuotedSegments(sql)
-	var result strings.Builder
-	result.Grow(len(sql))
-	for _, seg := range segments {
-		if seg.quoted {
-			// Preserve dollar-quoted content as-is
-			result.WriteString(seg.text)
-		} else {
-			// Further split on single-quoted string literals to avoid stripping
-			// schema prefixes from inside string constants (Issue #371).
-			// e.g., has_scope('s.manage') must NOT become has_scope('manage')
-			result.WriteString(stripSchemaQualificationsPreservingStrings(seg.text, schemaName))
-		}
-	}
-	return result.String()
-}
-
-// stripSchemaQualificationsPreservingStrings splits text on single-quoted string
-// literals and SQL comments, applies schema stripping only to non-string,
-// non-comment parts, and reassembles.
-func stripSchemaQualificationsPreservingStrings(text string, schemaName string) string {
-	return mapCodePreservingStrings(text, func(code string) string {
+	//
+	// String literals and comments are left alone too, so that a schema prefix
+	// inside a string constant is not stripped (Issue #371):
+	// has_scope('s.manage') must NOT become has_scope('manage').
+	return mapSQLCode(sql, func(code string) string {
 		return stripSchemaQualificationsFromText(code, schemaName)
 	})
-}
-
-// mapCodePreservingStrings applies fn to the parts of text outside single-quoted
-// string literals and SQL comments, and reassembles the result.
-//
-// A quote inside a string is written as two quotes. In an escape string (E'...'
-// or e'...') a backslash also escapes the character after it, so a backslash
-// and a quote do not end the string. In an ordinary string a backslash is an
-// ordinary character, as it is with standard_conforming_strings on.
-//
-// A double-quoted identifier is code and is passed to fn. A quote or a comment
-// marker inside it ("driver's license", "a--b") does not start a string or a
-// comment.
-func mapCodePreservingStrings(text string, fn func(string) string) string {
-	var result strings.Builder
-	result.Grow(len(text))
-
-	// flushCode writes text[segStart:end] through schema stripping and advances segStart.
-	i := 0
-	segStart := 0
-
-	flushCode := func(end int) {
-		if end > segStart {
-			result.WriteString(fn(text[segStart:end]))
-		}
-		segStart = end
-	}
-	flushLiteral := func(end int) {
-		result.WriteString(text[segStart:end])
-		segStart = end
-	}
-
-	for i < len(text) {
-		if text[i] == '"' {
-			i = skipQuotedIdentifier(text, i)
-			continue
-		}
-		if end := skipStringOrComment(text, i); end > i {
-			flushCode(i)
-			i = end
-			flushLiteral(i)
-			continue
-		}
-		i++
-	}
-	// Remaining text is code
-	flushCode(i)
-	return result.String()
 }
 
 // skipStringOrComment returns the index just past the single-quoted string
@@ -344,21 +280,12 @@ func qualifyShadowedReferences(sqlText, schemaName, tempSchema string, catalogNa
 	}
 	quoted := `"` + tempSchema + `".$1`
 	unquoted := `${1}"` + tempSchema + `".$2`
-	var result strings.Builder
-	result.Grow(len(sqlText))
-	for _, seg := range splitDollarQuotedSegments(sqlText) {
-		if seg.quoted {
-			result.WriteString(seg.text)
-			continue
-		}
-		result.WriteString(mapCodePreservingStrings(seg.text, func(code string) string {
-			code = rewrite(sr.re1, code, 1, quoted)
-			code = rewrite(sr.re2, code, 1, quoted)
-			code = rewrite(sr.re3, code, 2, unquoted)
-			return rewrite(sr.re4, code, 2, unquoted)
-		}))
-	}
-	return result.String()
+	return mapSQLCode(sqlText, func(code string) string {
+		code = rewrite(sr.re1, code, 1, quoted)
+		code = rewrite(sr.re2, code, 1, quoted)
+		code = rewrite(sr.re3, code, 2, unquoted)
+		return rewrite(sr.re4, code, 2, unquoted)
+	})
 }
 
 // queryCatalogNames returns the names of the pg_catalog types and functions.
@@ -459,7 +386,7 @@ func dollarQuoteTag(text string) string {
 // findDollarQuoteOpeningTag returns the [start, end) byte range of the first
 // dollar-quote tag in text that is outside string literals, double-quoted
 // identifiers and comments, or -1, -1 when there is none. Strings, quoted
-// identifiers and comments follow the rules of mapCodePreservingStrings.
+// identifiers and comments follow the rules of mapSQLCode.
 //
 // A $ that continues an unquoted identifier starts no tag. In PostgreSQL's
 // lexer (ident_start and ident_cont in scan.l) an identifier starts with a
@@ -1007,10 +934,8 @@ func hintOnSQLState(err error, hint string, codes ...string) error {
 	if !errors.As(err, &pgErr) {
 		return err
 	}
-	for _, code := range codes {
-		if pgErr.Code == code {
-			return fmt.Errorf("%w\nHint: %s", err, hint)
-		}
+	if slices.Contains(codes, pgErr.Code) {
+		return fmt.Errorf("%w\nHint: %s", err, hint)
 	}
 	return err
 }

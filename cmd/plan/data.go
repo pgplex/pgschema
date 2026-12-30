@@ -85,12 +85,11 @@ func warnListedTablesWithoutRows(w io.Writer, desired *ir.IR, schema string) {
 	if !ok {
 		return
 	}
-	for _, name := range slices.Sorted(maps.Keys(desiredSchema.Tables)) {
-		table := desiredSchema.Tables[name]
-		if table.IsExternal || !table.DataManaged || len(table.Rows) > 0 {
+	for _, table := range desiredSchema.DataTables() {
+		if len(table.Rows) > 0 {
 			continue
 		}
-		fmt.Fprintf(w, "Warning: table %q is listed under [data], but the schema files have no rows for it\n  If it should have rows, check that the schema files include its INSERT statements (with several files, the \\i line of the file that holds them)\n", name)
+		fmt.Fprintf(w, "Warning: table %q is listed under [data], but the schema files have no rows for it\n  If it should have rows, check that the schema files include its INSERT statements (with several files, the \\i line of the file that holds them)\n", table.Name)
 	}
 }
 
@@ -102,11 +101,7 @@ func rejectRowsChangedByLoad(desired *ir.IR, tempSchema string) error {
 	if !ok {
 		return nil
 	}
-	for _, name := range slices.Sorted(maps.Keys(desiredSchema.Tables)) {
-		table := desiredSchema.Tables[name]
-		if table.IsExternal || !table.DataManaged {
-			continue
-		}
+	for _, table := range desiredSchema.DataTables() {
 		columns := table.DataColumns()
 		for _, row := range table.Rows {
 			for i, value := range row.Values {
@@ -224,14 +219,7 @@ func validateDataTableChange(current, desired *ir.Table, desiredSchema *ir.Schem
 
 	// Inspection uses ONLY, but an UPDATE or DELETE can still reach children.
 	if len(current.AllInheritanceChildren) > 0 {
-		children := make([]string, len(current.AllInheritanceChildren))
-		for i, child := range current.AllInheritanceChildren {
-			children[i] = fmt.Sprintf("%q", child.Name)
-			if child.Schema != current.Schema {
-				children[i] = fmt.Sprintf("%q.%q", child.Schema, child.Name)
-			}
-		}
-		slices.Sort(children)
+		children := current.InheritanceChildNames()
 		return fmt.Errorf("table %q has INHERITS children in the database (%s); [data] tables cannot list a table that other tables inherit from, because an UPDATE or DELETE can also change their rows. To detach the children (ALTER TABLE ... NO INHERIT) or to drop them, %s", name, strings.Join(children, ", "), leaveOut)
 	}
 

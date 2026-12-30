@@ -17,14 +17,6 @@ func GenerateDatabaseMigration(owner string, current *ir.Database) []Diff {
 	if owner == "" || current == nil || current.Owner == owner {
 		return nil
 	}
-	return []Diff{{
-		Statements: []SQLStatement{{
-			SQL:                 fmt.Sprintf("ALTER DATABASE %s OWNER TO %s;", ir.QuoteIdentifier(current.Name), ir.QuoteIdentifier(owner)),
-			CanRunInTransaction: true,
-		}},
-		Type:      DiffTypeDatabaseOwner,
-		Operation: DiffOperationAlter,
-		Path:      Path(current.Name),
-		Source:    current,
-	}}
+	statement := fmt.Sprintf("ALTER DATABASE %s OWNER TO %s;", ir.QuoteIdentifier(current.Name), ir.QuoteIdentifier(owner))
+	return []Diff{statementStep(DiffTypeDatabaseOwner, DiffOperationAlter, Path(current.Name), statement, current)}
 }

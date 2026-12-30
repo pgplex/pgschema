@@ -2056,18 +2056,7 @@ func scanIdentToken(s string, pos int) (token string, end int) {
 	start := pos
 	switch {
 	case s[pos] == '"':
-		pos++
-		for pos < len(s) {
-			if s[pos] == '"' {
-				if pos+1 < len(s) && s[pos+1] == '"' {
-					pos += 2
-					continue
-				}
-				pos++
-				break
-			}
-			pos++
-		}
+		pos = closingQuote(s, pos)
 	case isIdentChar(s[pos]):
 		for pos < len(s) && isIdentChar(s[pos]) {
 			pos++

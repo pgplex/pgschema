@@ -7,20 +7,21 @@ import "strings"
 // holds a dot or a double quote is written in double quotes, with a quote
 // inside it doubled, so SplitPath gives back the same names.
 func Path(names ...string) string {
-	var b strings.Builder
+	return joinQuoted(".", names...)
+}
+
+// joinQuoted joins names with sep. A name that holds sep or a double quote is
+// written in double quotes, with a quote inside it doubled, so that distinct
+// lists of names never read the same.
+func joinQuoted(sep string, names ...string) string {
+	parts := make([]string, len(names))
 	for i, name := range names {
-		if i > 0 {
-			b.WriteByte('.')
-		}
-		if strings.ContainsAny(name, `."`) {
-			b.WriteByte('"')
-			b.WriteString(strings.ReplaceAll(name, `"`, `""`))
-			b.WriteByte('"')
-		} else {
-			b.WriteString(name)
+		parts[i] = name
+		if strings.ContainsAny(name, sep+`"`) {
+			parts[i] = `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 		}
 	}
-	return b.String()
+	return strings.Join(parts, sep)
 }
 
 // SplitPath returns the names that Path joined. A path that Path did not

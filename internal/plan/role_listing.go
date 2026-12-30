@@ -7,8 +7,13 @@ import (
 
 	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/internal/postgres"
+	"github.com/pgplex/pgschema/ir"
 )
 
+// roleChanges lists the steps of one type: roles with their flags,
+// memberships with their options, and the ownership steps of a schema or a
+// database with the owner each statement names.
+//
 // Read the statements the user will apply, including in older or edited plans.
 // Only print known options, never arbitrary tokens or literals from the SQL.
 func (p *Plan) roleChanges(stepType string) []nonTableChange {
@@ -27,11 +32,19 @@ func (p *Plan) roleChanges(stepType string) []nonTableChange {
 				continue
 			}
 			change := nonTableChange{operation: step.Operation, path: step.Path}
-			if stepType == membershipStepType {
+			switch stepType {
+			case membershipStepType:
 				last[step.Path] = len(changes)
 				change.flags = membershipFlags(step)
-			} else if step.Operation == "create" || step.Operation == "alter" {
-				change.flags = roleFlags(step)
+			case "role":
+				if step.Operation == "create" || step.Operation == "alter" {
+					change.flags = roleFlags(step)
+				}
+			default:
+				// The ownership step of a schema or a database
+				if owner, ok := postgres.NewOwner(step.SQL); ok {
+					change.flags = []string{"OWNER TO " + owner}
+				}
 			}
 			changes = append(changes, change)
 		}
@@ -41,25 +54,6 @@ func (p *Plan) roleChanges(stepType string) []nonTableChange {
 		for i, change := range changes {
 			slices.Sort(change.flags)
 			changes[i].flags = slices.Compact(change.flags)
-		}
-	}
-	return changes
-}
-
-// ownerChanges lists the ownership steps of a schema or a database with the
-// owner each statement names.
-func (p *Plan) ownerChanges(stepType string) []nonTableChange {
-	var changes []nonTableChange
-	for _, group := range p.Groups {
-		for _, step := range group.Steps {
-			if step.Type != stepType || step.Continuation || step.Operation == "" || step.Path == "" {
-				continue
-			}
-			change := nonTableChange{operation: step.Operation, path: step.Path}
-			if owner, ok := postgres.NewOwner(step.SQL); ok {
-				change.flags = []string{"OWNER TO " + owner}
-			}
-			changes = append(changes, change)
 		}
 	}
 	return changes
@@ -105,19 +99,5 @@ func membershipFlags(step Step) []string {
 			return nil
 		}
 	}
-	var options []string
-	add := func(name string, value *bool) {
-		if value == nil {
-			return
-		}
-		if *value {
-			options = append(options, name+" TRUE")
-		} else {
-			options = append(options, name+" FALSE")
-		}
-	}
-	add("ADMIN", change.Admin)
-	add("INHERIT", change.Inherit)
-	add("SET", change.Set)
-	return options
+	return ir.MembershipConfig{Admin: change.Admin, Inherit: change.Inherit, Set: change.Set}.OptionClauses()
 }

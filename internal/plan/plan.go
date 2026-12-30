@@ -826,10 +826,10 @@ func (p *Plan) writeDetailedChangesFromSteps(summary *strings.Builder, displayNa
 		p.writeTableChanges(summary, c)
 	} else if objType == "views" {
 		// For views, group all changes by view path to avoid duplicates
-		p.writeViewChanges(summary, c)
+		p.writeViewChanges(summary, diff.DiffTypeView.String(), c)
 	} else if objType == "materialized views" {
 		// For materialized views, group all changes by path to avoid duplicates
-		p.writeMaterializedViewChanges(summary, c)
+		p.writeViewChanges(summary, diff.DiffTypeMaterializedView.String(), c)
 	} else {
 		// For non-table/non-view objects, use the original logic
 		p.writeNonTableChanges(summary, objType, c)
@@ -914,23 +914,11 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 
 	// Display each table once with all its changes
 	for _, tablePath := range sortedTables {
-		var symbol string
+		// A table with no direct changes, only sub-resource changes, is a
+		// modification of an existing table
+		symbol := c.PlanSymbol("change")
 		if operation, hasDirectChange := tableOperations[tablePath]; hasDirectChange {
-			// Table has direct changes, use the operation to determine symbol
-			switch operation {
-			case "create":
-				symbol = c.PlanSymbol("add")
-			case "alter":
-				symbol = c.PlanSymbol("change")
-			case "drop":
-				symbol = c.PlanSymbol("destroy")
-			default:
-				symbol = c.PlanSymbol("change")
-			}
-		} else {
-			// Table has no direct changes, only sub-resource changes
-			// Sub-resource changes to existing tables should always be considered modifications
-			symbol = c.PlanSymbol("change")
+			symbol = operationSymbol(c, operation)
 		}
 
 		tableName := getLastPathComponent(tablePath)
@@ -987,20 +975,9 @@ func (p *Plan) writeTableChanges(summary *strings.Builder, c *color.Color) {
 					continue
 				}
 
-				var subSymbol string
-				switch subRes.operation {
-				case "create":
-					subSymbol = c.PlanSymbol("add")
-				case "alter":
-					subSymbol = c.PlanSymbol("change")
-				case "drop":
-					subSymbol = c.PlanSymbol("destroy")
-				default:
-					subSymbol = c.PlanSymbol("change")
-				}
 				// Clean up sub-resource type for display (remove "table." prefix)
 				displaySubType := strings.TrimPrefix(subRes.subType, "table.")
-				fmt.Fprintf(summary, "    %s %s (%s)\n", subSymbol, objectName, displaySubType)
+				fmt.Fprintf(summary, "    %s %s (%s)\n", operationSymbol(c, subRes.operation), objectName, displaySubType)
 			}
 		}
 	}
@@ -1035,14 +1012,7 @@ func rowTablePath(row *diff.RowChange) string {
 // send the terminal an escape sequence. The SQL section has the statements
 // as they run.
 func writeRowChange(summary *strings.Builder, c *color.Color, operation string, row *diff.RowChange) {
-	symbol := c.PlanSymbol("change")
-	switch operation {
-	case "create":
-		symbol = c.PlanSymbol("add")
-	case "drop":
-		symbol = c.PlanSymbol("destroy")
-	}
-	fmt.Fprintf(summary, "    %s %s (row)\n", symbol, strings.Join(visible(row.Key), ""))
+	fmt.Fprintf(summary, "    %s %s (row)\n", operationSymbol(c, operation), strings.Join(visible(row.Key), ""))
 	for _, change := range row.Changes {
 		column := strings.Join(visible(change.Column), "")
 		written := shownValue(change.New)
@@ -1150,15 +1120,19 @@ func isBidiControl(r rune) bool {
 	return r == 0x061c || r == 0x200e || r == 0x200f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
 }
 
-// writeViewChanges handles view-specific output with proper grouping
-func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
-	// Group all changes by view path and track operations
-	viewOperations := make(map[string]string) // view_path -> operation
-	subResources := make(map[string][]struct {
+// writeViewChanges lists the changes of views (kind "view") or materialized
+// views (kind "materialized_view"), each once with the changes of its
+// sub-resources below it.
+func (p *Plan) writeViewChanges(summary *strings.Builder, kind string, c *color.Color) {
+	type subResource struct {
 		operation string
 		path      string
 		subType   string
-	})
+		label     string
+	}
+	// Group all changes by view path and track operations
+	viewOperations := make(map[string]string) // view_path -> operation
+	subResources := make(map[string][]subResource)
 
 	// Track all seen operations globally to avoid duplicates across groups
 	seenOperations := make(map[string]bool) // "path.operation.subType" -> true
@@ -1167,20 +1141,14 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 	viewsRecreating := make(map[string]bool)
 
 	for _, step := range p.changes() {
-		// Normalize object type
-		stepObjTypeStr := step.Type
-		if !strings.HasSuffix(stepObjTypeStr, "s") {
-			stepObjTypeStr += "s"
-		}
-
-		if stepObjTypeStr == "views" {
+		if step.Type == kind {
 			// This is a view-level change, record the operation
 			// Track recreate operations so subsequent create is treated as modify
 			if step.Operation == "recreate" {
 				viewsRecreating[step.Path] = true
 			}
 			viewOperations[step.Path] = step.Operation
-		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "view.") {
+		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, kind+".") {
 			// This is a view sub-resource change
 			viewPath := extractTablePathFromSubResource(step.Path, step.Type)
 			if viewPath != "" {
@@ -1188,14 +1156,11 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 				operationKey := step.Path + "." + step.Operation + "." + step.Type
 				if !seenOperations[operationKey] {
 					seenOperations[operationKey] = true
-					subResources[viewPath] = append(subResources[viewPath], struct {
-						operation string
-						path      string
-						subType   string
-					}{
+					subResources[viewPath] = append(subResources[viewPath], subResource{
 						operation: step.Operation,
 						path:      step.Path,
 						subType:   step.Type,
+						label:     step.Label,
 					})
 				}
 			}
@@ -1220,196 +1185,54 @@ func (p *Plan) writeViewChanges(summary *strings.Builder, c *color.Color) {
 
 	// Display each view once with all its changes
 	for _, viewPath := range sortedViews {
-		var symbol string
+		// A view with no direct changes, only sub-resource changes, is a
+		// modification of an existing view
+		symbol := c.PlanSymbol("change")
 		if operation, hasDirectChange := viewOperations[viewPath]; hasDirectChange {
 			// If this path had a "recreate" and now shows "create", treat as modify
 			if viewsRecreating[viewPath] && operation == "create" {
 				operation = "alter"
 			}
-			// View has direct changes, use the operation to determine symbol
-			switch operation {
-			case "create":
-				symbol = c.PlanSymbol("add")
-			case "alter", "recreate":
-				// Both "alter" and "recreate" are modifications
-				symbol = c.PlanSymbol("change")
-			case "drop":
-				symbol = c.PlanSymbol("destroy")
-			default:
-				symbol = c.PlanSymbol("change")
-			}
-		} else {
-			// View has no direct changes, only sub-resource changes
-			// Sub-resource changes to existing views should always be considered modifications
-			symbol = c.PlanSymbol("change")
+			symbol = operationSymbol(c, operation)
 		}
 
 		fmt.Fprintf(summary, "  %s %s\n", symbol, getLastPathComponent(viewPath))
 
-		// Show sub-resources for this view
-		if subResourceList, exists := subResources[viewPath]; exists {
-			// Sort sub-resources by type then path
-			sort.Slice(subResourceList, func(i, j int) bool {
-				if subResourceList[i].subType != subResourceList[j].subType {
-					return subResourceList[i].subType < subResourceList[j].subType
-				}
-				return pathSortKey(subResourceList[i].path) < pathSortKey(subResourceList[j].path)
-			})
-
-			for _, subRes := range subResourceList {
-				var subSymbol string
-				switch subRes.operation {
-				case "create":
-					subSymbol = c.PlanSymbol("add")
-				case "alter":
-					subSymbol = c.PlanSymbol("change")
-				case "drop":
-					subSymbol = c.PlanSymbol("destroy")
-				default:
-					subSymbol = c.PlanSymbol("change")
-				}
-				// Clean up sub-resource type for display (remove "view." prefix)
-				displaySubType := strings.TrimPrefix(subRes.subType, "view.")
-				fmt.Fprintf(summary, "    %s %s (%s)\n", subSymbol, getLastPathComponent(subRes.path), displaySubType)
+		// Show sub-resources for this view, sorted by type then path
+		subResourceList := subResources[viewPath]
+		sort.Slice(subResourceList, func(i, j int) bool {
+			if subResourceList[i].subType != subResourceList[j].subType {
+				return subResourceList[i].subType < subResourceList[j].subType
 			}
+			return pathSortKey(subResourceList[i].path) < pathSortKey(subResourceList[j].path)
+		})
+
+		for _, subRes := range subResourceList {
+			// Clean up sub-resource type for display (remove the "view." prefix)
+			displaySubType := strings.TrimPrefix(subRes.subType, kind+".")
+
+			// Handle online index replacement display
+			if subRes.subType == diff.DiffTypeMaterializedViewIndex.String() && subRes.operation == diff.DiffOperationAlter.String() {
+				fmt.Fprintf(summary, "    %s %s (%s - %s)\n", c.PlanSymbol("change"), getLastPathComponent(subRes.path), displaySubType, indexAlterLabel(subRes.label))
+				continue
+			}
+
+			fmt.Fprintf(summary, "    %s %s (%s)\n", operationSymbol(c, subRes.operation), getLastPathComponent(subRes.path), displaySubType)
 		}
 	}
 }
 
-// writeMaterializedViewChanges handles materialized view-specific output with proper grouping
-func (p *Plan) writeMaterializedViewChanges(summary *strings.Builder, c *color.Color) {
-	// Group all changes by materialized view path and track operations
-	mvOperations := make(map[string]string) // mv_path -> operation
-	subResources := make(map[string][]struct {
-		operation string
-		path      string
-		subType   string
-		label     string
-	})
-
-	// Track all seen operations globally to avoid duplicates across groups
-	seenOperations := make(map[string]bool) // "path.operation.subType" -> true
-
-	// Track materialized views that have "recreate" operations
-	mvsRecreating := make(map[string]bool)
-
-	for _, step := range p.changes() {
-		// Normalize object type
-		stepObjTypeStr := step.Type
-		if !strings.HasSuffix(stepObjTypeStr, "s") {
-			stepObjTypeStr += "s"
-		}
-
-		if stepObjTypeStr == "materialized_views" {
-			// Track recreate operations so subsequent create is treated as modify
-			if step.Operation == "recreate" {
-				mvsRecreating[step.Path] = true
-			}
-			// This is a materialized view-level change, record the operation
-			mvOperations[step.Path] = step.Operation
-		} else if isSubResource(step.Type) && strings.HasPrefix(step.Type, "materialized_view.") {
-			// This is a materialized view sub-resource change
-			mvPath := extractTablePathFromSubResource(step.Path, step.Type)
-			if mvPath != "" {
-				// Deduplicate all operations based on (type, operation, path) triplet
-				operationKey := step.Path + "." + step.Operation + "." + step.Type
-				if !seenOperations[operationKey] {
-					seenOperations[operationKey] = true
-					subResources[mvPath] = append(subResources[mvPath], struct {
-						operation string
-						path      string
-						subType   string
-						label     string
-					}{
-						operation: step.Operation,
-						path:      step.Path,
-						subType:   step.Type,
-						label:     step.Label,
-					})
-				}
-			}
-		}
-	}
-
-	// Get all unique materialized view paths (from both direct changes and sub-resources)
-	allMVs := make(map[string]bool)
-	for mvPath := range mvOperations {
-		allMVs[mvPath] = true
-	}
-	for mvPath := range subResources {
-		allMVs[mvPath] = true
-	}
-
-	// Sort materialized view paths for consistent output
-	var sortedMVs []string
-	for mvPath := range allMVs {
-		sortedMVs = append(sortedMVs, mvPath)
-	}
-	sortPaths(sortedMVs)
-
-	// Display each materialized view once with all its changes
-	for _, mvPath := range sortedMVs {
-		var symbol string
-		if operation, hasDirectChange := mvOperations[mvPath]; hasDirectChange {
-			// If this path had a "recreate" and now shows "create", treat as modify
-			if mvsRecreating[mvPath] && operation == "create" {
-				operation = "alter"
-			}
-			// Materialized view has direct changes, use the operation to determine symbol
-			switch operation {
-			case "create":
-				symbol = c.PlanSymbol("add")
-			case "alter", "recreate":
-				// Both "alter" and "recreate" are modifications
-				symbol = c.PlanSymbol("change")
-			case "drop":
-				symbol = c.PlanSymbol("destroy")
-			default:
-				symbol = c.PlanSymbol("change")
-			}
-		} else {
-			// Materialized view has no direct changes, only sub-resource changes
-			// Sub-resource changes to existing materialized views should always be considered modifications
-			symbol = c.PlanSymbol("change")
-		}
-
-		fmt.Fprintf(summary, "  %s %s\n", symbol, getLastPathComponent(mvPath))
-
-		// Show sub-resources for this materialized view
-		if subResourceList, exists := subResources[mvPath]; exists {
-			// Sort sub-resources by type then path
-			sort.Slice(subResourceList, func(i, j int) bool {
-				if subResourceList[i].subType != subResourceList[j].subType {
-					return subResourceList[i].subType < subResourceList[j].subType
-				}
-				return pathSortKey(subResourceList[i].path) < pathSortKey(subResourceList[j].path)
-			})
-
-			for _, subRes := range subResourceList {
-				// Handle online index replacement display
-				if subRes.subType == diff.DiffTypeMaterializedViewIndex.String() && subRes.operation == diff.DiffOperationAlter.String() {
-					subSymbol := c.PlanSymbol("change")
-					displaySubType := strings.TrimPrefix(subRes.subType, "materialized_view.")
-					fmt.Fprintf(summary, "    %s %s (%s - %s)\n", subSymbol, getLastPathComponent(subRes.path), displaySubType, indexAlterLabel(subRes.label))
-					continue
-				}
-
-				var subSymbol string
-				switch subRes.operation {
-				case "create":
-					subSymbol = c.PlanSymbol("add")
-				case "alter":
-					subSymbol = c.PlanSymbol("change")
-				case "drop":
-					subSymbol = c.PlanSymbol("destroy")
-				default:
-					subSymbol = c.PlanSymbol("change")
-				}
-				// Clean up sub-resource type for display (remove "materialized_view." prefix)
-				displaySubType := strings.TrimPrefix(subRes.subType, "materialized_view.")
-				fmt.Fprintf(summary, "    %s %s (%s)\n", subSymbol, getLastPathComponent(subRes.path), displaySubType)
-			}
-		}
+// operationSymbol returns the plan symbol of a step's operation. Everything
+// that neither creates nor drops the object, such as "alter" and "recreate",
+// is a modification.
+func operationSymbol(c *color.Color, operation string) string {
+	switch operation {
+	case "create":
+		return c.PlanSymbol("add")
+	case "drop":
+		return c.PlanSymbol("destroy")
+	default:
+		return c.PlanSymbol("change")
 	}
 }
 
@@ -1427,9 +1250,9 @@ func (p *Plan) nonTableChanges(objType string) []nonTableChange {
 	case TypeMembership:
 		return p.roleChanges(membershipStepType)
 	case TypeSchema:
-		return p.ownerChanges("schema.owner")
+		return p.roleChanges("schema.owner")
 	case TypeDatabase:
-		return p.ownerChanges("database.owner")
+		return p.roleChanges("database.owner")
 	}
 
 	var changes []nonTableChange
@@ -1464,17 +1287,7 @@ func (p *Plan) writeNonTableChanges(summary *strings.Builder, objType string, c 
 
 	// Write changes with appropriate symbols
 	for _, change := range changes {
-		var symbol string
-		switch change.operation {
-		case "create":
-			symbol = c.PlanSymbol("add")
-		case "alter":
-			symbol = c.PlanSymbol("change")
-		case "drop":
-			symbol = c.PlanSymbol("destroy")
-		default:
-			symbol = c.PlanSymbol("change")
-		}
+		symbol := operationSymbol(c, change.operation)
 
 		name := nonTableDisplayName(change.path)
 		if objType == string(TypeMembership) {

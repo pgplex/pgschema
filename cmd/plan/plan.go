@@ -574,25 +574,14 @@ func determineOutputs() ([]outputSpec, error) {
 	stdoutCount := 0
 
 	// Check each output flag
-	if outputHuman != "" {
-		if outputHuman == "stdout" {
+	for _, output := range []outputSpec{{"human", outputHuman}, {"json", outputJSON}, {"sql", outputSQL}} {
+		if output.target == "" {
+			continue
+		}
+		if output.target == "stdout" {
 			stdoutCount++
 		}
-		outputs = append(outputs, outputSpec{format: "human", target: outputHuman})
-	}
-
-	if outputJSON != "" {
-		if outputJSON == "stdout" {
-			stdoutCount++
-		}
-		outputs = append(outputs, outputSpec{format: "json", target: outputJSON})
-	}
-
-	if outputSQL != "" {
-		if outputSQL == "stdout" {
-			stdoutCount++
-		}
-		outputs = append(outputs, outputSpec{format: "sql", target: outputSQL})
+		outputs = append(outputs, output)
 	}
 
 	// Validate only one stdout
