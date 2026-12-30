@@ -18,6 +18,10 @@ import (
 // where the plan read it, or IF EXISTS skips it. The types of a routine's
 // arguments are still found through the search path. The plan itself stays
 // unqualified, and one plan can be applied to any tenant schema.
+//
+// Only a step the planner wrote, which carries the type of its object, is
+// changed. A step added by hand runs as written: its DROP may mean a temporary
+// table, which PostgreSQL finds ahead of the search path.
 func qualifyDrops(groups []plan.ExecutionGroup, schema string) []plan.ExecutionGroup {
 	if schema == "public" {
 		return groups
@@ -27,7 +31,7 @@ func qualifyDrops(groups []plan.ExecutionGroup, schema string) []plan.ExecutionG
 	for i, group := range groups {
 		qualified[i].Steps = make([]plan.Step, len(group.Steps))
 		for j, step := range group.Steps {
-			if at := droppedName(step.SQL); at >= 0 {
+			if at := droppedName(step.SQL); at >= 0 && step.Type != "" {
 				step.SQL = step.SQL[:at] + target + step.SQL[at:]
 			}
 			qualified[i].Steps[j] = step

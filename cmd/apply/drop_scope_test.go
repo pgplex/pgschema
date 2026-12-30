@@ -51,7 +51,7 @@ func TestQualifyDrops(t *testing.T) {
 			sql += string(r)
 			want += string(r)
 		}
-		groups := []plan.ExecutionGroup{{Steps: []plan.Step{{SQL: sql}}}}
+		groups := []plan.ExecutionGroup{{Steps: []plan.Step{{SQL: sql, Type: "table"}}}}
 		if got := qualifyDrops(groups, "Tenant 1")[0].Steps[0].SQL; got != want {
 			t.Errorf("qualifyDrops(%q)\n got: %s\nwant: %s", sql, got, want)
 		}
@@ -61,5 +61,23 @@ func TestQualifyDrops(t *testing.T) {
 		if groups[0].Steps[0].SQL != sql {
 			t.Errorf("qualifyDrops(%q) changed the plan", sql)
 		}
+	}
+}
+
+// A step added to a plan by hand has no type. Its DROP may mean a temporary
+// table of the same session, so it runs as written.
+func TestQualifyDrops_HandAddedStep(t *testing.T) {
+	const sql = `DROP TABLE stage;`
+	groups := []plan.ExecutionGroup{{Steps: []plan.Step{
+		{SQL: `CREATE TEMP TABLE stage AS SELECT 1 AS id;`},
+		{SQL: sql},
+		{SQL: sql, Type: "table", Operation: "drop", Path: "tenant.stage"},
+	}}}
+	steps := qualifyDrops(groups, "tenant")[0].Steps
+	if steps[1].SQL != sql {
+		t.Errorf("hand-added step changed: %s", steps[1].SQL)
+	}
+	if want := `DROP TABLE tenant.stage;`; steps[2].SQL != want {
+		t.Errorf("planned step\n got: %s\nwant: %s", steps[2].SQL, want)
 	}
 }

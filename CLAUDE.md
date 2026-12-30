@@ -280,7 +280,7 @@ The tool supports comprehensive PostgreSQL schema objects (see `ir/ir.go` for co
 
 **Applying to a schema other than `public`**:
 
-- Apply runs the plan with `search_path = <schema>, public`, and the plan leaves its own objects unqualified. `qualifyDrops` (`cmd/apply/drop_scope.go`) names the target schema in each `DROP` as it runs, so a drop of something an earlier statement already removed (an index with its column, a sequence with its table) is skipped or fails instead of reaching `public`. The plan itself stays unqualified. `TestTenantApplyLeavesPublicAlone` covers it
+- Apply runs the plan with `search_path = <schema>, public`, and the plan leaves its own objects unqualified. `qualifyDrops` (`cmd/apply/drop_scope.go`) names the target schema in each `DROP` as it runs, so a drop of something an earlier statement already removed (an index with its column, a sequence with its table) is skipped or fails instead of reaching `public`. The plan itself stays unqualified, and a hand-added step (one with no `type`) runs as written, since its `DROP` may mean a temporary table. `TestTenantApplyLeavesPublicAlone` covers it
 
 **Reference Implementations**:
 
