@@ -90,6 +90,11 @@ func GenerateClusterMigration(config *ir.ClusterConfig, current *ir.Cluster) (fi
 			return nil, nil, fmt.Errorf("cannot remove the automatic creator ADMIN grant for %s in %s", ir.QuoteIdentifier(pair.Member), ir.QuoteIdentifier(pair.Role))
 		}
 		want := plainGrantDefaults(config, current, pair.Member, declared)
+		if protected {
+			// That grant keeps ADMIN on the pair, and the grants the member
+			// made with it. ADMIN from another grantor is then not drift.
+			want.Admin = new(true)
+		}
 		if !slices.ContainsFunc(existing, func(row *ir.RoleMembership) bool { return !current.CreatorAdmin(row) }) {
 			// That grant alone gives no access. Access takes a grant of
 			// its own. A manual ADMIN-only grant looks the same.

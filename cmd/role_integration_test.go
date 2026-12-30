@@ -205,6 +205,11 @@ connection_limit = 3
 		require.Contains(t, sqlOf(repair), "GRANT role_it_team TO role_it_bob WITH INHERIT TRUE, SET TRUE GRANTED BY "+db.User+";")
 		// An external member's own INHERIT attribute decides the default.
 		require.Contains(t, sqlOf(repair), "GRANT role_it_team TO role_it_loner WITH ADMIN FALSE, INHERIT FALSE GRANTED BY "+db.User+";")
+		// The repair spells that attribute out, so a saved plan is stale
+		// once the member's attribute changes.
+		exec("ALTER ROLE role_it_bob NOINHERIT")
+		require.ErrorContains(t, db.tryApply("public", reload(t, repair)), "schema fingerprint mismatch")
+		exec("ALTER ROLE role_it_bob INHERIT")
 		db.apply(t, "public", repair)
 		db.requireNoChanges(t, "public")
 		// The creator's automatic ADMIN grant gives no access, so the plan
@@ -223,6 +228,15 @@ connection_limit = 3
 		require.Equal(t, 1, db.Count(t, `SELECT count(*) FROM pg_auth_members
 			WHERE roleid='role_it_made'::regrole AND member='role_it_cradmin'::regrole
 			AND grantor=10 AND admin_option AND NOT inherit_option AND NOT set_option`))
+		// ADMIN cannot be taken from the creator, so a bare name leaves the
+		// ADMIN another grantor gave it as well.
+		db.Exec(t, `CREATE ROLE role_it_second;
+GRANT role_it_made TO role_it_second WITH ADMIN TRUE;
+SET ROLE role_it_second;
+GRANT role_it_made TO role_it_cradmin WITH ADMIN TRUE;
+RESET ROLE;`)
+		writeFile(t, "pgschema.toml", "[cluster.roles.role_it_made]\nmembers = [\"role_it_cradmin\", {role = \"role_it_second\", admin = true}]\n")
+		db.requireNoChanges(t, "public")
 	} else {
 		exec("CREATE ROLE role_it_team")
 		exec("CREATE ROLE role_it_bob")

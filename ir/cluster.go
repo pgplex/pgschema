@@ -298,10 +298,15 @@ type Cluster struct {
 
 	// Existing is every role the config names that the target has.
 	Existing map[string]bool `json:"-"`
+	// NoInheritMembers are the members in ExternalNoInherit that have a
+	// grant whose entry leaves inherit out. A change to that grant spells
+	// out the attribute as it was at plan time, so it is fingerprinted.
+	NoInheritMembers []string `json:"no_inherit_members,omitempty"`
+
 	// ExternalNoInherit lists the unmanaged members with NOINHERIT. On
 	// PostgreSQL 16+ a membership entry without an inherit option follows
-	// the member's attribute. It stays out of the fingerprint: a plain
-	// GRANT in a saved plan follows the attribute as it is at apply.
+	// the member's attribute. The whole list stays out of the fingerprint:
+	// a plain GRANT in a saved plan follows the attribute as it is at apply.
 	ExternalNoInherit []string `json:"-"`
 	// SET ROLE can make CurrentUser differ from SessionUser. Neither is
 	// fingerprinted because another role may apply the plan.
@@ -454,6 +459,15 @@ func (i *Inspector) buildCluster(ctx context.Context, schema *IR) error {
 	if err := memberships.Err(); err != nil {
 		return fmt.Errorf("failed to read role memberships: %w", err)
 	}
+	declared := config.MembershipOptions()
+	for _, row := range cluster.Memberships {
+		entry, listed := declared[row.Pair()]
+		if listed && entry.Inherit == nil && slices.Contains(cluster.ExternalNoInherit, row.Member) {
+			cluster.NoInheritMembers = append(cluster.NoInheritMembers, row.Member)
+		}
+	}
+	slices.Sort(cluster.NoInheritMembers)
+	cluster.NoInheritMembers = slices.Compact(cluster.NoInheritMembers)
 
 	if err := i.readExternalPaths(ctx, config, cluster); err != nil {
 		return fmt.Errorf("failed to read external membership paths: %w", err)

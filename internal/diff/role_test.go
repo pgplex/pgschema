@@ -352,3 +352,33 @@ func TestMemberOf(t *testing.T) {
 		t.Errorf("administrator of an existing role: got %v, %v", got, err)
 	}
 }
+
+// The creator's protected grant keeps ADMIN on the pair whatever the entry
+// says, so ADMIN from another grantor is not drift, and the grants the
+// creator made keep their administrator.
+func TestMembershipCreatorExtraAdmin(t *testing.T) {
+	config := &ir.ClusterConfig{Roles: map[string]ir.RoleConfig{
+		"team": {Members: []ir.MembershipConfig{{Role: "creator"}, {Role: "dependent"}}},
+	}}
+	current := &ir.Cluster{
+		Roles:              map[string]*ir.Role{"team": {Name: "team", Inherit: true, ConnectionLimit: -1}},
+		Existing:           map[string]bool{"creator": true, "dependent": true},
+		BootstrapSuperuser: "postgres", MultipleGrantors: true,
+		Memberships: []*ir.RoleMembership{
+			{Role: "team", Member: "creator", Grantor: "dba", Admin: true, Inherit: true, Set: true},
+			{Role: "team", Member: "creator", Grantor: "postgres", Admin: true},
+			{Role: "team", Member: "dependent", Grantor: "creator", Inherit: true, Set: true},
+		},
+	}
+	first, last, err := GenerateClusterMigration(config, current)
+	if err != nil || len(first) != 0 || len(last) != 0 {
+		t.Fatalf("expected no change, got %v %v, %v", roleTestSQL(first), roleTestSQL(last), err)
+	}
+	// Other options on that grant are still compared.
+	current.Memberships[0].Set = false
+	first, last, err = GenerateClusterMigration(config, current)
+	const want = "role.membership/alter team.creator: GRANT team TO creator WITH SET TRUE GRANTED BY dba;"
+	if got := roleTestSQL(first); err != nil || len(got) != 1 || got[0] != want || len(last) != 0 {
+		t.Fatalf("expected only SET to change, got %v %v, %v", got, roleTestSQL(last), err)
+	}
+}
