@@ -378,3 +378,55 @@ func TestPlan_UnmanagedGrants(t *testing.T) {
 	}
 	require.Equal(t, len(statements), strings.Count(out, "pgschema manages privileges on tables, sequences, routines and types only"))
 }
+
+// A tablespace belongs to the whole cluster of the plan database, so a
+// statement on one would change it there and never reach the target.
+func TestPlan_TablespaceStatements(t *testing.T) {
+	target, planDB := sharedTarget.NewDatabase(t), sharedTarget.NewDatabase(t)
+	target.Exec(t, "CREATE ROLE plan_space_owner")
+	var owner string
+	require.NoError(t, planDB.Conn.QueryRow("SELECT pg_get_userbyid(spcowner) FROM pg_tablespace WHERE spcname = 'pg_default'").Scan(&owner))
+	t.Cleanup(func() {
+		for _, restore := range []string{
+			"ALTER TABLESPACE pg_default RESET (random_page_cost)",
+			"COMMENT ON TABLESPACE pg_default IS NULL",
+			"ALTER TABLESPACE pg_default OWNER TO " + owner,
+			"DROP ROLE plan_space_owner",
+		} {
+			_, _ = planDB.Conn.Exec(restore)
+		}
+	})
+	state := func() string {
+		t.Helper()
+		var found string
+		require.NoError(t, planDB.Conn.QueryRow(`
+			SELECT concat_ws(' | ', pg_get_userbyid(spcowner), spcoptions::text, shobj_description(oid, 'pg_tablespace'))
+			FROM pg_tablespace WHERE spcname = 'pg_default'`).Scan(&found))
+		return found
+	}
+	before := state()
+
+	var warnings bytes.Buffer
+	warningWriter = &warnings
+	defer func() { warningWriter = os.Stderr }()
+
+	// The last two cannot run in a transaction, so loading them fails.
+	statements := []string{
+		"ALTER TABLESPACE pg_default SET (random_page_cost = 3)",
+		"COMMENT ON TABLESPACE pg_default IS 'changed'",
+		"ALTER TABLESPACE pg_default OWNER TO plan_space_owner",
+		"CREATE TABLESPACE plan_space LOCATION '/nonexistent'",
+		"DROP TABLESPACE plan_space",
+	}
+	config := externalConfig(target, planDB, writeSchemaFile(t, "CREATE TABLE item (id integer);\n"+strings.Join(statements, ";\n")+";"))
+	p := generateTestPlan(t, config)
+	require.Equal(t, "CREATE TABLE IF NOT EXISTS item (\n    id integer\n);", strings.TrimSpace(p.ToSQL(internalplan.SQLFormatRaw)))
+	require.Equal(t, before, state(), "plan changed a tablespace of the plan database's cluster")
+
+	out := warnings.String()
+	for _, statement := range statements {
+		statement, _, _ = strings.Cut(statement, "'")
+		require.Contains(t, out, "Warning: statement has no effect: "+strings.TrimSpace(statement)+"\n")
+	}
+	require.Equal(t, len(statements), strings.Count(out, "pgschema does not manage tablespaces"))
+}
