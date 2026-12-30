@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -30,6 +31,10 @@ type ConnectionConfig struct {
 	// PGOPTIONS: "-c role=app_owner". Only the target takes them from the
 	// environment, since they name settings and roles of that server.
 	Options string
+	// LockTimeout is the lock_timeout of every session, as PostgreSQL writes
+	// it ("5s"). Empty leaves the server's own setting. Only the target has
+	// one: its reads wait for the locks of the sessions that use it.
+	LockTimeout string
 }
 
 // Connect uses the supplied password and certificate paths, including empty
@@ -57,7 +62,10 @@ func Connect(config *ConnectionConfig) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn := stdlib.OpenDB(*parsed, stdlib.OptionAfterConnect(pinSessionSettings))
+	lockTimeout := config.LockTimeout
+	conn := stdlib.OpenDB(*parsed, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+		return pinSessionSettings(ctx, conn, lockTimeout)
+	}))
 
 	// Test the connection with a timeout to fail fast if the database is unreachable
 	pingCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -109,10 +117,20 @@ func parseConfig(config *ConnectionConfig) (*pgx.ConnConfig, error) {
 // pooler may refuse.
 const sessionSettings = "SET standard_conforming_strings = on; SET quote_all_identifiers = off"
 
-// pinSessionSettings runs sessionSettings on a new connection.
-func pinSessionSettings(ctx context.Context, conn *pgx.Conn) error {
+// pinSessionSettings runs sessionSettings on a new connection, then sets the
+// lock timeout if there is one. The pool opens connections as it needs them,
+// so each of them gets the timeout, not only the first.
+func pinSessionSettings(ctx context.Context, conn *pgx.Conn, lockTimeout string) error {
 	if _, err := conn.PgConn().Exec(ctx, sessionSettings).ReadAll(); err != nil {
 		return fmt.Errorf("failed to set session settings: %w", err)
+	}
+	if lockTimeout == "" {
+		return nil
+	}
+	// standard_conforming_strings is on by now, so only quotes need doubling
+	setting := "SET lock_timeout = '" + strings.ReplaceAll(lockTimeout, "'", "''") + "'"
+	if _, err := conn.PgConn().Exec(ctx, setting).ReadAll(); err != nil {
+		return fmt.Errorf("failed to set lock timeout: %w", err)
 	}
 	return nil
 }
@@ -209,9 +227,22 @@ func (project Config) InspectTarget(config *ConnectionConfig, schemaName string)
 	return project.inspect(config, schemaName, "", true)
 }
 
+// inspect reads the schema, again after each lock timeout when the connection
+// has one: the read waits for the exclusive lock of a concurrent ALTER TABLE.
+// Retries are reported on stderr, since stdout may carry the dump or the plan.
+func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchema string, target bool) (*ir.IR, error) {
+	var schemaIR *ir.IR
+	err := LockRetryFor(config.LockTimeout).Do(context.Background(), os.Stderr, func() error {
+		var err error
+		schemaIR, err = project.inspectOnce(config, schemaName, managedSchema, target)
+		return err
+	})
+	return schemaIR, err
+}
+
 // target is set for the database a run changes. Only there are roles and
 // ownership compared, and only for the sections the config has.
-func (project Config) inspect(config *ConnectionConfig, schemaName, managedSchema string, target bool) (*ir.IR, error) {
+func (project Config) inspectOnce(config *ConnectionConfig, schemaName, managedSchema string, target bool) (*ir.IR, error) {
 	conn, err := Connect(config)
 	if err != nil {
 		return nil, err

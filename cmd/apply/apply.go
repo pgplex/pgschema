@@ -4,14 +4,12 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	planCmd "github.com/pgplex/pgschema/cmd/plan"
 	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/fingerprint"
@@ -21,22 +19,6 @@ import (
 	"github.com/pgplex/pgschema/ir"
 	"github.com/spf13/cobra"
 )
-
-// lockNotAvailableSQLState is the PostgreSQL SQLSTATE code raised when a
-// statement fails to acquire a lock within lock_timeout.
-const lockNotAvailableSQLState = "55P03"
-
-// Lock timeout retries are automatic and not user-configurable: whenever
-// --lock-timeout is set, a statement that fails with a lock timeout is
-// retried with exponential backoff up to lockRetryMaxAttempts times. These
-// are declared as vars rather than consts purely so tests can shrink them
-// for fast execution; production code never overrides them.
-var (
-	lockRetryMaxAttempts    = 3
-	lockRetryInitialBackoff = 1 * time.Second
-)
-
-const lockRetryMaxBackoff = 30 * time.Second
 
 var (
 	applyHost            string
@@ -90,7 +72,7 @@ func init() {
 	// Apply behavior flags
 	ApplyCmd.Flags().BoolVar(&applyAutoApprove, "auto-approve", false, "Apply changes without prompting for approval")
 	ApplyCmd.Flags().BoolVar(&applyNoColor, "no-color", false, "Disable colored output")
-	ApplyCmd.Flags().StringVar(&applyLockTimeout, "lock-timeout", "", "Maximum time to wait for database locks (e.g., 30s, 5m, 1h). When set, a group of statements that fails to acquire a lock is automatically retried with exponential backoff (not applied to non-transactional steps)")
+	ApplyCmd.Flags().StringVar(&applyLockTimeout, "lock-timeout", "", "Maximum time to wait for database locks (e.g., 30s, 5m, 1h). When set, a read or a group of statements that fails to acquire a lock is automatically retried with exponential backoff (not applied to non-transactional steps)")
 	ApplyCmd.Flags().StringVar(&applyApplicationName, "application-name", "pgschema", "Application name for database connection (visible in pg_stat_activity) (env: PGAPPNAME)")
 
 	// Plan database connection flags (optional - for using external database instead of embedded postgres when using --file)
@@ -124,7 +106,7 @@ type ApplyConfig struct {
 	AutoApprove     bool
 	NoColor         bool
 	Quiet           bool   // Suppress plan display and progress messages (useful for tests)
-	LockTimeout     string // When set, lock timeout failures are automatically retried with exponential backoff
+	LockTimeout     string // lock_timeout of the target sessions. When set, lock timeout failures are automatically retried with exponential backoff
 	ApplicationName string
 	SSLMode         string
 
@@ -154,6 +136,7 @@ func (config *ApplyConfig) planConfig() *planCmd.PlanConfig {
 		ConfigFile:       config.ConfigFile,
 		ApplicationName:  config.ApplicationName,
 		SSLMode:          config.SSLMode,
+		LockTimeout:      config.LockTimeout,
 		TargetConnection: config.TargetConnection,
 		PlanDBConnection: config.PlanDBConnection,
 		PlanDBHost:       config.PlanDBHost,
@@ -268,14 +251,8 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 	}
 	defer conn.Close()
 
-	// Set lock timeout before executing changes
-	if config.LockTimeout != "" {
-		lockTimeoutSQL := fmt.Sprintf("SET lock_timeout = '%s'", config.LockTimeout)
-		_, err = util.ExecContextWithLogging(ctx, conn, lockTimeoutSQL, "set lock timeout")
-		if err != nil {
-			return fmt.Errorf("failed to set lock timeout: %w", err)
-		}
-	}
+	// The lock timeout is already set: the target connection carries it, so
+	// the reads above waited no longer for a lock than the statements below.
 
 	// Skip function body validation, as pg_dump does: mutually recursive
 	// functions cannot be created in any order while validation is on.
@@ -308,19 +285,8 @@ func ApplyMigration(config *ApplyConfig, provider postgres.DesiredStateProvider)
 		return nil
 	}
 
-	// Lock timeout retries are only meaningful alongside a lock timeout:
-	// without one, a blocked statement waits indefinitely instead of failing
-	// with a retryable error.
-	var retry lockRetryConfig
-	if config.LockTimeout != "" {
-		// lockRetryMaxAttempts counts the first attempt too, but MaxRetries
-		// counts only the retries after it, so convert between the two.
-		maxRetries := lockRetryMaxAttempts - 1
-		if maxRetries < 0 {
-			maxRetries = 0
-		}
-		retry = lockRetryConfig{MaxRetries: maxRetries, Backoff: lockRetryInitialBackoff}
-	}
+	// A group that fails with a lock timeout is retried, as the reads were
+	retry := util.LockRetryFor(config.LockTimeout)
 
 	// Execute by groups with wait directive support
 	for i, group := range migrationPlan.Groups {
@@ -504,11 +470,11 @@ func fingerprintRowsNote(migrationPlan *plan.Plan, data *ir.DataConfig) string {
 
 // The planner isolates directives and puts all row steps in one group.
 // ValidateDataGuards checks these properties before the first group runs.
-func executeGroup(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, guards []plan.DataGuard, groupNum int, quiet bool, retry lockRetryConfig) error {
+func executeGroup(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, guards []plan.DataGuard, groupNum int, quiet bool, retry util.LockRetry) error {
 	// A non-transactional statement can leave partial state, such as an invalid
 	// index that IF NOT EXISTS would silently skip on a second attempt.
 	if retry.MaxRetries > 0 && !canRetryGroup(group) {
-		retry = lockRetryConfig{}
+		retry = util.LockRetry{}
 	}
 
 	for i, step := range group.Steps {
@@ -516,7 +482,7 @@ func executeGroup(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup
 			if !quiet {
 				fmt.Printf("  Executing %d statements in a transaction with row checks\n", len(group.Steps))
 			}
-			err := withLockTimeoutRetry(ctx, retry, quiet, func() error {
+			err := retry.Do(ctx, retryProgress(quiet), func() error {
 				return executeDataGroup(ctx, conn, group.Steps, i, guards)
 			})
 			if err != nil {
@@ -541,7 +507,7 @@ func stepStatements(steps []plan.Step) []string {
 }
 
 // executeGroupConcatenated concatenates all SQL statements and executes them in an implicit transaction
-func executeGroupConcatenated(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, groupNum int, quiet bool, retry lockRetryConfig) error {
+func executeGroupConcatenated(ctx context.Context, conn *sql.Conn, group plan.ExecutionGroup, groupNum int, quiet bool, retry util.LockRetry) error {
 	sqlStatements := stepStatements(group.Steps)
 
 	// Concatenate all SQL statements
@@ -551,7 +517,7 @@ func executeGroupConcatenated(ctx context.Context, conn *sql.Conn, group plan.Ex
 		fmt.Printf("  Executing %d statements in implicit transaction\n", len(sqlStatements))
 	}
 
-	err := withLockTimeoutRetry(ctx, retry, quiet, func() error {
+	err := retry.Do(ctx, retryProgress(quiet), func() error {
 		_, err := util.ExecContextWithLogging(ctx, conn, concatenatedSQL, fmt.Sprintf("execute %d statements in group %d", len(sqlStatements), groupNum))
 		return err
 	})
@@ -586,42 +552,12 @@ func executeGroupIndividually(ctx context.Context, conn *sql.Conn, group plan.Ex
 	return nil
 }
 
-// lockRetryConfig controls retry behavior for statements that fail because they
-// could not acquire a lock before lock_timeout expired (SQLSTATE 55P03). A
-// zero-value lockRetryConfig (MaxRetries: 0) disables retries.
-type lockRetryConfig struct {
-	MaxRetries int           // Number of additional attempts after the first failure
-	Backoff    time.Duration // Initial wait before the first retry; doubles after each subsequent retry
-}
-
-// withLockTimeoutRetry retries an entire atomic group on lock_not_available
-// (55P03). An explicit transaction must roll back before run returns.
-func withLockTimeoutRetry(ctx context.Context, retry lockRetryConfig, quiet bool, run func() error) error {
-	backoff := retry.Backoff
-
-	for attempt := 0; ; attempt++ {
-		err := run()
-		if err == nil || !isLockNotAvailableError(err) || attempt >= retry.MaxRetries {
-			return err
-		}
-
-		if !quiet {
-			fmt.Printf("  Lock not available, retrying in %s (retry %d/%d)...\n", backoff, attempt+1, retry.MaxRetries)
-		}
-
-		timer := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-
-		backoff *= 2
-		if backoff > lockRetryMaxBackoff {
-			backoff = lockRetryMaxBackoff
-		}
+// retryProgress is where lock timeout retries are reported.
+func retryProgress(quiet bool) io.Writer {
+	if quiet {
+		return nil
 	}
+	return os.Stdout
 }
 
 func canRetryGroup(group plan.ExecutionGroup) bool {
@@ -632,13 +568,6 @@ func canRetryGroup(group plan.ExecutionGroup) bool {
 		}
 	}
 	return true
-}
-
-// isLockNotAvailableError reports whether err is a PostgreSQL error raised
-// because a statement could not acquire a lock within lock_timeout.
-func isLockNotAvailableError(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == lockNotAvailableSQLState
 }
 
 // truncateSQL truncates a SQL statement for display purposes

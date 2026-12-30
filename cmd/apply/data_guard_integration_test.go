@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pgplex/pgschema/cmd/util"
 	"github.com/pgplex/pgschema/internal/diff"
 	"github.com/pgplex/pgschema/ir"
 	"github.com/pgplex/pgschema/testutil"
@@ -58,7 +59,7 @@ func TestLockAndCheckRows(t *testing.T) {
 			_, err = other.Exec("SELECT 1 FROM " + name)
 			require.NoError(t, err)
 			_, err = other.Exec("LOCK TABLE " + name + " IN ROW EXCLUSIVE MODE NOWAIT")
-			require.True(t, isLockNotAvailableError(err), "unexpected lock result for %s: %v", name, err)
+			require.True(t, util.IsLockNotAvailable(err), "unexpected lock result for %s: %v", name, err)
 			require.NoError(t, other.Rollback())
 		}
 		require.NoError(t, tx.Commit())

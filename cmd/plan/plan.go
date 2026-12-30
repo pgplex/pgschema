@@ -39,8 +39,9 @@ var (
 	planDBUser     string
 	planDBPassword string
 
-	planSSLMode   string
-	planDBSSLMode string
+	planSSLMode     string
+	planDBSSLMode   string
+	planLockTimeout string
 )
 
 var PlanCmd = &cobra.Command{
@@ -83,6 +84,7 @@ func init() {
 	PlanCmd.Flags().StringVar(&outputJSON, "output-json", "", "Output JSON format to stdout or file path")
 	PlanCmd.Flags().StringVar(&outputSQL, "output-sql", "", "Output SQL format to stdout or file path")
 	PlanCmd.Flags().BoolVar(&planNoColor, "no-color", false, "Disable colored output")
+	PlanCmd.Flags().StringVar(&planLockTimeout, "lock-timeout", "", "Maximum time to wait for a database lock while reading the schema (e.g., 30s, 5m, 1h). When set, a read that fails to acquire a lock is automatically retried with exponential backoff")
 
 	PlanCmd.MarkFlagRequired("file")
 }
@@ -110,6 +112,7 @@ func runPlan(cmd *cobra.Command, args []string) error {
 		Schema:           planSchema,
 		File:             planFile,
 		ConfigFile:       configFile,
+		LockTimeout:      planLockTimeout,
 	}
 	config.PlanDBConnection, err = util.PlanDBFromFlags(cmd, util.ConnectionConfig{
 		Host:            planDBHost,
@@ -165,6 +168,10 @@ type PlanConfig struct {
 	ApplicationName string
 	SSLMode         string
 
+	// LockTimeout is the lock_timeout of the target sessions, which the plan
+	// database never gets. When set, a read that times out is retried.
+	LockTimeout string
+
 	// ConfigFile is the project configuration file. Empty means pgschema.toml in
 	// the current directory, if present.
 	ConfigFile string
@@ -186,6 +193,14 @@ type PlanConfig struct {
 
 // TargetConfig returns a copy so callers can safely reuse their configuration.
 func (c *PlanConfig) TargetConfig() util.ConnectionConfig {
+	target := c.targetConnection()
+	if c.LockTimeout != "" {
+		target.LockTimeout = c.LockTimeout
+	}
+	return target
+}
+
+func (c *PlanConfig) targetConnection() util.ConnectionConfig {
 	if c.TargetConnection != nil {
 		return *c.TargetConnection
 	}

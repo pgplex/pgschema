@@ -172,6 +172,14 @@ pgschema apply --host staging-host --db myapp --user postgres --file current.sql
   By default, `pgschema` uses [smart qualification](#schema-qualification) and omits the schema prefix for objects in the dumped schema. With this flag, object names and references are schema-qualified (`schema.object`) — useful when the dump must resolve unambiguously regardless of `search_path`, or to simplify static analysis. A couple of positions are necessarily excepted (`CREATE INDEX` names, and same-schema type references) — see [Forced Qualification](#forced-qualification) below.
 </ParamField>
 
+<ParamField path="--lock-timeout" type="string">
+  Maximum time to wait for a database lock while reading the schema (e.g., '30s', '5m', '1h')
+
+  `dump` changes nothing on the target database, but its reads wait for an exclusive lock, such as the one a concurrent `ALTER TABLE` holds. If not specified, the read waits until the lock is released.
+
+  A read that times out is tried again with exponential backoff, up to three attempts in total. Each retry is reported on stderr.
+</ParamField>
+
 <ParamField path="--config" type="string">
   Path to the project configuration file. Defaults to `pgschema.toml` in the current directory, if present.
 
