@@ -20,16 +20,20 @@ type implicitPrivilege struct {
 
 type implicitPrivileges map[implicitPrivilege]bool
 
+// optionWithdrawn marks a default that gives the grant option on the target
+// and gives only the privilege in the desired state.
+const optionWithdrawn ir.DefaultAccess = -1
+
 func globalObjectPrivileges(current, desired *ir.Database, schema *ir.Schema) implicitPrivileges {
 	if desired == nil || desired.DefaultPrivileges == nil {
 		return nil
 	}
 	// The defaults the target grants today, with or without grant option.
-	granted := make(map[ir.GlobalDefaultKey]bool)
+	granted := make(map[ir.GlobalDefaultKey]ir.DefaultAccess)
 	if current != nil && current.DefaultPrivileges != nil {
 		for _, c := range current.DefaultPrivileges.Changes {
 			if c.Access != ir.DefaultNone {
-				granted[c.GlobalDefaultKey] = true
+				granted[c.GlobalDefaultKey] = c.Access
 			}
 		}
 	}
@@ -41,7 +45,8 @@ func globalObjectPrivileges(current, desired *ir.Database, schema *ir.Schema) im
 		// option must not take the privilege from existing objects.
 		// For PUBLIC revokes, avoid restoring access even on the first
 		// plan that declares the restrictive default.
-		if c.Grantee == c.Creator || (c.Access != ir.DefaultNone && !granted[c.GlobalDefaultKey]) {
+		was := granted[c.GlobalDefaultKey]
+		if c.Grantee == c.Creator || (c.Access != ir.DefaultNone && was == ir.DefaultNone) {
 			continue
 		}
 		owner := c.Creator
@@ -52,6 +57,10 @@ func globalObjectPrivileges(current, desired *ir.Database, schema *ir.Schema) im
 		}
 		key := implicitPrivilege{owner, c.ObjectType, c.GranteeName(), c.Privilege, c.Access}
 		implicit[key] = true
+		if c.Access == ir.DefaultGrant && was == ir.DefaultGrantOption {
+			key.access = optionWithdrawn
+			implicit[key] = true
+		}
 		if c.Access == ir.DefaultNone && c.Grantee == "" {
 			restricted[c.ObjectType] = true
 		}
@@ -83,7 +92,7 @@ func defaultObjectKind(kind ir.PrivilegeObjectType) string {
 // The plan database doesn't run global defaults. Leave matching grants alone,
 // but still compare every privilege the schema explicitly grants, including
 // changes of grant option. A single ACL can contain both kinds of grants.
-func (implicit implicitPrivileges) excludeGrants(old map[string]*ir.Privilege, desired map[string][]*ir.Privilege, database *ir.Database, diff *ddlDiff) {
+func (implicit implicitPrivileges) excludeGrants(old map[string]*ir.Privilege, desired map[string][]*ir.Privilege, database *ir.Database, schemaDefaults []*ir.DefaultPrivilege, diff *ddlDiff) {
 	// An explicit REVOKE GRANT OPTION FOR can apply to an existing
 	// grant even on the first plan that introduces a global default.
 	if database == nil || database.DefaultPrivileges == nil ||
@@ -118,9 +127,20 @@ func (implicit implicitPrivileges) excludeGrants(old map[string]*ir.Privilege, d
 			key.access = ir.DefaultGrant
 			if !implicit[key] {
 				kept = append(kept, priv)
-			} else if p.WithGrantOption {
-				// The default no longer gives the option. Take only the
-				// option back, as for the default itself.
+				continue
+			}
+			if !p.WithGrantOption {
+				continue
+			}
+			// The default gives the privilege without the option. Take
+			// only the option back, and only when the default itself
+			// loses it and no schema-level default still gives it.
+			key.access = optionWithdrawn
+			one := *p
+			one.Privileges = []string{priv}
+			if !implicit[key] || isPrivilegeCoveredByDefaultPrivileges(&one, schemaDefaults) {
+				kept = append(kept, priv)
+			} else {
 				diff.revokeGrantOption(p, priv)
 			}
 		}

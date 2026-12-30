@@ -76,7 +76,7 @@ Each listed role must exist or be created in the same plan under [`[cluster.role
 
 Even after you remove a creator from the list, pgschema reads the database-wide defaults of object owners and the deployment role. It preserves matching grants and restrictions on existing objects. PostgreSQL does not record whether a grant came from a default or a manual `GRANT`.
 
-Changing only `WITH GRANT OPTION` on a default keeps the privilege on existing objects. Adding the option affects future objects only. Removing it also takes the option, and nothing else, from existing objects.
+Changing only `WITH GRANT OPTION` on a default keeps the privilege on existing objects. Adding the option affects future objects only. Removing it also takes the option, and nothing else, from existing objects, unless an `IN SCHEMA` default still gives it.
 
 PostgreSQL does not retain the original creator after an object changes hands. For routines and types owned by someone other than the deployment role, pgschema preserves an existing restriction on `PUBLIC` if a database-wide default for that object class could explain it. This keeps a private function private across a schema handoff. To deliberately make a function public, write an explicit `GRANT EXECUTE ON FUNCTION ... TO PUBLIC`.
 

@@ -331,6 +331,32 @@ func TestGlobalDefaultPrivilegesGrantOptionChange(t *testing.T) {
 	db.requireNoChanges(t, "public")
 }
 
+// A schema-level default can give the grant option the database-wide one
+// doesn't. A table declared before that rule has no grant on the plan database.
+func TestGlobalDefaultPrivilegesSchemaGrantOption(t *testing.T) {
+	db := newTargetDB(t)
+	global := "ALTER DEFAULT PRIVILEGES FOR ROLE " + db.User + " GRANT SELECT ON TABLES TO schema_option_reader"
+	inSchema := "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO schema_option_reader WITH GRANT OPTION"
+	for _, statement := range []string{"CREATE ROLE schema_option_reader", global, inSchema, "CREATE TABLE schema_option_item (id integer)"} {
+		db.Exec(t, statement)
+	}
+	hasOption := func() int {
+		return db.Count(t, "SELECT has_table_privilege('schema_option_reader','schema_option_item','SELECT WITH GRANT OPTION')::int")
+	}
+	require.Equal(t, 1, hasOption())
+	writeFile(t, "pgschema.toml", "[database]\ndefault_privileges = [\""+db.User+"\"]")
+	writeFile(t, "schema.sql", "CREATE TABLE schema_option_item (id integer);\n"+global+";\n"+inSchema+";\n")
+	db.requireNoChanges(t, "public")
+
+	// Nor does the table lose it when the database-wide default does.
+	db.Exec(t, global+" WITH GRANT OPTION")
+	downgrade := db.plan(t, "public")
+	require.Equal(t, "ALTER DEFAULT PRIVILEGES FOR ROLE "+db.User+" REVOKE GRANT OPTION FOR SELECT ON TABLES FROM schema_option_reader;", strings.TrimSpace(sqlOf(downgrade)))
+	db.apply(t, "public", downgrade)
+	require.Equal(t, 1, hasOption())
+	db.requireNoChanges(t, "public")
+}
+
 // Check the interpretation of database-wide SQL against PostgreSQL itself.
 // Execute the original input only in this isolated test database, then plan
 // the same declarations against its catalogs, without applying a generated plan.
