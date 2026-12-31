@@ -1967,6 +1967,8 @@ SELECT
     a.aggkind AS aggregate_kind,                                  -- 'n' normal, 'o' ordered-set, 'h' hypothetical-set
     pg_get_function_arguments(p.oid) AS aggregate_signature,      -- aggregate-aware: emits ORDER BY for ordered/hypothetical
     pg_get_function_identity_arguments(p.oid) AS aggregate_identity_args,
+    oidvectortypes(p.proargtypes) AS aggregate_argument_types,     -- types only, as GRANT ... ON FUNCTION names an aggregate
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS aggregate_owner,
     format_type(p.prorettype, NULL) AS aggregate_return_type,
     p.proparallel AS parallel,                                    -- 's' safe, 'r' restricted, 'u' unsafe (default)
     -- Transition function and state

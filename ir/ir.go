@@ -680,6 +680,11 @@ type Aggregate struct {
 	SortOperator string `json:"sort_operator,omitempty"`
 
 	Comment string `json:"comment,omitempty"`
+
+	// ArgumentTypes is the argument types alone, as privileges name the
+	// aggregate: GRANT ... ON FUNCTION takes no ORDER BY and no argument names.
+	ArgumentTypes string `json:"-"`
+	Owner         string `json:"owner,omitempty"` // owner for dumping default privilege exceptions
 }
 
 // Procedure represents a database procedure
@@ -809,6 +814,12 @@ type RevokedDefaultPrivilege struct {
 	ObjectType PrivilegeObjectType `json:"object_type"`
 	ObjectName string              `json:"object_name"` // function signature or type name
 	Privileges []string            `json:"privileges"`  // [EXECUTE] or [USAGE]
+}
+
+// IsRoutine reports whether the type is one whose privileges name the object
+// by a signature: a function, a procedure or an aggregate.
+func (t PrivilegeObjectType) IsRoutine() bool {
+	return t == PrivilegeObjectTypeFunction || t == PrivilegeObjectTypeProcedure || t == PrivilegeObjectTypeAggregate
 }
 
 // GetObjectKey returns a unique identifier for the revoked default privilege

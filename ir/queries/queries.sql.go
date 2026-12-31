@@ -135,6 +135,8 @@ SELECT
     a.aggkind AS aggregate_kind,                                  -- 'n' normal, 'o' ordered-set, 'h' hypothetical-set
     pg_get_function_arguments(p.oid) AS aggregate_signature,      -- aggregate-aware: emits ORDER BY for ordered/hypothetical
     pg_get_function_identity_arguments(p.oid) AS aggregate_identity_args,
+    oidvectortypes(p.proargtypes) AS aggregate_argument_types,     -- types only, as GRANT ... ON FUNCTION names an aggregate
+    COALESCE(pg_get_userbyid(p.proowner), '')::text AS aggregate_owner,
     format_type(p.prorettype, NULL) AS aggregate_return_type,
     p.proparallel AS parallel,                                    -- 's' safe, 'r' restricted, 'u' unsafe (default)
     -- Transition function and state
@@ -255,6 +257,8 @@ type GetAggregatesForSchemaRow struct {
 	AggregateKind          interface{}    `db:"aggregate_kind" json:"aggregate_kind"`
 	AggregateSignature     sql.NullString `db:"aggregate_signature" json:"aggregate_signature"`
 	AggregateIdentityArgs  sql.NullString `db:"aggregate_identity_args" json:"aggregate_identity_args"`
+	AggregateArgumentTypes sql.NullString `db:"aggregate_argument_types" json:"aggregate_argument_types"`
+	AggregateOwner         sql.NullString `db:"aggregate_owner" json:"aggregate_owner"`
 	AggregateReturnType    sql.NullString `db:"aggregate_return_type" json:"aggregate_return_type"`
 	Parallel               interface{}    `db:"parallel" json:"parallel"`
 	TransitionFunction     sql.NullString `db:"transition_function" json:"transition_function"`
@@ -298,6 +302,8 @@ func (q *Queries) GetAggregatesForSchema(ctx context.Context, dollar_1 sql.NullS
 			&i.AggregateKind,
 			&i.AggregateSignature,
 			&i.AggregateIdentityArgs,
+			&i.AggregateArgumentTypes,
+			&i.AggregateOwner,
 			&i.AggregateReturnType,
 			&i.Parallel,
 			&i.TransitionFunction,

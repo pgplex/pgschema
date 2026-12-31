@@ -1,0 +1,18 @@
+Plan: 2 to drop.
+
+Summary by type:
+  privileges: 1 to drop
+  revoked default privileges: 1 to drop
+
+Privileges:
+  - app_user
+
+Revoked default privileges:
+  - total(integer)
+
+SQL to be executed:
+--------------------------------------------------
+
+GRANT EXECUTE ON FUNCTION total(integer) TO PUBLIC;
+
+REVOKE EXECUTE ON FUNCTION total(integer) FROM app_user;

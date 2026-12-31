@@ -333,8 +333,8 @@ func privilegeObjectTypeMatchesDefault(privType ir.PrivilegeObjectType, defaultT
 		return defaultType == ir.DefaultPrivilegeObjectTypeSequences
 	case ir.PrivilegeObjectTypeFunction:
 		return defaultType == ir.DefaultPrivilegeObjectTypeFunctions
-	case ir.PrivilegeObjectTypeProcedure:
-		return defaultType == ir.DefaultPrivilegeObjectTypeFunctions // Procedures use FUNCTIONS default
+	case ir.PrivilegeObjectTypeProcedure, ir.PrivilegeObjectTypeAggregate:
+		return defaultType == ir.DefaultPrivilegeObjectTypeFunctions // Procedures and aggregates use the FUNCTIONS default
 	case ir.PrivilegeObjectTypeType:
 		return defaultType == ir.DefaultPrivilegeObjectTypeTypes
 	default:

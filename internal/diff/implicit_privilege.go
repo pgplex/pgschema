@@ -228,6 +228,32 @@ func (d *ddlDiff) globalExceptions(database *ir.Database, desired map[string][]*
 	for _, p := range d.addedProcedures {
 		add(ir.PrivilegeObjectTypeProcedure, procedurePrivilegeObjectName(p), p.Owner)
 	}
+	// A privilege names an aggregate as the catalog renders it. Take that
+	// name from a privilege on the aggregate wherever there is one.
+	aggregateNames := make(map[string]string)
+	noteAggregate := func(kind ir.PrivilegeObjectType, name string) {
+		if kind == ir.PrivilegeObjectTypeAggregate {
+			aggregateNames[privilegeRoutineKey(name)] = name
+		}
+	}
+	for _, privileges := range desired {
+		for _, p := range privileges {
+			noteAggregate(p.ObjectType, p.ObjectName)
+		}
+	}
+	for _, p := range defaults.Exceptions {
+		noteAggregate(p.ObjectType, p.ObjectName)
+	}
+	for _, r := range newPublic {
+		noteAggregate(r.ObjectType, r.ObjectName)
+	}
+	for _, a := range d.addedAggregates {
+		name, ok := aggregateNames[aggregatePrivilegeKey(a)]
+		if !ok {
+			name = ir.QuoteIdentifier(a.Name) + "(" + a.ArgumentTypes + ")"
+		}
+		add(ir.PrivilegeObjectTypeAggregate, name, a.Owner)
+	}
 	slices.SortStableFunc(exceptions, func(a, b *ir.Privilege) int {
 		if order := strings.Compare(a.GetObjectKey(), b.GetObjectKey()); order != 0 {
 			return order

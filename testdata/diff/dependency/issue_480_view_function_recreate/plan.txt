@@ -1,10 +1,11 @@
-Plan: 7 to add, 2 to modify, 1 to drop.
+Plan: 8 to add, 2 to modify, 1 to drop.
 
 Summary by type:
   functions: 3 to add, 1 to drop
   aggregates: 2 to add
   tables: 1 to modify
   views: 2 to add, 1 to modify
+  revoked default privileges: 1 to add
 
 Functions:
   - fn_create_user
@@ -24,6 +25,9 @@ Views:
   + vw_active
   ~ vw_users
   + vw_users_count
+
+Revoked default privileges:
+  + agg_users_count(vw_users)
 
 SQL to be executed:
 --------------------------------------------------
@@ -102,3 +106,5 @@ CREATE AGGREGATE agg_users_count(vw_users) (
 CREATE OR REPLACE VIEW vw_users_count AS
  SELECT agg_users_count(vw_users.*) AS n
    FROM vw_users;
+
+REVOKE EXECUTE ON FUNCTION agg_users_count(vw_users) FROM PUBLIC;

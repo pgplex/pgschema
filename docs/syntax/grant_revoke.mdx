@@ -15,7 +15,7 @@ privilege_list ::= privilege [, ...]
 
 privilege ::= SELECT | INSERT | UPDATE | DELETE | TRUNCATE | REFERENCES | TRIGGER   -- for tables
             | USAGE | SELECT | UPDATE                                                 -- for sequences
-            | EXECUTE                                                                 -- for functions/procedures
+            | EXECUTE                                                                 -- for functions/procedures/aggregates
             | USAGE                                                                   -- for types/domains
 
 column_privilege_list ::= column_privilege [, ...]
@@ -29,6 +29,7 @@ object_type ::= TABLE | SEQUENCE | FUNCTION | PROCEDURE | TYPE
 
 object_name ::= [schema.]name
               | [schema.]function_name(argument_types)   -- for functions/procedures
+              | [schema.]aggregate_name(argument_types)  -- for aggregates, with FUNCTION
 
 grantee ::= role_name | PUBLIC
 ```
@@ -39,6 +40,7 @@ pgschema understands the following `GRANT`/`REVOKE` features:
 - **Column-level privileges**: SELECT, INSERT, UPDATE, REFERENCES on specific columns
 - **Sequence privileges**: USAGE, SELECT, UPDATE
 - **Function/Procedure privileges**: EXECUTE (with function signature)
+- **Aggregate privileges**: EXECUTE, written `ON FUNCTION` with the argument types
 - **Type/Domain privileges**: USAGE
 - **WITH GRANT OPTION**: Allow grantee to grant the same privileges to others
 - **REVOKE GRANT OPTION FOR**: Revoke only the grant option while keeping the privilege
@@ -89,6 +91,20 @@ GRANT EXECUTE ON FUNCTION calculate_total(integer, numeric) TO api_role;
 -- Revoke default PUBLIC access to a function
 REVOKE EXECUTE ON FUNCTION get_user_data(integer) FROM PUBLIC;
 ```
+
+### Grant aggregate privileges
+
+PostgreSQL has no `GRANT ... ON AGGREGATE`. An aggregate is named with `FUNCTION` and its argument types, without argument names and, for an ordered-set aggregate, without `ORDER BY`:
+
+```sql
+REVOKE EXECUTE ON FUNCTION order_total(numeric) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION order_total(numeric) TO api_role;
+
+-- CREATE AGGREGATE my_percentile(double precision ORDER BY anyelement) (...)
+GRANT EXECUTE ON FUNCTION my_percentile(double precision, anyelement) TO api_role;
+```
+
+A change to an aggregate's definition drops and creates it, which discards its privileges. The plan grants and revokes them again after the `CREATE AGGREGATE`.
 
 ### Grant sequence privileges
 

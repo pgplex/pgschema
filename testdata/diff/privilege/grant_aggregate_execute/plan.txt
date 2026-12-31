@@ -1,0 +1,31 @@
+Plan: 4 to add.
+
+Summary by type:
+  aggregates: 1 to add
+  privileges: 2 to add
+  revoked default privileges: 1 to add
+
+Aggregates:
+  + Capped Total
+
+Privileges:
+  + app_user
+  + app_user
+
+Revoked default privileges:
+  + total(integer)
+
+SQL to be executed:
+--------------------------------------------------
+
+CREATE AGGREGATE "Capped Total"(amount integer) (
+    SFUNC = add_capped,
+    STYPE = integer,
+    INITCOND = '0'
+);
+
+REVOKE EXECUTE ON FUNCTION total(integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "Capped Total"(integer) TO app_user WITH GRANT OPTION;
+
+GRANT EXECUTE ON FUNCTION total(integer) TO app_user;
