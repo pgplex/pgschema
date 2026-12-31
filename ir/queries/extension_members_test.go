@@ -178,7 +178,7 @@ func TestExtensionMembers(t *testing.T) {
 	rows, err := q.GetTablesForSchema(ctx, sql.NullString{String: "extension595_other", Valid: true})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	require.Equal(t, "member595_table", rows[0].TableName)
+	require.Equal(t, "member595_table", rows[0].TableName.String)
 }
 
 func extensionRows[T any](rows []T, err error) (string, error) {

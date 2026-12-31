@@ -650,8 +650,8 @@ GRANT SELECT (id) ON partial TO row_reader;
 	require.Equal(t, [][]any{{"1", "red"}}, rowText(color.Rows))
 	require.False(t, color.KeyFromSequence)
 
-	// information_schema.columns hides the non-key column from this reader.
-	// A partial projection must fail before the caller can use it as a full row.
+	// This reader may select the key column only. The rows are not read, and
+	// the error names the privilege that is missing.
 	schemaIR, err = inspectData(reader, "public", listed("partial"))
 	require.ErrorContains(t, err, "1 of its 2 columns")
 	require.Nil(t, schemaIR)

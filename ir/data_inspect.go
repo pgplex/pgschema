@@ -178,9 +178,9 @@ func readIncomingForeignKeys(ctx context.Context, tx queries.DBTX, tables []*Tab
 	return nil
 }
 
-// columnCountQuery counts the columns a table has. $1 is the table, qualified
-// and quoted. pg_attribute lists them all, whatever the reader may select.
-const columnCountQuery = `SELECT pg_catalog.count(*) FROM pg_catalog.pg_attribute WHERE attrelid = $1::pg_catalog.regclass AND attnum > 0 AND NOT attisdropped`
+// readableColumnsQuery counts the columns of a table the reader may select,
+// and all of its columns. $1 is the table, qualified and quoted.
+const readableColumnsQuery = `SELECT pg_catalog.count(*) FILTER (WHERE pg_catalog.has_column_privilege(attrelid, attnum, 'SELECT')), pg_catalog.count(*) FROM pg_catalog.pg_attribute WHERE attrelid = $1::pg_catalog.regclass AND attnum > 0 AND NOT attisdropped`
 
 // keyCastQuery reports whether the type of a column has a cast to text that
 // runs a function of the user's own. $1 is the table, qualified and quoted,
@@ -198,10 +198,8 @@ const keyCastQuery = `SELECT EXISTS (
 // checkDataTableRead makes sure the rows of a table can be read for what they
 // are, before they are read.
 //
-// The columns of the IR come from information_schema.columns, which leaves
-// out a column the reader holds no privilege on. RowQuery would then not ask
-// for it, PostgreSQL would have nothing to refuse, and the rows would be
-// compared and written without the column.
+// The reader needs SELECT on every column. Without it PostgreSQL refuses the
+// query for the rows, and this says which privilege is missing and why.
 //
 // The values are read with a cast to text (see RowQuery), and a cast function
 // of the user's own for the type of a primary key column decides the text the
@@ -211,12 +209,12 @@ const keyCastQuery = `SELECT EXISTS (
 func checkDataTableRead(ctx context.Context, tx queries.DBTX, table *Table) error {
 	qualified := QuoteIdentifier(table.Schema) + "." + QuoteIdentifier(table.Name)
 
-	var columns int
-	if err := tx.QueryRowContext(ctx, columnCountQuery, qualified).Scan(&columns); err != nil {
+	var readable, columns int
+	if err := tx.QueryRowContext(ctx, readableColumnsQuery, qualified).Scan(&readable, &columns); err != nil {
 		return fmt.Errorf("failed to count the columns of table %q: %w", table.Name, err)
 	}
-	if columns != len(table.Columns) {
-		return fmt.Errorf("table %q: the database user sees %d of its %d columns; reading the rows of a table listed under [data] needs the SELECT privilege on the whole table, not on some of its columns", table.Name, len(table.Columns), columns)
+	if readable != columns {
+		return fmt.Errorf("table %q: the database user may read %d of its %d columns; reading the rows of a table listed under [data] needs the SELECT privilege on the whole table", table.Name, readable, columns)
 	}
 
 	for _, column := range table.PrimaryKeyColumns() {

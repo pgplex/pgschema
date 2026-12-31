@@ -69,7 +69,20 @@ SELECT
         SELECT format('toast.%I=%L', option_name, option_value)
         FROM pg_catalog.pg_options_to_table(toast.reloptions)
     )::text[] AS storage_parameters
-FROM information_schema.tables t
+FROM (
+    -- information_schema.tables without its privilege filter. The view lists
+    -- only the tables the current role owns or has a privilege on, so under
+    -- --role an existing table of another role was planned as a new one.
+    SELECT
+        nc.nspname::information_schema.sql_identifier AS table_schema,
+        rel.relname::information_schema.sql_identifier AS table_name,
+        (CASE WHEN rel.relkind IN ('r', 'p') THEN 'BASE TABLE'
+              WHEN rel.relkind = 'v' THEN 'VIEW'
+         END)::information_schema.character_data AS table_type
+    FROM pg_catalog.pg_class rel
+    JOIN pg_catalog.pg_namespace nc ON nc.oid = rel.relnamespace
+    WHERE rel.relkind IN ('r', 'p', 'v')
+) t
 LEFT JOIN pg_namespace n ON n.nspname = t.table_schema
 LEFT JOIN pg_class c ON c.relname = t.table_name AND c.relnamespace = n.oid
 LEFT JOIN pg_class toast ON toast.oid = c.reltoastrelid
@@ -337,7 +350,49 @@ WITH column_base AS (
         ad.adbin,
         ad.adrelid,
         cl.oid AS table_oid
-    FROM information_schema.columns c
+    FROM (
+        -- The columns of information_schema.columns that are read here, with
+        -- the expressions of the view and without its privilege filter. The
+        -- view lists only the columns the current role may read or write, so
+        -- a role without a privilege on a table saw none of its columns.
+        SELECT
+            nc.nspname::information_schema.sql_identifier AS table_schema,
+            rel.relname::information_schema.sql_identifier AS table_name,
+            att.attname::information_schema.sql_identifier AS column_name,
+            att.attnum::information_schema.cardinal_number AS ordinal_position,
+            (CASE WHEN att.attgenerated = '' THEN pg_get_expr(def.adbin, def.adrelid) END)::information_schema.character_data AS column_default,
+            (CASE WHEN att.attnotnull OR (typ.typtype = 'd' AND typ.typnotnull) THEN 'NO' ELSE 'YES' END)::information_schema.yes_or_no AS is_nullable,
+            (CASE WHEN typ.typtype = 'd' THEN
+                CASE WHEN bt.typelem <> 0 AND bt.typlen = -1 THEN 'ARRAY'
+                     WHEN nbt.nspname = 'pg_catalog' THEN format_type(typ.typbasetype, null)
+                     ELSE 'USER-DEFINED' END
+             ELSE
+                CASE WHEN typ.typelem <> 0 AND typ.typlen = -1 THEN 'ARRAY'
+                     WHEN nt.nspname = 'pg_catalog' THEN format_type(att.atttypid, null)
+                     ELSE 'USER-DEFINED' END
+             END)::information_schema.character_data AS data_type,
+            information_schema._pg_char_max_length(information_schema._pg_truetypid(att, typ), information_schema._pg_truetypmod(att, typ))::information_schema.cardinal_number AS character_maximum_length,
+            information_schema._pg_numeric_precision(information_schema._pg_truetypid(att, typ), information_schema._pg_truetypmod(att, typ))::information_schema.cardinal_number AS numeric_precision,
+            information_schema._pg_numeric_scale(information_schema._pg_truetypid(att, typ), information_schema._pg_truetypmod(att, typ))::information_schema.cardinal_number AS numeric_scale,
+            COALESCE(bt.typname, typ.typname)::information_schema.sql_identifier AS udt_name,
+            (CASE WHEN att.attidentity IN ('a', 'd') THEN 'YES' ELSE 'NO' END)::information_schema.yes_or_no AS is_identity,
+            (CASE att.attidentity WHEN 'a' THEN 'ALWAYS' WHEN 'd' THEN 'BY DEFAULT' END)::information_schema.character_data AS identity_generation,
+            seq.seqstart::information_schema.character_data AS identity_start,
+            seq.seqincrement::information_schema.character_data AS identity_increment,
+            seq.seqmax::information_schema.character_data AS identity_maximum,
+            seq.seqmin::information_schema.character_data AS identity_minimum,
+            (CASE WHEN seq.seqcycle THEN 'YES' ELSE 'NO' END)::information_schema.yes_or_no AS identity_cycle
+        FROM (pg_catalog.pg_attribute att LEFT JOIN pg_catalog.pg_attrdef def ON att.attrelid = def.adrelid AND att.attnum = def.adnum)
+        JOIN (pg_catalog.pg_class rel JOIN pg_catalog.pg_namespace nc ON rel.relnamespace = nc.oid) ON att.attrelid = rel.oid
+        JOIN (pg_catalog.pg_type typ JOIN pg_catalog.pg_namespace nt ON typ.typnamespace = nt.oid) ON att.atttypid = typ.oid
+        LEFT JOIN (pg_catalog.pg_type bt JOIN pg_catalog.pg_namespace nbt ON bt.typnamespace = nbt.oid)
+            ON typ.typtype = 'd' AND typ.typbasetype = bt.oid
+        LEFT JOIN (pg_catalog.pg_depend seqdep JOIN pg_catalog.pg_sequence seq ON seqdep.classid = 'pg_catalog.pg_class'::regclass AND seqdep.objid = seq.seqrelid AND seqdep.deptype = 'i')
+            ON seqdep.refclassid = 'pg_catalog.pg_class'::regclass AND seqdep.refobjid = rel.oid AND seqdep.refobjsubid = att.attnum
+        WHERE att.attnum > 0
+            AND NOT att.attisdropped
+            AND rel.relkind IN ('r', 'v', 'f', 'p')
+    ) c
     LEFT JOIN pg_namespace n ON n.nspname = c.table_schema
     LEFT JOIN pg_class cl ON cl.relname = c.table_name AND cl.relnamespace = n.oid
     LEFT JOIN pg_description d ON d.objoid = cl.oid AND d.classoid = 'pg_class'::regclass AND d.objsubid = c.ordinal_position
@@ -1852,7 +1907,26 @@ SELECT
     -- Planner cost estimate (COST n), text for the same reason
     p.procost::text AS execution_cost,
     COALESCE(p.proconfig, '{}') AS set_config
-FROM information_schema.routines r
+FROM (
+    -- The columns of information_schema.routines that are read here, without
+    -- the privilege filter of the view, which leaves out a routine the
+    -- current role neither owns nor may execute.
+    SELECT
+        nameconcatoid(pr.proname, pr.oid)::information_schema.sql_identifier AS specific_name,
+        rn.nspname::information_schema.sql_identifier AS routine_schema,
+        pr.proname::information_schema.sql_identifier AS routine_name,
+        (CASE pr.prokind WHEN 'f' THEN 'FUNCTION' WHEN 'p' THEN 'PROCEDURE' END)::information_schema.character_data AS routine_type,
+        (CASE WHEN pr.prokind = 'p' THEN NULL
+              WHEN rt.typelem <> 0 AND rt.typlen = -1 THEN 'ARRAY'
+              WHEN rtn.nspname = 'pg_catalog' THEN format_type(rt.oid, null)
+              ELSE 'USER-DEFINED' END)::information_schema.character_data AS data_type,
+        upper(lang.lanname)::information_schema.character_data AS external_language
+    FROM pg_catalog.pg_namespace rn
+    JOIN pg_catalog.pg_proc pr ON rn.oid = pr.pronamespace
+    JOIN pg_catalog.pg_language lang ON pr.prolang = lang.oid
+    LEFT JOIN (pg_catalog.pg_type rt JOIN pg_catalog.pg_namespace rtn ON rt.typnamespace = rtn.oid)
+        ON pr.prorettype = rt.oid AND pr.prokind <> 'p'
+) r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
@@ -1915,7 +1989,26 @@ SELECT
     COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner,
     p.prosecdef AS is_security_definer,
     COALESCE(p.proconfig, '{}') AS set_config
-FROM information_schema.routines r
+FROM (
+    -- The columns of information_schema.routines that are read here, without
+    -- the privilege filter of the view, which leaves out a routine the
+    -- current role neither owns nor may execute.
+    SELECT
+        nameconcatoid(pr.proname, pr.oid)::information_schema.sql_identifier AS specific_name,
+        rn.nspname::information_schema.sql_identifier AS routine_schema,
+        pr.proname::information_schema.sql_identifier AS routine_name,
+        (CASE pr.prokind WHEN 'f' THEN 'FUNCTION' WHEN 'p' THEN 'PROCEDURE' END)::information_schema.character_data AS routine_type,
+        (CASE WHEN pr.prokind = 'p' THEN NULL
+              WHEN rt.typelem <> 0 AND rt.typlen = -1 THEN 'ARRAY'
+              WHEN rtn.nspname = 'pg_catalog' THEN format_type(rt.oid, null)
+              ELSE 'USER-DEFINED' END)::information_schema.character_data AS data_type,
+        upper(lang.lanname)::information_schema.character_data AS external_language
+    FROM pg_catalog.pg_namespace rn
+    JOIN pg_catalog.pg_proc pr ON rn.oid = pr.pronamespace
+    JOIN pg_catalog.pg_language lang ON pr.prolang = lang.oid
+    LEFT JOIN (pg_catalog.pg_type rt JOIN pg_catalog.pg_namespace rtn ON rt.typnamespace = rtn.oid)
+        ON pr.prorettype = rt.oid AND pr.prokind <> 'p'
+) r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
