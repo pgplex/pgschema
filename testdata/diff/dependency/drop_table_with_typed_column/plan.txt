@@ -1,0 +1,22 @@
+Plan: 1 to modify, 1 to drop.
+
+Summary by type:
+  tables: 1 to modify, 1 to drop
+
+Tables:
+  - point_pair
+  ~ shape
+    - corner (column)
+    - corners (column)
+    - shape_corner_idx (index)
+
+SQL to be executed:
+--------------------------------------------------
+
+DROP TABLE IF EXISTS point_pair CASCADE;
+
+ALTER TABLE shape DROP COLUMN IF EXISTS corner;
+
+ALTER TABLE shape DROP COLUMN IF EXISTS corners;
+
+DROP INDEX IF EXISTS shape_corner_idx;

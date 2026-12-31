@@ -1,0 +1,42 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "acc19801af76b59b6c977029991f064a44a96b2a2d2e3b892544a96153a2957b"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "DROP AGGREGATE IF EXISTS total(integer);",
+          "can_run_in_transaction": true,
+          "type": "aggregate",
+          "operation": "drop",
+          "path": "public.total"
+        },
+        {
+          "sql": "DROP FUNCTION IF EXISTS add_old(integer, integer);",
+          "can_run_in_transaction": true,
+          "type": "function",
+          "operation": "drop",
+          "path": "public.add_old"
+        },
+        {
+          "sql": "CREATE OR REPLACE FUNCTION add_new(\n    integer,\n    integer\n)\nRETURNS integer\nLANGUAGE sql\nVOLATILE\nAS $_$select $1 + $2\n$_$;",
+          "can_run_in_transaction": true,
+          "type": "function",
+          "operation": "create",
+          "path": "public.add_new"
+        },
+        {
+          "sql": "CREATE AGGREGATE total(integer) (\n    SFUNC = add_new,\n    STYPE = integer\n);",
+          "can_run_in_transaction": true,
+          "type": "aggregate",
+          "operation": "create",
+          "path": "public.total"
+        }
+      ]
+    }
+  ]
+}
