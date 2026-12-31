@@ -1,369 +1,98 @@
 ---
 title: "Modular Schema Files"
+description: "Split a schema into SQL files and control the order in which pgschema loads them."
 ---
 
-For large schemas and teams, managing your database schema as a single file becomes unwieldy. The [`dump --multi-file`](/cli/dump#param-multi-file) option allows you to split your schema into modular files organized by database objects, enabling better collaboration, clearer ownership, and easier maintenance.
+Keep one entry file, such as `schema/main.sql`, and use `\i` to include the files that define your tables, views and other objects. Pass the entry file to `plan` or `apply --file` so pgschema sees the whole schema.
 
-This approach is ideal for:
-- Large schemas with hundreds of tables, views, and functions
-- Teams where different developers/teams own different parts of the schema
-- Schemas that need granular code review processes
+## File organization
 
-## Workflow
-
-### Step 1: Initialize Multi-File Structure
-
-Set up your schema directory structure and dump your existing schema into multiple files:
+To start from an existing database, run [`dump --multi-file`](/cli/dump#param-multi-file) with the path to the entry file.
 
 ```bash
-# Create schema directory
-mkdir -p schema
-
-# Dump existing database schema into multiple files
 pgschema dump --host localhost --db myapp --user postgres \
   --multi-file --file schema/main.sql
-
-# Examine the generated structure
-tree schema/
-# schema/
-# ├── main.sql              # Main entry file with \i directives
-# ├── tables/
-# │   ├── users.sql
-# │   ├── orders.sql
-# │   └── products.sql
-# ├── views/
-# │   ├── user_orders.sql
-# │   └── product_stats.sql
-# └── functions/
-#     ├── calculate_discount.sql
-#     └── update_inventory.sql
-
-# View the main.sql file
-cat schema/main.sql
-# \i tables/users.sql
-# \i tables/orders.sql
-# \i tables/products.sql
-# \i views/user_orders.sql
-# \i views/product_stats.sql
-# \i functions/calculate_discount.sql
-# \i functions/update_inventory.sql
-
-# Create CODEOWNERS file for GitHub to define team ownership
-cat > .github/CODEOWNERS << 'EOF'
-schema/tables/users* @user-team
-schema/tables/orders* @orders-team  
-schema/tables/products* @inventory-team
-schema/views/user_* @user-team
-schema/views/order_* @orders-team
-schema/functions/*inventory* @inventory-team
-EOF
 ```
 
-Each database object is now in its own file, organized by object type for easy navigation and maintenance. A table's file also holds its indexes, triggers, policies and comments.
+For a schema with two tables and a view, the dump creates this layout.
 
-### Step 2: Development Workflow
-
-Use the multi-file structure to define the desired state of your schema components:
-
-```bash
-# Edit schema files to define the desired state
-# Example: Update users table to include new column
-cat > schema/tables/users.sql << 'EOF'
-CREATE TABLE users (
-    id SERIAL PRIMARY KEY,
-    email VARCHAR(255) UNIQUE NOT NULL,
-    name VARCHAR(100) NOT NULL,
-    created_at TIMESTAMP DEFAULT NOW(),
-    last_login TIMESTAMP  -- New desired column
-);
-EOF
-
-# Generate plan to see what changes are needed
-pgschema plan --host localhost --db myapp --user postgres \
-  --file schema/main.sql \
-  --output-json plan.json \
-  --output-human plan.txt
-
-# Review the plan to see migration steps
-cat plan.txt
-
-# Apply changes after review
-pgschema apply --host localhost --db myapp --user postgres --plan plan.json
-```
-
-Each team defines the desired state of their schema components, and pgschema generates the necessary migration steps.
-
-### Step 3: Team Collaboration
-
-Teams work on separate branches and test independently before combining changes for production deployment:
-
-```bash
-# Team A develops and tests their changes in isolation
-git checkout -b feature/user-profile-enhancements
-# ... modify schema/tables/users.sql and related files ...
-
-# Test Team A changes independently
-pgschema plan --host test-a.db.com --db myapp --user postgres \
-  --file schema/main.sql --output-json team-a-plan.json
-pgschema apply --host test-a.db.com --db myapp --user postgres \
-  --plan team-a-plan.json
-
-# Team B develops and tests their changes separately  
-git checkout -b feature/inventory-tracking
-# ... modify schema/tables/products.sql and related files ...
-
-# Test Team B changes independently
-pgschema plan --host test-b.db.com --db myapp --user postgres \
-  --file schema/main.sql --output-json team-b-plan.json
-pgschema apply --host test-b.db.com --db myapp --user postgres \
-  --plan team-b-plan.json
-
-# Combine changes for production deployment
-git checkout main
-git merge feature/user-profile-enhancements
-git merge feature/inventory-tracking
-
-# Generate single combined plan for production
-pgschema plan --host prod.db.com --db myapp --user postgres \
-  --file schema/main.sql \
-  --output-json prod_plan.json \
-  --output-human prod_plan.txt
-
-# Review combined plan before production deployment
-cat prod_plan.txt
-```
-
-Each team validates their changes independently in test environments, then combines into a coordinated production deployment.
-
-### Step 4: Production Deployment
-
-Deploy schema changes safely to production using the established multi-file workflow:
-
-```bash
-# Generate production deployment plan
-pgschema plan --host prod.db.com --db myapp --user postgres \
-  --file schema/main.sql \
-  --output-json prod_plan.json \
-  --output-human prod_plan.txt
-
-# Review production plan thoroughly
-less prod_plan.txt
-
-# Apply to production (consider maintenance windows)
-pgschema apply --host prod.db.com --db myapp --user postgres \
-  --plan prod_plan.json \
-  --lock-timeout 30s
-
-# Verify deployment success
-mkdir -p verification/
-pgschema dump --host prod.db.com --db myapp --user postgres \
-  --multi-file --file verification/main.sql
-
-# Compare entire schema structure recursively
-diff -r schema/ verification/
-
-# Clean up verification files
-rm -rf verification/
-```
-
-## Ordering Requirements
-
-pgschema applies your schema files in the order of their `\i` directives (and alphabetically within [folder includes](#folder-includes)) to build the desired state. Most objects resolve regardless of order, but some objects depend on others existing **at creation time**. When a dependency is created after the object that references it, you'll see an error such as:
-
-```
-Error: failed to apply desired state: ... type "recipe_user_save" does not exist (SQLSTATE 42704)
-```
-
-The most common dependency that requires ordering is a function whose **return type or arguments reference a table's row type**:
-
-```sql
-CREATE FUNCTION accept_extracted_recipes(recipe_ids uuid[])
-RETURNS SETOF recipe_user_save   -- depends on the recipe_user_save table existing
-LANGUAGE plpgsql AS $$ ... $$;
-```
-
-Here the `recipe_user_save` table must be included **before** the function. Other cases that require the referenced object first include `%ROWTYPE` parameters, table- or composite-typed arguments, and domains used in table columns.
-
-<Note>
-Schema qualification (`public.recipe_user_save`) does **not** affect this — pgschema strips the target-schema prefix internally. Only the include order matters.
-</Note>
-
-The `main.sql` generated by `dump --multi-file` orders its `\i` directives by dependency rather than by directory, so a function that uses a table's or view's row type is included after that relation even though it lives under `functions/`. You need to manage ordering yourself when you write or edit `main.sql` by hand, for example with [Custom Organization](#custom-organization). In that case, make sure tables (and any other referenced objects) are included before the functions, views, and procedures that depend on them:
-
-```sql
--- main.sql — referenced objects first
-\i tables/recipe_user_save.sql
--- ... other tables ...
-\i functions/accept_extracted_recipes.sql
-```
-
-## File Organization Strategies
-
-### By Object Type (Default)
-
-pgschema generates files organized by database object type:
-
-```
-schema/
-├── main.sql               # Generated with \i directives
-├── types/
-├── domains/
-├── sequences/
-├── tables/                # Each table with its indexes, triggers and policies
-├── views/
-├── materialized_views/
-├── functions/
-├── procedures/
-├── aggregates/
-├── privileges/
-├── default_privileges/
-└── data/                  # Rows of the tables listed under [data]
-```
-
-Only the directories your schema needs are created. `constraints/`, `indexes/` and `policies/` hold the statements that [must run after the tables](/cli/dump#multi-file-output), such as a foreign key in a cycle. `data/` holds the rows of [managed tables](/workflow/config-data).
-
-### Custom Organization
-
-You can reorganize files into any structure you prefer and update the `\i` directives in `main.sql`:
-
-#### By Business Domain
-```
-schema/
-├── main.sql               # Updated with custom \i paths
-├── user_management/
-│   ├── users_table.sql
-│   ├── user_sessions_table.sql
-│   └── hash_password_function.sql
-├── inventory/
-│   ├── products_table.sql
-│   ├── inventory_table.sql
-│   └── update_stock_procedure.sql
-└── orders/
-    ├── orders_table.sql
-    ├── order_items_table.sql
-    └── calculate_total_function.sql
-```
-
-Update `main.sql` to match your structure:
-```sql
--- main.sql with custom organization
-\i user_management/users_table.sql
-\i user_management/user_sessions_table.sql  
-\i inventory/products_table.sql
-\i inventory/inventory_table.sql
-\i orders/orders_table.sql
-\i orders/order_items_table.sql
-\i user_management/hash_password_function.sql
-\i inventory/update_stock_procedure.sql
-\i orders/calculate_total_function.sql
-```
-
-#### Hybrid Approach
-```
+```text
 schema/
 ├── main.sql
-├── core/
-│   ├── tables/
-│   └── functions/
-├── user_management/
-│   ├── tables/
-│   └── views/
-└── reporting/
-    ├── views/
-    └── materialized_views/
-```
-
-The key is ensuring your `main.sql` file contains the correct `\i` directives that match your chosen file organization.
-
-### Folder Includes
-
-The `\i` directive supports including entire folders by adding a trailing slash (`/`). This automatically includes all `.sql` files in the folder in alphabetical order, and recursively processes any subdirectories:
-
-```
-schema/
-├── main.sql
-├── types/
-│   ├── address.sql
-│   ├── order_status.sql
-│   └── user_status.sql
 ├── tables/
 │   ├── orders.sql
 │   └── users.sql
-└── functions/
-    ├── auth/
-    │   └── validate_user.sql
-    ├── calculate_total.sql
-    └── update_timestamp.sql
+└── views/
+    └── user_orders.sql
 ```
 
-Using folder includes in `main.sql`:
-```sql
--- Include all types (processed alphabetically: address, order_status, user_status)
-\i types/
+A table's file usually includes its indexes, triggers, policies and comments. The dump writes [statements that must run later](/cli/dump#multi-file-output) to separate files under `constraints/`, `indexes/` or `policies/`. Rows of [managed tables](/workflow/config-data) go under `data/`.
 
--- Include all tables (processed alphabetically: orders, users)
-\i tables/
+## Include files
 
--- Include all functions recursively (auth/validate_user, calculate_total, update_timestamp)
-\i functions/
-```
+Put each `\i` directive on its own line. pgschema reads the files in the order listed.
 
-Key behaviors:
-- Files are processed in **alphabetical order** by filename
-- Subdirectories are processed recursively using **depth-first search**
-- Only `.sql` files are included; other files are ignored
-- Folder paths must end with `/` to be recognized as folders
-- Error if folder doesn't exist or if you try to include a file as a folder
-
-### Nested Includes
-
-The `\i` directive can be nested, allowing for hierarchical file organization:
-
-```
-schema/
-├── main.sql
-├── core/
-│   ├── init.sql           # Includes all core components
-│   ├── tables/
-│   │   ├── users.sql
-│   │   └── products.sql
-│   └── functions/
-│       └── utilities.sql
-└── modules/
-    ├── auth/
-    │   ├── auth.sql       # Includes all auth components
-    │   ├── tables.sql
-    │   └── functions.sql
-    └── reporting/
-        └── reporting.sql  # Includes all reporting components
-```
-
-With nested includes:
-```sql
--- main.sql
-\i core/init.sql
-\i modules/auth/auth.sql
-\i modules/reporting/reporting.sql
-
--- core/init.sql
+```sql schema/main.sql
 \i tables/users.sql
-\i tables/products.sql
-\i functions/utilities.sql
-
--- modules/auth/auth.sql
-\i tables.sql
-\i functions.sql
+\i tables/orders.sql
+\i views/user_orders.sql
 ```
 
-You can also combine folder includes with nested approaches:
+You can also split an existing SQL file by hand. Move each definition into a file and replace it with a `\i` directive in the original file.
+
+### Folder includes
+
+End a path with `/` to include every `.sql` file in a folder and its subfolders. For example, replace the last line of `main.sql` with the following directive to pick up new views automatically.
+
 ```sql
--- main.sql - mix folder and file includes
-\i core/
-\i modules/auth/auth.sql
-\i modules/reporting/
-
--- core/ folder contains individual files that get included alphabetically
--- modules/reporting/ folder gets all files included recursively
+\i views/
 ```
 
-This approach allows for modular organization where each subsystem manages its own includes.
+pgschema reads entries alphabetically, descending into each subfolder as it encounters it. Use explicit file paths when one view depends on another and alphabetical order would load them in the wrong order.
+
+### Nested includes
+
+Each path is relative to the file containing the directive. To group the orders table and its views by business domain, move `tables/orders.sql` to `sales/orders.sql` and `views/` to `sales/views/`. Give the sales module its own entry file.
+
+```sql schema/main.sql
+\i tables/users.sql
+\i sales/init.sql
+```
+
+```sql schema/sales/init.sql
+\i orders.sql
+\i views/
+```
+
+Here `\i views/` reads `schema/sales/views/`. Keep included files under the entry file's directory. pgschema rejects paths that climb to a parent directory and reports circular includes.
+
+## Ordering requirements
+
+`dump --multi-file` orders the includes by dependency. In the original layout, `orders` references `users` through a foreign key, so `users.sql` comes first. Replacing both table includes with `\i tables/` would load `orders.sql` first.
+
+When editing the entry file, put each object before anything that needs it at creation time. For example, a function declared with `RETURNS SETOF users` needs the row type PostgreSQL creates with the `users` table. If you see `type "users" does not exist`, check that the table comes before the function.
+
+## Plan and apply a change
+
+<Warning>
+  Pass the entry file to `plan` even when you edit just one table. In this example, passing only `schema/tables/users.sql` would generate a plan to drop the `user_orders` view and the `orders` table.
+</Warning>
+
+After splitting or moving files, run `plan` against the original database before editing any definitions. If only the layout changed, expect `No changes detected.`
+
+```bash
+pgschema plan --host localhost --db myapp --user postgres \
+  --file schema/main.sql
+```
+
+To add a column, add `display_name text` to the `users` table definition in `schema/tables/users.sql`. Then [plan, review and apply](/workflow/plan-review-apply) the change from the project root.
+
+```bash
+pgschema plan --host localhost --db myapp --user postgres \
+  --file schema/main.sql --output-json plan.json --output-human stdout
+
+# Review the SQL before applying the saved plan.
+pgschema apply --host localhost --db myapp --user postgres --plan plan.json
+```
+
+Run `plan` again with `--file schema/main.sql` to verify that no changes remain.

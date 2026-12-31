@@ -19,6 +19,12 @@
     },
     "dismissible": true
   },
+  "redirects": [
+    {
+      "source": "/workflow/orm",
+      "destination": "/cli/orm"
+    }
+  ],
   "navigation": {
     "tabs": [
       {
@@ -45,8 +51,10 @@
               "cli/ignore",
               "cli/owner",
               "cli/roles",
-              "cli/plan-db",
-              "cli/dotenv"
+              "workflow/modular-schema-files",
+              "cli/orm",
+              "cli/dotenv",
+              "cli/plan-db"
             ]
           },
           {
@@ -55,9 +63,7 @@
               "workflow/plan-review-apply",
               "workflow/local-to-production",
               "workflow/gitops",
-              "workflow/tenant-schema",
-              "workflow/modular-schema-files",
-              "workflow/orm"
+              "workflow/tenant-schema"
             ]
           },
           {

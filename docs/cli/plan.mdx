@@ -508,4 +508,4 @@ The plan command supports include directives in schema files, allowing you to or
 \i functions/triggers.sql
 ```
 
-The include processor will resolve all includes relative to the directory containing the main schema file.
+Each `\i` path is relative to the file that contains the directive. See [Modular Schema Files](/workflow/modular-schema-files) for nested includes, folders and dependency order.
