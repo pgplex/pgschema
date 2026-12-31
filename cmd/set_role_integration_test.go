@@ -141,4 +141,15 @@ func TestSetRole_ObjectsOfAnotherRole(t *testing.T) {
 	require.Contains(t, out, "Plan: 1 to add.")
 	require.Contains(t, out, "+ item")
 	require.NotContains(t, out, "tier")
+
+	// A schema the role has no privilege on is there all the same.
+	db.Exec(t, `
+		CREATE SCHEMA unseen;
+		CREATE TABLE unseen.ledger (id integer PRIMARY KEY, amount numeric(12,2));
+	`)
+	want, err = db.cli(t, "dump", "--schema", "unseen")
+	require.NoError(t, err)
+	got, err = login.cli(t, "dump", "--schema", "unseen", "--role", "unseen_owner")
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }

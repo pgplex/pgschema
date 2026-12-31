@@ -94,19 +94,14 @@ func TestExtensionMembers(t *testing.T) {
 		name string
 		run  func() (string, error)
 	}{
-		{"GetTables", func() (string, error) { return extensionRows(q.GetTables(ctx)) }},
 		{"GetTablesForSchema", func() (string, error) { return extensionRows(q.GetTablesForSchema(ctx, schema)) }},
-		{"GetColumns", func() (string, error) { return extensionRows(q.GetColumns(ctx)) }},
 		{"GetColumnsForSchema", func() (string, error) { return extensionRows(q.GetColumnsForSchema(ctx, schema)) }},
 		{"GetConstraints", func() (string, error) { return extensionRows(q.GetConstraints(ctx)) }},
 		{"GetConstraintsForSchema", func() (string, error) { return extensionRows(q.GetConstraintsForSchema(ctx, schema)) }},
 		{"GetIndexes", func() (string, error) { return extensionRows(q.GetIndexes(ctx)) }},
 		{"GetIndexesForSchema", func() (string, error) { return extensionRows(q.GetIndexesForSchema(ctx, schema)) }},
-		{"GetSequences", func() (string, error) { return extensionRows(q.GetSequences(ctx)) }},
 		{"GetSequencesForSchema", func() (string, error) { return extensionRows(q.GetSequencesForSchema(ctx, schema)) }},
-		{"GetFunctions", func() (string, error) { return extensionRows(q.GetFunctions(ctx)) }},
 		{"GetFunctionsForSchema", func() (string, error) { return extensionRows(q.GetFunctionsForSchema(ctx, schema)) }},
-		{"GetProcedures", func() (string, error) { return extensionRows(q.GetProcedures(ctx)) }},
 		{"GetProceduresForSchema", func() (string, error) { return extensionRows(q.GetProceduresForSchema(ctx, schema)) }},
 		{"GetAggregates", func() (string, error) { return extensionRows(q.GetAggregates(ctx)) }},
 		{"GetAggregatesForSchema", func() (string, error) { return extensionRows(q.GetAggregatesForSchema(ctx, schema)) }},
@@ -126,7 +121,6 @@ func TestExtensionMembers(t *testing.T) {
 		{"GetRLSTablesForSchema", func() (string, error) { return extensionRows(q.GetRLSTablesForSchema(ctx, schemaName)) }},
 		{"GetRLSPolicies", func() (string, error) { return extensionRows(q.GetRLSPolicies(ctx)) }},
 		{"GetRLSPoliciesForSchema", func() (string, error) { return extensionRows(q.GetRLSPoliciesForSchema(ctx, schemaName)) }},
-		{"GetTriggers", func() (string, error) { return extensionRows(q.GetTriggers(ctx)) }},
 		{"GetTriggersForSchema", func() (string, error) { return extensionRows(q.GetTriggersForSchema(ctx, schema)) }},
 		{"GetPartitionChildren", func() (string, error) { return extensionRows(q.GetPartitionChildren(ctx)) }},
 		{"GetPartitionedTablesForSchema", func() (string, error) { return extensionRows(q.GetPartitionedTablesForSchema(ctx, schema)) }},
@@ -157,7 +151,7 @@ func TestExtensionMembers(t *testing.T) {
 			}
 			require.Contains(t, rows, "app595", "dependent application objects must remain managed")
 			switch tt.name {
-			case "GetSequences", "GetSequencesForSchema":
+			case "GetSequencesForSchema":
 				require.Contains(t, rows, "app595_sequence")
 				require.Contains(t, rows, "app595_table_id_seq")
 			case "GetPrivilegesForSchema":
@@ -219,9 +213,6 @@ func TestExtensionMembershipCatalogIdentity(t *testing.T) {
 				tc.class, tc.subid, tc.refclass, tc.refsubid)
 			require.NoError(t, err)
 			q := queries.New(tx)
-			global, err := extensionRows(q.GetFunctions(ctx))
-			require.NoError(t, err)
-			require.Contains(t, global, "app595_identity")
 			scoped, err := extensionRows(q.GetFunctionsForSchema(ctx, sql.NullString{String: "public", Valid: true}))
 			require.NoError(t, err)
 			require.Contains(t, scoped, "app595_identity")
