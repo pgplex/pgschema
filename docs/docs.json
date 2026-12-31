@@ -12,7 +12,7 @@
   },
   "favicon": "/favicon.ico",
   "banner": {
-    "content": "Catch risky schema changes early. [Try\u00a0SQLBat\u00a0with\u00a0pgschema\u00a0→](https://sqlbat.com/docs/integrations/pgschema)",
+    "content": "pgschema 3.0 is out. [See\u00a0what’s\u00a0new\u00a0→](/blog/pgschema-3-0)",
     "color": {
       "light": "#E7F1FF",
       "dark": "#193C70"
@@ -128,6 +128,7 @@
             "group": "Blog",
             "pages": [
               "blog",
+              "blog/pgschema-3-0",
               "blog/five-lesser-known-postgres-syntax",
               "blog/demo-with-manus-and-asciinema",
               "blog/pgschema-postgres-declarative-schema-migration-like-terraform"

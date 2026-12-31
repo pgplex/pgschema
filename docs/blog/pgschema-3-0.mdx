@@ -1,0 +1,187 @@
+---
+title: "pgschema 3.0: Declarative Data and Roles Alongside Your Postgres Schema"
+date: "2026-12-31"
+description: "Declare reference data in SQL, define roles and ownership in pgschema.toml, and review the changes in one migration plan."
+hideFooterPagination: true
+contextual:
+  options: []
+---
+
+*December 31, 2026*
+
+In 2026, we closed 247 issues and landed over 450 commits on `main`. We merged 69 pull requests from 38 outside contributors. Thank you!
+
+Today we're shipping [pgschema 3.0](https://github.com/pgplex/pgschema/releases/tag/v3.0.0), our 32nd release of the year. You can now plan and apply changes to reference data, roles, and ownership alongside schema changes.
+
+## Declarative reference data
+
+In `schema.sql`, you write `INSERT` statements for the rows you want. pgschema matches them to existing rows by primary key and generates the `INSERT`, `UPDATE`, and `DELETE` statements for the migration.
+
+Take subscription tiers. A Postgres enum works well until each tier needs a price and a seat limit. At that point, we'd use a configuration table with one row per tier.
+
+**`subscription_tier` for the next release**
+
+| `code` | `monthly_usd` | `seat_limit` |
+| :--- | ---: | ---: |
+| `free` | 0 | 1 |
+| `pro` | 25 | 5 |
+| `team` | 80 | 20 |
+
+The tiers define what customers can subscribe to. That's part of the application's logical schema. Individual subscriptions live in a separate table.
+
+We list only the tiers table under `[data]` in `pgschema.toml`.
+
+```toml pgschema.toml
+[data]
+tables = ["subscription_tier"]
+```
+
+Run `pgschema dump --file schema.sql` to capture the existing rows. Then edit the file to add seat limits, raise the price of Pro, and replace the unused Legacy tier with Team.
+
+```diff schema.sql
+ CREATE TABLE IF NOT EXISTS subscription_tier (
+     code text,
+     monthly_usd integer NOT NULL,
++    seat_limit integer NOT NULL,
+     CONSTRAINT subscription_tier_pkey PRIMARY KEY (code)
+ );
+
+-INSERT INTO subscription_tier (code, monthly_usd) VALUES
+-    ('free', 0),
+-    ('legacy', 10),
+-    ('pro', 20);
++INSERT INTO subscription_tier (code, monthly_usd, seat_limit) VALUES
++    ('free', 0, 1),
++    ('pro', 25, 5),
++    ('team', 80, 20);
+```
+
+Every row changed in the file. Only Team needs an `INSERT` in the database. Here's what `pgschema plan --file schema.sql` reports.
+
+```text
+Tables:
+  ~ subscription_tier
+    + seat_limit (column)
+    ~ seat_limit (column)
+    ~ free (row)
+        seat_limit: 1
+    - legacy (row)
+    ~ pro (row)
+        monthly_usd: 20 → 25
+        seat_limit: 5
+    + team (row)
+```
+
+Pro keeps its primary key, so pgschema updates it in place. The plan lists `seat_limit` twice because pgschema adds the column as nullable and sets `NOT NULL` after the backfill.
+
+```sql
+-- Excerpt from the generated SQL
+ALTER TABLE subscription_tier ADD COLUMN seat_limit integer;
+UPDATE subscription_tier SET monthly_usd = 25, seat_limit = 5 WHERE code = 'pro';
+ALTER TABLE subscription_tier ALTER COLUMN seat_limit SET NOT NULL;
+```
+
+For tables listed in `[data]`, **`pgschema apply` deletes rows missing from `schema.sql`.**
+
+The [Config Data guide](/workflow/config-data) covers the 10,000-row limit per table and how to exclude columns like `updated_at`. We discussed the design in [issue #559](https://github.com/pgplex/pgschema/issues/559).
+
+## Declarative roles and memberships
+
+Before 3.0, pgschema managed objects in one schema at a time. Postgres roles span the whole cluster. You could grant a role access to a table in `schema.sql`, but you had to create the role and manage its members separately.
+
+Now you can declare roles, attributes, and memberships in `pgschema.toml`. Table grants stay in `schema.sql`.
+
+Our billing service already connects as `app_login`. We'll make it a member of a new group role, `billing_reader`. pgschema never reads or changes the login's password.
+
+```toml pgschema.toml
+[cluster.roles.billing_reader]
+members = ["app_login"]
+```
+
+The group needs read access to the pricing table.
+
+```sql schema.sql
+GRANT SELECT ON subscription_tier TO billing_reader;
+```
+
+Each [role section](/cli/roles-memberships) defines all attributes and direct members. pgschema resets omitted attributes to their defaults and revokes unlisted memberships. Removing the whole section stops pgschema from managing the role. The role stays in Postgres.
+
+For future tables, you can set [database-wide default privileges](/syntax/alter_default_privileges#database-wide-defaults) for the role that creates them.
+
+## Schema and database ownership
+
+In Postgres, even `GRANT ALL ON SCHEMA` doesn't give a role the right to rename or drop the schema. Those rights come with ownership.
+
+You can set the database and schema owners independently. We use one `NOLOGIN` role, `app_owner`, for both. That way, when we replace the deployment login, we only have to change the membership list.
+
+```toml pgschema.toml
+[cluster.roles.app_owner]
+members = ["deployer"]
+
+[database]
+owner = "app_owner"
+
+[schema]
+owner = "app_owner"
+```
+
+Save the plan as text for review and JSON for `apply`.
+
+```bash
+pgschema plan --file schema.sql --output-human plan.txt --output-json plan.json
+```
+
+Alongside the pricing changes, `plan.txt` now shows who gets access and who owns the database.
+
+```text
+Roles:
+  + app_owner
+  + billing_reader
+
+Memberships:
+  + deployer in app_owner
+  + app_login in billing_reader
+
+Databases:
+  ~ shop (OWNER TO app_owner)
+```
+
+In `shop`, the `public` schema belongs to `pg_database_owner`. It follows the database owner, so the plan only needs one ownership transfer.
+
+**Owning a schema doesn't make you the owner of its tables.** The `subscription_tier` table still belongs to `deployer`.
+
+After review, run `pgschema apply --plan plan.json`.
+
+## Run migrations as another role with `--role`
+
+Postgres assigns each new table to the role that runs `CREATE TABLE`. With [`--role app_owner`](/cli/schema-database-owner#running-as-another-role), you can log in as `deployer` and create tables as `app_owner`.
+
+To let `app_owner` alter our existing table, we first transfer ownership in Postgres.
+
+```sql
+ALTER TABLE subscription_tier OWNER TO app_owner;
+```
+
+For subsequent migrations, pass `--role` to `plan`.
+
+```bash
+pgschema plan --user deployer --role app_owner \
+  --file schema.sql --output-json plan.json
+pgschema apply --user deployer --plan plan.json
+```
+
+pgschema runs `SET ROLE app_owner` on each target connection. The saved plan records the role, so `apply` uses it automatically.
+
+## Upgrading from 2.x
+
+[Install pgschema 3.0](/installation) or run `brew upgrade pgschema`, then regenerate any saved plans. Data, roles, and ownership are opt-in.
+
+## From schema migrations to declarative Postgres management
+
+You can use the same familiar Terraform-style declarative workflow (**dump, plan, review, apply**) to manage reference data, roles, memberships, and ownership alongside your schema.
+
+As we add support for more Postgres objects, we want to shrink the list of scripts you have to run before and after a migration.
+
+Some migration tools reserve declarative data and role management for paid plans. **pgschema is 100% free and open source under Apache 2.0.** That includes commercial use.
+
+And if you're wondering who pays the bills, don't worry. Our sponsor [Bytebase](https://www.bytebase.com), the open-source database governance platform, has us covered.
