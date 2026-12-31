@@ -30,8 +30,8 @@
               "index",
               "installation",
               "quickstart",
-              "coding-agent",
-              "faq"
+              "faq",
+              "coding-agent"
             ]
           },
           {
@@ -39,24 +39,36 @@
             "pages": ["cli/dump", "cli/plan", "cli/apply"]
           },
           {
+            "group": "Configuration",
+            "pages": [
+              "cli/config",
+              "cli/ignore",
+              "cli/owner",
+              "cli/roles",
+              "cli/plan-db",
+              "cli/dotenv"
+            ]
+          },
+          {
             "group": "Workflow",
             "pages": [
               "workflow/plan-review-apply",
               "workflow/local-to-production",
-              "workflow/tenant-schema",
-              "workflow/online-ddl",
-              "workflow/rollback",
-              "workflow/config-data",
-              "workflow/application-roles",
-              "workflow/data-migration",
-              "workflow/modular-schema-files",
               "workflow/gitops",
+              "workflow/tenant-schema",
+              "workflow/modular-schema-files",
               "workflow/orm"
             ]
           },
           {
-            "group": "Configuration",
-            "pages": ["cli/plan-db", "cli/ignore", "cli/owner", "cli/roles", "cli/dotenv"]
+            "group": "Guides",
+            "pages": [
+              "workflow/online-ddl",
+              "workflow/rollback",
+              "workflow/data-migration",
+              "workflow/config-data",
+              "workflow/application-roles"
+            ]
           }
         ]
       },

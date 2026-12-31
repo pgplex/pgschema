@@ -16,7 +16,7 @@ The `[ignore]` table allows you to exclude database objects from pgschema operat
 
 ## File Format
 
-`pgschema.toml` is pgschema's project configuration file. It is loaded automatically by `dump`, `plan`, and `apply` when present in the current directory. Use `--config` to load a different file.
+[`pgschema.toml`](/cli/config) is pgschema's project configuration file. It is loaded automatically by `dump`, `plan`, and `apply` when present in the current directory. Use `--config` to load a different file.
 
 Create a `pgschema.toml` file in your project directory and list the patterns to ignore under `[ignore]`, one key per object type:
 

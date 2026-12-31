@@ -1,0 +1,67 @@
+---
+title: "pgschema.toml"
+---
+
+`pgschema.toml` is the project configuration file. Your schema files describe the objects of a schema; this file holds the settings that SQL in a schema file cannot express, such as which objects to leave alone and which roles own things.
+
+The file is optional. Without it, `pgschema` manages every object in the schema and nothing outside it.
+
+```toml pgschema.toml
+[ignore]
+tables = ["temp_*"]
+privileges = ["deploy_bot"]
+
+[data]
+tables = ["countries", "ref_*"]
+
+[schema]
+owner = "app_owner"
+
+[database]
+owner = "db_owner"
+default_privileges = ["app_owner"]
+
+[cluster.roles.app_owner]
+
+[cluster.roles.app_runtime]
+members = ["app_login"]
+```
+
+## Sections
+
+Every section is optional, and each one turns on a feature that is off without it.
+
+| Section | What it does | Reference |
+|---|---|---|
+| `[ignore]` | Excludes objects from `dump`, `plan` and `apply` by name pattern | [Ignore](/cli/ignore) |
+| `[data]` | Treats the rows of the listed tables as part of the schema | [Config Data](/workflow/config-data) |
+| `[schema] owner` | Sets the role that owns the schema | [Ownership](/cli/owner) |
+| `[database] owner` | Sets the role that owns the database | [Ownership](/cli/owner#the-database-owner) |
+| `[database] default_privileges` | Lists the roles whose database-wide default privileges are managed | [ALTER DEFAULT PRIVILEGES](/syntax/alter_default_privileges#database-wide-defaults) |
+| `[cluster.roles.<name>]` | Declares a role, its attributes and its memberships | [Roles](/cli/roles) |
+
+Removing an owner, a role section or a default privileges entry stops managing it and changes nothing in the database: the owner stays the owner, and the role stays in the cluster. Removing an `[ignore]` pattern has the opposite effect, because the objects it matched are managed again.
+
+## Loading
+
+`dump`, `plan` and `apply` load `pgschema.toml` from the current directory when it is there. Pass `--config` to load another file:
+
+```bash
+pgschema plan --config config/production.toml --file schema.sql
+```
+
+- A file named with `--config` must exist, and it replaces the default file rather than merging with it.
+- An unknown section or key is an error, so a typo such as `tabels` fails instead of being skipped.
+- Generate a plan and apply it with the same file. The [schema fingerprint](/cli/apply#schema-fingerprint-validation) covers what the file selects, such as the objects your ignore rules leave in and the roles you declare.
+
+## Scope
+
+`[ignore]`, `[data]` and `[schema]` apply to the schema a run targets. `[database]` applies to the database you connect to, and `[cluster]` to the whole PostgreSQL cluster.
+
+When you run `pgschema` once per schema, as in [tenant schema reconciliation](/workflow/tenant-schema), use one file for every run. Two runs with different `[database]` or `[cluster]` settings would undo each other.
+
+## What Does Not Go Here
+
+- Connection settings: use flags or environment variables. See [dotenv](/cli/dotenv).
+- The plan database: use the `--plan-*` flags or `PGSCHEMA_PLAN_*` variables. See [External Plan Database](/cli/plan-db).
+- Role passwords and other secrets. `pgschema` does not manage them.

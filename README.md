@@ -94,7 +94,7 @@ See [Unsupported](https://www.pgschema.com/syntax/unsupported) for objects that 
 
 ### Beyond schema objects
 
-A project can opt in to more through `pgschema.toml`. Nothing below is managed unless you configure it:
+A project can opt in to more through [`pgschema.toml`](https://www.pgschema.com/cli/config). Nothing below is managed unless you configure it:
 
 | Setting | What it manages |
 |---------|-----------------|
