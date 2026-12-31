@@ -120,8 +120,11 @@
         ]
       },
       {
-        "tab": "Dev Journal",
+        "tab": "Blog",
+        "hidden": true,
+        "searchable": true,
         "pages": [
+          "blog",
           "blog/five-lesser-known-postgres-syntax",
           "blog/demo-with-manus-and-asciinema",
           "blog/pgschema-postgres-declarative-schema-migration-like-terraform"
@@ -137,7 +140,17 @@
     "primary": {
       "type": "github",
       "href": "https://github.com/pgplex/pgschema"
-    }
+    },
+    "links": [
+      {
+        "label": "Docs",
+        "href": "/"
+      },
+      {
+        "label": "Blog",
+        "href": "/blog"
+      }
+    ]
   },
   "footer": {
     "socials": {
