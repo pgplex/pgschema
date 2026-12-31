@@ -1,24 +1,44 @@
 ---
 title: "Supabase pg-delta vs pgschema"
 sidebarTitle: "vs pg-delta"
-description: "An honest comparison of Supabase's pg-delta (Declarative Schemas 2.0) and pgschema: workflow, object coverage, online DDL, verification, runtime requirements, and when to pick each."
+description: "Supabase's pg-delta compared with pgschema, a vendor-neutral Postgres schema tool: who each is built for, what each manages, and online DDL by default."
+date: "2026-12-31"
 ---
 
-<Note>
-This page was rewritten after Supabase shipped [Declarative Schemas 2.0](https://supabase.com/blog/declarative-schemas-2-0-pg-delta) on top of a new diff engine, [pg-delta](https://github.com/supabase/pg-toolbelt/tree/main/packages/pg-delta). The earlier version compared pgschema against the migra-based `supabase db diff`. Most of that comparison no longer holds, so we start over here. Claims about pg-delta were checked against its source at `1.0.0-alpha.60`, not only its README.
-</Note>
+*We wrote this comparison on December 31, 2026. We compared pgschema 3.0.0 with pg-delta 1.0.0-alpha.67. The pg-delta side comes from its source and Supabase's documentation. We did not run it.*
 
-Declarative schema management means you write the schema you want, and a tool computes the DDL to get there. Both Supabase and pgschema do this for PostgreSQL. Until recently the comparison was lopsided: Supabase's `supabase db diff` was built on [migra](https://github.com/djrobstep/migra), which could not see RLS policies, triggers, partitions, comments, or domains, and Supabase's own docs told you to fall back to hand-written migrations for those.
+pg-delta and pgschema both take the schema you want as SQL files and compute the DDL to reach it. Both are open source and support only Postgres. [pg-delta](https://github.com/supabase/pg-toolbelt/tree/main/packages/pg-delta) is the diff engine Supabase shipped with [Declarative Schemas 2.0](https://supabase.com/blog/declarative-schemas-2-0-pg-delta) as it moved away from migra. Three differences stood out.
 
-That is no longer the situation. Supabase replaced migra with pg-delta, a clean-room engine that reads the catalog, builds a dependency graph, and covers more object kinds than pgschema does. This page compares the two as they stand today. Where pg-delta is ahead, we say so.
+- **Who each is built for.** pg-delta is built by Supabase for the Supabase CLI. That workflow assumes a Supabase project layout and records migration history in a `supabase_migrations` table in your database. pgschema is vendor-neutral. It works the same way against any Postgres and keeps no state in the database.
+- **How much each manages.** pg-delta manages the whole database: schemas, roles, extensions, publications, and foreign data wrappers, plus the state of extensions such as pg_cron. pgschema manages one schema per run, and above it only what you opt in to.
+- **What the default plan does to a live table.** pgschema builds indexes concurrently, validates new constraints in a separate step, and takes a lock timeout on the command line. pg-delta's CLI has no flag for concurrent indexes or a lock timeout, and it does not split a new constraint into `NOT VALID` and `VALIDATE`.
+
+## Which to choose
+
+Choose pg-delta if:
+
+- You are on Supabase. pg-delta is the default diff engine of the Supabase CLI.
+- You want one tool for **the whole database**: extensions, publications, foreign data wrappers, object ownership, and extension state such as pg_cron jobs.
+- You want a command that proves a plan on a clone before you apply it.
+
+Choose pgschema if:
+
+- You want a **vendor-neutral** Postgres schema tool: plain Postgres on any host, with no platform lock-in, project layout, or migration history table to adopt.
+- You want a default plan that is **safe on a live database**: concurrent index builds, constraints validated in a separate step, and a lock timeout with retries.
+- You want a schema-level workflow that leaves extensions and other database-wide objects to your provisioning layer.
 
 ## What each tool is
 
-**pg-delta** is a TypeScript library and CLI (`pgdelta`) published on npm under the PostgreSQL License. It compares two live databases and emits an ordered migration. It is embedded in the Supabase CLI (2.119+) behind an `[experimental.pgdelta]` flag in `config.toml`, where it powers `supabase db diff`, `supabase db pull`, and the new `supabase db schema declarative sync` command. It is also usable standalone against any Postgres. The package is a `1.0.0-alpha.x` release, and the README says breaking changes may land between versions.
+**pg-delta** is a TypeScript library and CLI (`pgdelta`) under the PostgreSQL License. It is published on npm under the `alpha` tag, so install `@supabase/pg-delta@alpha`. A plain install resolves to a `0.0.0` placeholder. It is a `1.0.0-alpha.x` release, and its README says breaking changes can land between versions. It runs in two places:
 
-**pgschema** is a single Go binary under Apache 2.0. It dumps a schema to SQL files, plans a migration from those files against a target database, and applies the plan. It has no Supabase dependency and no migration history table.
+- **Inside the Supabase CLI.** pg-delta is the default diff engine, according to Supabase's [docs](https://supabase.com/docs/guides/local-development/declarative-database-schemas).
+- **Standalone.** The `pgdelta` CLI works against any Postgres. It ships a `supabase` profile and a Supabase Vault handler.
 
-Both support PostgreSQL 14 through 18. Both resolve the desired state by loading your SQL into a real Postgres instance and reading it back from the catalog, rather than parsing SQL text. Both order output with a dependency graph built from `pg_depend`.
+**pgschema** is a single Go binary under Apache 2.0. It dumps a schema to SQL files, plans a migration from those files against a target database, and applies the plan. It keeps no migration history table and no other state in your database.
+
+pgschema is vendor-neutral. It connects with standard Postgres connection settings and [works with any Postgres](/faq) you can reach, managed or self-hosted, a Supabase database included.
+
+Both read the desired state by loading your SQL into a real Postgres and reading the catalog back, instead of parsing SQL text. pg-delta's CI runs on PostgreSQL 14 to 18. pgschema supports PostgreSQL 15 to 19.
 
 ## Workflow
 
@@ -33,7 +53,7 @@ Both support PostgreSQL 14 through 18. Both resolve the desired state by loading
         D --> E
         E --> F[New file in supabase/migrations/]
         F --> G[Review]
-        G --> H[supabase db push]
+        G --> H[supabase db push --remote]
         H --> I[Migration history table updated]
     ```
   </Card>
@@ -54,71 +74,85 @@ Both support PostgreSQL 14 through 18. Both resolve the desired state by loading
 
 ### Supabase CLI workflow
 
-Inside the Supabase CLI, pg-delta still produces versioned migration files. `sync` spins up two throwaway databases: one loaded from `supabase/schemas/`, one built by replaying `supabase/migrations/`. pg-delta diffs them and writes a new timestamped migration. You then run `supabase db push`, which applies pending migrations and records them in `supabase_migrations.schema_migrations`.
+Inside the Supabase CLI, pg-delta produces versioned migration files. `supabase db schema declarative sync` starts two throwaway databases. One is loaded from `supabase/schemas/`, and the other is built by replaying `supabase/migrations/`. pg-delta diffs them and writes a new timestamped migration. `supabase db push --remote` applies pending migrations to the hosted project and records them in `supabase_migrations.schema_migrations`.
 
-Two consequences follow from this design:
+Four things follow from this design.
 
-- **The desired state is compared against your migration history, not the live database.** If someone changed production through the dashboard or `psql`, `sync` does not see it. You must `supabase db pull --declarative` first to bring the files back in line.
-- **You maintain two directories plus a history table.** The schema files are the thing you edit; the migrations directory is a derived artifact that still has to be committed and kept consistent.
+- **The desired state is compared against your migration history, not the live database.** If someone changed production through the dashboard or `psql`, `sync` does not see it. Run `supabase db pull --declarative --remote` first to bring the files back in line.
+- **You maintain two directories.** You edit the schema files. The migrations directory is derived from them, and you still commit it and keep it consistent.
+- **Migration history is stored in your database.** The first `supabase db push` creates a `supabase_migrations` schema with a `schema_migrations` table. Each applied migration adds a row with its version, name, and SQL statements. The CLI compares that table with `supabase/migrations/` to decide what to run, and `supabase migration repair` edits it when the two disagree. The table is one more thing to keep in step, and its format belongs to the Supabase CLI.
+- **The workflow is tied to Supabase.** It lives in a `supabase/` directory with a `config.toml` and runs against the local Supabase stack. `--remote` means the linked Supabase project, though it also accepts a Postgres URL. Adopting the workflow means adopting the Supabase CLI, its project layout, and its history table.
 
-Shadow databases run in Docker or Podman by default. The Supabase CLI can use a native runtime instead, but that is itself experimental.
+The throwaway databases run in Docker or Podman by default. The Supabase CLI also has a native runtime that needs no container engine, which is experimental.
 
 ### Standalone pg-delta workflow
 
-Outside the Supabase CLI, `pgdelta` is a different and arguably cleaner tool. `pgdelta plan --source <db> --desired <db> --out plan.json` diffs two live databases. `pgdelta schema apply --dir ./schema --target <db>` loads your SQL files into a shadow database and plans and applies against the target directly, with no migrations directory. That is the same stateless model pgschema uses.
+Outside the Supabase CLI, `pgdelta` has no migrations directory and writes no history table. It compares states and applies a plan.
 
-The standalone CLI also has commands pgschema does not: `prove`, `drift`, `snapshot`, `schema lint`. More on those below.
+- `pgdelta plan --source <db> --desired <db> --out plan.json` diffs two live databases.
+- `pgdelta schema apply --dir ./schema --target <db>` loads your SQL files into a shadow database, then plans and applies against the target.
+
+`schema apply` does not start a Postgres server. Without `--shadow`, it creates a temporary database on the target's cluster and drops it afterwards.
+
+The standalone CLI also has `prove`, `drift`, `snapshot`, and `schema lint`, covered under [Verification](#verification).
 
 ### pgschema workflow
 
-pgschema always compares schema files against the live target. There is one input (your SQL files) and one output (a plan). The plan is a JSON file carrying the SQL statements and a fingerprint of the target schema at plan time:
+pgschema always compares schema files against the live target. There is one input, your SQL files, and one output, a plan. The plan is a JSON file with the SQL statements and a fingerprint of the target at plan time. pgschema runs the migration and writes nothing else to the target: no history table and no bookkeeping schema.
 
 ```bash
 pgschema plan --host prod.db --db myapp --user postgres --file schema.sql --output-json plan.json
 pgschema apply --host prod.db --db myapp --user postgres --plan plan.json
 ```
 
-If the target schema changed between plan and apply, apply refuses to run. Rollback is editing the file back and planning again.
+If the target changed between plan and apply, `apply` [refuses to run](/cli/plan-review-apply). To roll back, revert the file and plan again.
 
-pg-delta's `apply` is also described as fingerprint-gated, so this is no longer a point of difference. Both tools catch a stale plan.
+pg-delta's `apply` checks a fingerprint in the same way, unless you pass `--force`. Both tools catch a stale plan.
 
 ## Object coverage
 
-This is where pg-delta has moved furthest. The tables below are drawn from pg-delta's [COVERAGE.md](https://github.com/supabase/pg-toolbelt/blob/main/packages/pg-delta/COVERAGE.md) and pgschema's [unsupported](/syntax/unsupported) page. They are split by level, because the two tools draw their boundaries differently: pgschema manages one schema at a time, and above it only what you opt in to in `pgschema.toml`. pg-delta manages the whole database, roles included.
+The tables follow pg-delta's [COVERAGE.md](https://github.com/supabase/pg-toolbelt/blob/main/packages/pg-delta/COVERAGE.md) and pgschema's [unsupported](/syntax/unsupported) page. They are split by level because the two tools draw their boundaries differently. pgschema manages one schema at a time, and above it only what you opt in to in `pgschema.toml`. pg-delta manages the whole database, roles included.
 
 ### Schema-level objects
 
-Both tools target this layer. The differences here are real gaps, not scoping choices.
+Both tools target this level.
 
 | Object | pg-delta | pgschema |
-|---|---|---|
-| Tables, columns, constraints, indexes | ✅ | ✅ |
-| Partitioned tables and partitions | ✅ | ✅ |
-| Table inheritance (`INHERITS`) | ✅ | ✅ |
-| Views, materialized views | ✅ | ✅ |
-| Functions, procedures, aggregates | ✅ | ✅ |
-| Triggers | ✅ | ✅ |
-| RLS policies | ✅ | ✅ |
-| Sequences, identity columns | ✅ | ✅ |
-| Domains, enum and composite types | ✅ | ✅ |
-| Range types | ✅ | ✅ |
-| Comments | ✅ | ✅ |
-| GRANT / REVOKE, column privileges | ✅ | ✅ |
-| `ALTER DEFAULT PRIVILEGES ... IN SCHEMA` | ✅ | ✅ |
-| Rewrite rules | ✅ | ❌ |
-| Foreign tables | ✅ (CHECK constraints only) | ❌ |
-| Security labels | ✅ | ❌ |
-| Object ownership (`OWNER TO`) | ✅ | ❌ by design (schema and database owner only) |
-| Operators, operator classes, text search, statistics, casts, transforms | ❌ (reported as `unmodeled_kind`) | ❌ |
-| `RENAME` | Opt-in detection (`--renames auto` or `prompt`, `--accept-rename`); drop + add by default | ❌ (drop + create) |
+| --- | --- | --- |
+| Tables, columns, constraints, indexes | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Partitioned tables and partitions | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Table inheritance (`INHERITS`) | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Views, materialized views | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Functions, procedures, aggregates | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Triggers | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Row-level security policies | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Sequences, identity columns | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Domains, enum, composite, and range types | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Comments | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| `GRANT` and `REVOKE`, column privileges | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| `ALTER DEFAULT PRIVILEGES ... IN SCHEMA` | <Badge color="green">Supported</Badge> | <Badge color="green">Supported</Badge> |
+| Rewrite rules | <Badge color="green">Supported</Badge> | <Badge color="gray">Unsupported</Badge> |
+| Foreign tables | <Badge color="green">Supported</Badge> with `CHECK` constraints only | <Badge color="gray">Unsupported</Badge> |
+| Security labels | <Badge color="green">Supported</Badge> | <Badge color="gray">Unsupported</Badge> |
+| Object ownership (`OWNER TO`) | <Badge color="green">Supported</Badge> | Schema and database owner only |
+| Operators, operator classes, text search, statistics, casts, transforms | <Badge color="gray">Unsupported</Badge> | <Badge color="gray">Unsupported</Badge> |
+| Renames | Detected, with a prompt to confirm | Drop and create |
 
-On ownership: pgschema deliberately ignores `OWNER TO` in schema files, like `pg_dump --no-owner`, so one schema file works across environments with different owners. It can manage the [owner of the schema and of the database](/cli/schema-database-owner) from `pgschema.toml`, and [`--role`](/cli/schema-database-owner#running-as-another-role) makes new objects belong to a role other than the login. It never transfers existing tables or functions. pg-delta models ownership as an edge and emits `ALTER ... OWNER TO`. Which you prefer depends on whether your environments share role names.
+**Ownership.** pgschema ignores `OWNER TO` in schema files, like `pg_dump --no-owner`, so one schema file works across environments with different owners. It manages the [owner of the schema and of the database](/cli/schema-database-owner) from `pgschema.toml`, and [`--role`](/cli/schema-database-owner#running-as-another-role) makes new objects belong to a role other than the login. It never transfers existing tables or functions. pg-delta records each object's owner and emits `ALTER ... OWNER TO`.
+
+**Renames.** The `pgdelta` CLI defaults to `--renames prompt`. It asks about each candidate and treats an unconfirmed one as a drop and a create. `--accept-rename <from>=<to>` confirms one without a prompt. pgschema compares states, so a rename is a drop and a create. You can [edit the plan](/workflow/edit-plan) to make it a rename.
 
 ### Database- and cluster-level objects
 
-pgschema manages little of this layer, and none of it by default. Its [docs](/syntax/unsupported) scope it out: the tool operates at the schema level, and statements above that in a schema file are skipped with a warning. Three things are opt-in through `pgschema.toml` rather than SQL: [roles and memberships](/cli/roles-memberships), the [database owner](/cli/schema-database-owner), and [database-wide default privileges](/syntax/alter_default_privileges#database-wide-defaults) for the creator roles you list. `dump` does not write roles, so you declare them by hand. Extensions, event triggers, publications and foreign data wrappers are still expected to come from infrastructure tooling or a setup script.
+pgschema manages little at this level, and none of it by default. Statements above the schema level in a schema file are skipped with a warning. Three things are opt-in through `pgschema.toml`:
 
-pg-delta made the opposite choice. It models:
+- [Roles and memberships](/cli/roles-memberships).
+- The [database owner](/cli/schema-database-owner).
+- [Database-wide default privileges](/syntax/alter_default_privileges#database-wide-defaults) for the creator roles you list.
+
+`dump` does not write roles, so you declare them by hand. Extensions, event triggers, publications, and foreign data wrappers come from your infrastructure tooling or a setup script.
+
+pg-delta models this level in SQL:
 
 - Schemas
 - Roles, role configuration, and memberships
@@ -129,109 +163,110 @@ pg-delta made the opposite choice. It models:
 - Foreign data wrappers, servers, and user mappings
 - Collations
 
-It does not model languages, parameter ACLs, or large objects, and reports those as `unmodeled_kind`.
+It does not model languages, parameter ACLs, or large objects.
 
-If you want one tool to reconcile extensions, publications and foreign data wrappers alongside tables, pg-delta does that today. For roles the two differ in shape: pg-delta models them as SQL and exports them to its `_cluster/` directory, while pgschema ([pgplex/pgschema#627](https://github.com/pgplex/pgschema/issues/627)) reconciles the attributes and memberships of the roles you declare in `pgschema.toml`. It never reads or writes passwords and never drops a role.
+For roles the two differ in shape. pg-delta models roles as SQL and exports them to its `_cluster/` directory when you ask for cluster scope. pgschema reconciles the attributes and memberships of the roles you declare in `pgschema.toml`. It never reads or writes passwords and never drops a role.
 
 ### Extension-managed state
 
-Some extensions keep their configuration in ordinary tables rather than the catalog. Neither pg_dump nor a plain catalog diff sees it, and pgschema does not manage it. pg-delta's extension intent handlers read those tables and emit the extension's own API calls instead of DDL:
+Some extensions keep their configuration in ordinary tables, not in the catalog. A plain catalog diff does not see it, and pgschema does not manage it. pg-delta has handlers that read those tables and emit the extension's own API calls instead of DDL:
 
-- pg_cron jobs, via `cron.schedule_in_database` and `cron.unschedule`
-- pgmq queues, via `pgmq.create` and `pgmq.drop_queue`
-- pg_partman configuration
+- pg_cron jobs, through `cron.schedule_in_database` and `cron.unschedule`.
+- pgmq queues, through `pgmq.create`, `pgmq.create_unlogged`, and `pgmq.drop_queue`.
+- pg_partman parent tables, through `create_parent`.
+- Supabase Vault, where it checks only that the extension is present and never reads secrets.
 
-Supabase Storage buckets are not covered by either tool. They are rows, and pg-delta does not diff rows outside these handlers. pgschema diffs rows only for the [lookup tables you list](/workflow/config-data) in the schema it manages.
+pg-delta does not diff rows outside these handlers. Rows left behind by statements in your schema files produce a warning, and the plan stays schema-only. Supabase Storage buckets are rows, so they are not covered. pgschema diffs rows for the [lookup tables you list](/workflow/config-data) in the schema it manages.
 
-This is a genuinely novel feature, and pgschema has nothing comparable. Objects of a kind pg-delta cannot model surface as `unmodeled_kind` warnings, and `--strict-coverage` turns them into failures. pgschema warns on the statements it skips in schema files (`OWNER TO`, role statements, grants on a schema or database, unlisted global default privileges) but does not inventory every unsupported object kind in the target.
+**Reporting what is not modeled.** pg-delta reports objects of a kind it cannot model as `unmodeled_kind` warnings, and `--strict-coverage` turns them into failures. pgschema warns about the statements it skips in schema files, such as `OWNER TO`, role statements, and grants on a schema or database. It does not list every unsupported object in the target.
 
 ## Online DDL and production safety
 
-Here pgschema is ahead, but the gap is narrower than pg-delta's blog post suggests. The post says zero-downtime rollout is out of scope. The source code (`1.0.0-alpha.60`) tells a more nuanced story:
+Supabase's announcement puts zero-downtime rollout out of scope: "Running it safely against production is still your job." pg-delta's source at `1.0.0-alpha.67` has several safety features, and some are reachable only through the library.
 
 **What pg-delta does:**
 
-- Groups actions into transactional segments, runs statements that cannot be in a transaction (such as `CREATE INDEX CONCURRENTLY`) alone, and rolls back a failed segment.
-- Marks each action with a `dataLoss` flag. `apply` refuses destructive plans without `--allow-data-loss`, `render` hides drops without `--allow-drops`, and `--dry-run` reports destructive actions.
-- Splits a plan that would overflow the lock table (`--max-locks`, `--split-to-fit`).
-- Has a `concurrentIndexes` plan parameter that emits `CREATE INDEX CONCURRENTLY`. It is settable through the library API or a profile's serialize rules, not a CLI flag.
-- Accepts `lockTimeoutMs` and `statementTimeoutMs` in the library's apply options. No CLI flag sets them today.
-- Emits `NOT VALID` only when the desired constraint is itself declared `NOT VALID`. It does not rewrite a plain new foreign key into `NOT VALID` plus `VALIDATE CONSTRAINT`.
+- Groups actions into transactional segments and runs statements that cannot be in a transaction alone. A failed segment rolls back, and earlier segments stay committed.
+- Marks each action for data loss. `apply` refuses a destructive plan without `--allow-data-loss`, `render` refuses one without `--allow-drops`, and `schema apply --dry-run` flags destructive actions. A lossy column retype counts as data loss.
+- Splits a plan that would overflow the lock table, with `--max-locks` or `--split-to-fit`.
+- Has a `concurrentIndexes` parameter that emits `CREATE INDEX CONCURRENTLY`. It is off by default and has no CLI flag. You set it in a custom profile file or through the library.
+- Accepts `lockTimeoutMs` and `statementTimeoutMs` in the library's apply options. No CLI flag sets them.
+- Emits `NOT VALID` only when the desired constraint is itself declared `NOT VALID`. A new foreign key or check constraint is added in one statement, and `NOT NULL` is a plain `SET NOT NULL`.
+- Replaces a changed index by dropping the old one and creating the new one.
 
 **What pgschema does by default** ([online DDL](/workflow/online-ddl)):
 
-- `CREATE INDEX` becomes `CREATE INDEX CONCURRENTLY`, run outside a transaction.
-- Adding a foreign key or check constraint becomes `ADD CONSTRAINT ... NOT VALID` followed by `VALIDATE CONSTRAINT`.
-- `apply --lock-timeout` bounds how long any statement waits on a lock.
-- Statements that cannot run inside a transaction are executed outside one; the rest run in a transaction.
-- `--pgschema-no-transaction` and `--pgschema-lock-timeout` directives in schema files override behavior per statement.
+- A new index is built with `CREATE INDEX CONCURRENTLY`, outside a transaction.
+- A changed index is rebuilt concurrently under a temporary name while the old one stays in place, then swapped in.
+- A new foreign key, check constraint, or `NOT NULL` is added as `NOT VALID` and validated in a separate transaction.
+- [`--lock-timeout`](/cli/apply#param-lock-timeout) limits each lock wait, and `apply` retries a transactional group that times out.
+- A plan is split into [transaction groups](/cli/apply#transaction-handling), so a failing group rolls back.
 
-The practical difference: pgschema's online rewrites are on by default and reachable from the CLI. pg-delta has the building blocks but leaves the concurrent-index and timeout choices to library callers, and does not do the NOT VALID rewrite at all.
+pgschema's online rewrites are on by default and set from the command line. pg-delta has the transaction and data-loss handling, leaves concurrent indexes and timeouts to profiles and library callers, and does not do the `NOT VALID` rewrite.
 
 ## Verification
 
-pg-delta ships a `prove` command: apply the plan to a throwaway clone, re-extract, and check that no drift remains and that row counts (or content fingerprints) survive per table. Its test corpus of 331 scenarios is proven in both directions on every supported Postgres version. The README is candid that `prove` only validates what it checked, so an empty table proves nothing about data preservation.
+pg-delta has a `prove` command. It applies the plan to a clone you provide, extracts the result, and checks two things: that no drift remains, and that rows survive, by count or by content fingerprint. It also fails on a table rewrite the plan did not declare. Its README notes that `prove` validates only what it checked, so an empty table says nothing about data preservation.
 
-pgschema has no equivalent. Its correctness story is its own test suite (several hundred diff cases plus plan-and-apply integration tests), and the recommendation to run plan and apply against a staging copy first. pg-delta's `prove` turns that recommendation into a command. That is a real advantage.
+pg-delta's README counts 331 test scenarios, each proven in both directions. The `corpus/` directory held 487 when we checked.
 
-pg-delta also has `drift` (compare a live database to a saved snapshot) and `schema lint` (check SQL files for load-order problems without a database). pgschema's fingerprint check covers the narrow case of "did the target change since I planned," not general drift reporting against a baseline.
+pgschema has no equivalent command. It relies on its own test suite, with 285 diff cases plus plan-and-apply integration tests, and on running plan and apply against a staging copy first.
+
+pg-delta also has `drift`, which compares a live database with a saved snapshot, and `schema lint`, which checks SQL files for load-order problems without a database. pgschema's fingerprint answers one question: did the target change since the plan was made?
 
 ## Runtime and dependencies
 
 | | pg-delta | pgschema |
-|---|---|---|
-| Distribution | npm package, Node.js 20+ (Bun and Deno also work) | Single static Go binary |
-| Shadow / plan database | Supabase CLI: Docker or Podman by default. Standalone: you supply a database | Embedded Postgres downloaded on first run, or any external Postgres via `--plan-host` |
-| Supabase account or project | Not required for standalone use | Not required |
-| Stability | `1.0.0-alpha.x`, breaking changes expected; experimental flag in Supabase CLI | Stable releases |
+| --- | --- | --- |
+| Distribution | npm package, Node.js 20 or later. Bun and Deno also work | Single Go binary |
+| Shadow or plan database | Supabase CLI: Docker or Podman by default. Standalone: a temporary database on the target's cluster, or one you pass with `--shadow` | Embedded Postgres, or any external Postgres with `--plan-host` |
+| Supabase account or project | Not required standalone | Not required |
+| Stability | `1.0.0-alpha.x`, breaking changes expected | Stable releases |
 
-pgschema is lighter to put into a CI job: one binary, no container runtime, no Node. pg-delta inside the Supabase CLI needs Docker for its shadow databases. Standalone pg-delta needs Node and two reachable databases.
+pgschema is lighter to put into a CI job: one binary, no container runtime, no Node. pg-delta inside the Supabase CLI needs a container engine for its throwaway databases. Standalone pg-delta needs Node, and `schema apply` needs either the right to create a database on the target's cluster or a shadow database you supply.
 
 ## Organizing schema files
 
 Both tools can export an existing database into one file per object.
 
-pg-delta's `schema export` writes one directory per schema with `tables/`, `views/`, `functions/` subdirectories and a `_cluster/` directory for roles and extensions. It offers three layouts (`by-object`, `ordered`, `grouped`) and refuses to overwrite SQL files it did not generate, except in a `_custom/` folder reserved for hand-written SQL for unmodeled objects. Load order is resolved automatically by `pg-topo`, so you no longer hand-order files in `config.toml`.
+**pg-delta.** `schema export` writes one directory per schema, with `tables/`, `views/`, and `functions/` subdirectories and a `_cluster/` directory for extensions, publications, default privileges, and roles. It has three layouts: `by-object`, `ordered`, and `grouped`. It refuses to overwrite a SQL file it did not generate, except in a `_custom/` folder reserved for hand-written SQL.
 
-pgschema's `dump --multi-file` writes a `main.sql` entry point with `\i` includes and the same kind of per-type directories. Because `\i` is a `psql` directive, the files load with plain `psql -f main.sql` without the tool. Ordering is whatever you put in `main.sql`; pgschema does not reorder on load failure.
+An export loads in the order its manifest records. Other files load in name order. When a load fails on a dependency, pg-delta reorders the files and tries again, unless you pass `--no-reorder`.
+
+**pgschema.** [`dump --multi-file`](/workflow/modular-schema-files) writes a `main.sql` entry point with `\i` includes and the same kind of per-type directories. `\i` is a `psql` directive, so the files also load with plain `psql -f main.sql`. pgschema loads files in the order `main.sql` includes them and does not reorder them.
 
 ## Scoping what is managed
 
-pg-delta uses **profiles** (`--profile raw | supabase | <path>`). A profile holds policy rules separating user objects from platform objects, extension handlers, assumed roles and schemas, and optionally a baseline snapshot subtracted from both sides. The `supabase` profile is how the `auth`, `storage`, and other platform schemas and roles stay out of your migrations. The rule DSL is evaluated first-match-wins and is readable in the source under `src/policy/`, but the README does not document it, so writing a custom profile today means reading code.
+pg-delta uses **profiles**: `--profile raw`, `--profile supabase`, or a path to your own file. A profile holds policy rules that separate your objects from platform objects, the extension handlers, and optionally a baseline snapshot subtracted from both sides. The `supabase` profile keeps `auth`, `storage`, and other platform schemas and roles out of your migrations. The README and `--help` document the shape of a profile file. The rule vocabulary is defined only in the source under `src/policy/`, so writing custom rules means reading code.
 
-pgschema uses an [`[ignore]`](/cli/ignore) table in `pgschema.toml` with glob patterns per object type:
+pgschema uses an [`[ignore]`](/cli/ignore) table in `pgschema.toml`, with glob patterns per object type.
 
 ```toml
 [ignore]
 tables = ["temp_*", "!temp_core_*"]
 ```
 
-It is less expressive than a profile, but it is documented and takes a minute to write. Neither tool's mechanism is a superset of the other's.
+It is less expressive than a profile, and it is documented. Neither mechanism covers everything the other does.
 
 ## Summary
 
 | Aspect | pg-delta | pgschema |
-|---|---|---|
+| --- | --- | --- |
+| Vendor | Built by Supabase for the Supabase CLI. Standalone CLI in alpha | Vendor-neutral, any Postgres |
 | License | PostgreSQL License | Apache 2.0 |
-| Language / runtime | TypeScript, Node 20+ | Go, single binary |
+| Language and runtime | TypeScript, Node 20 or later | Go, single binary |
 | Maturity | Alpha, breaking changes expected | Stable |
-| Workflow (Supabase CLI) | Schema files → migration files → history table | n/a |
-| Workflow (standalone) | Schema files or DB → fingerprinted plan → apply | Schema files → fingerprinted plan → apply |
-| Object coverage | Schema, database, and cluster level, plus extension state | Schema level, plus opt-in roles, schema and database owner, database-wide default privileges and lookup-table rows |
-| Online DDL | Transaction segments, destructive-action gating, lock-table splitting; concurrent indexes and timeouts via library only; no NOT VALID rewrite | CONCURRENTLY, NOT VALID + VALIDATE, lock timeout, transaction handling, all default and on the CLI |
+| PostgreSQL versions | 14 to 18 | 15 to 19 |
+| Workflow in the Supabase CLI | Schema files, then migration files, then a history table | Not applicable |
+| State kept in your database | Supabase CLI: the `supabase_migrations.schema_migrations` history table. Standalone: none | None |
+| Standalone workflow | Schema files or a database, then a fingerprinted plan, then apply | Schema files, then a fingerprinted plan, then apply |
+| Object coverage | Schema, database, and cluster level, plus extension state | Schema level, plus opt-in roles, schema and database owner, database-wide default privileges, and lookup-table rows |
+| Online DDL | Transaction segments, data-loss gating, lock-table splitting. Concurrent indexes and timeouts through a profile or the library. No `NOT VALID` rewrite | Concurrent index builds, `NOT VALID` then `VALIDATE`, lock timeout with retries, transaction groups. All default and on the CLI |
 | Verification | `prove` on a clone, `drift`, `schema lint` | Test suite and staging runs |
-| Shadow database | Docker/Podman (Supabase CLI) or user-supplied | Embedded Postgres or `--plan-host` |
-| Excluding objects | Profiles (rule DSL documented only in source) | `pgschema.toml` `[ignore]` globs |
-| Renames | Opt-in detection, off by default | Drop + create |
+| Shadow database | Docker or Podman in the Supabase CLI. Standalone, a temporary database on the target's cluster or one you supply | Embedded Postgres or `--plan-host` |
+| Excluding objects | Profiles, with rules documented only in source | `[ignore]` globs in `pgschema.toml` |
+| Renames | Detected, with a prompt to confirm | Drop and create, or edit the plan |
 
-## Conclusion
+Both are open source. Try each on a copy of your database, and the gaps that matter to you will show up in the first plan.
 
-The earlier version of this page could point at a long list of Postgres features Supabase simply could not diff. pg-delta closes that list and then goes past pgschema on extensions, publications, foreign data wrappers, object ownership, and extension-managed state. It also adds a `prove` step that pgschema lacks. Credit where due: it is a serious engine.
-
-**Choose Supabase with pg-delta** if you are on Supabase, want roles and extensions managed in the same files as your tables, and are comfortable with an alpha package behind an experimental flag. If you are not on Supabase, the standalone `pgdelta` CLI is still worth a look for its coverage and `prove`.
-
-**Choose pgschema** if you need the migration to be safe to run against a live production database without hand-editing it, want a dependency-free binary in CI, or prefer a stable tool that scopes itself to the schema level, manages roles and ownership only where you opt in, and leaves extensions to your provisioning layer.
-
-Both are open source and both work against any PostgreSQL 14 to 18. Try each on a copy of your database. The gaps that matter to you will show up in the first plan.
-
-If you are moving from Supabase's declarative schemas to pgschema, the [community discussion](https://github.com/pgplex/pgschema/issues/227) covers the experience and gaps others hit.
+If you are moving from Supabase's declarative schemas to pgschema, the [community discussion](https://github.com/pgplex/pgschema/issues/227) covers the experience and the gaps others hit.
