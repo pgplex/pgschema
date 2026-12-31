@@ -1,0 +1,10 @@
+{
+  "name": "issue_789_domain_not_valid",
+  "description": "Test case for a NOT VALID domain CHECK constraint dumped inside CREATE DOMAIN (GitHub issue #789)",
+  "source": "https://github.com/pgplex/pgschema/issues/789",
+  "notes": [
+    "Reproduces the bug where a NOT VALID domain constraint was dumped inline in CREATE DOMAIN, which PostgreSQL rejects with a syntax error",
+    "Tests that the NOT VALID constraint is dumped as ALTER DOMAIN ... ADD CONSTRAINT ... NOT VALID after the domain",
+    "Tests that a validated constraint of the same domain stays inline in CREATE DOMAIN"
+  ]
+}

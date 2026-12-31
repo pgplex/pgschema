@@ -1395,7 +1395,8 @@ SELECT
     n.nspname AS domain_schema,
     t.typname AS domain_name,
     c.conname AS constraint_name,
-    pg_get_constraintdef(c.oid, true) AS constraint_definition
+    pg_get_constraintdef(c.oid, true) AS constraint_definition,
+    c.convalidated AS is_valid
 FROM pg_constraint c
 JOIN pg_type t ON c.contypid = t.oid
 JOIN pg_namespace n ON t.typnamespace = n.oid
@@ -2309,7 +2310,8 @@ SELECT
     n.nspname AS domain_schema,
     t.typname AS domain_name,
     c.conname AS constraint_name,
-    pg_get_constraintdef(c.oid, true) AS constraint_definition
+    pg_get_constraintdef(c.oid, true) AS constraint_definition,
+    c.convalidated AS is_valid
 FROM pg_constraint c
 JOIN pg_type t ON c.contypid = t.oid
 JOIN pg_namespace n ON t.typnamespace = n.oid

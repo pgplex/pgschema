@@ -1,0 +1,50 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "2.1.0",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "076f5a4e09bca24a74e05d372402d66d35afbf02a3baef09ae981c919675b389"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE DOMAIN positive_int AS integer\n  NOT NULL\n  CONSTRAINT positive_int_max CHECK (VALUE < 1000000);",
+          "type": "domain",
+          "operation": "create",
+          "path": "public.positive_int"
+        },
+        {
+          "sql": "ALTER DOMAIN positive_int ADD CONSTRAINT positive_int_check CHECK (VALUE > 0) NOT VALID;",
+          "type": "domain",
+          "operation": "create",
+          "path": "public.positive_int"
+        },
+        {
+          "sql": "ALTER DOMAIN percentage DROP CONSTRAINT percentage_check;",
+          "type": "domain",
+          "operation": "alter",
+          "path": "public.percentage"
+        },
+        {
+          "sql": "ALTER DOMAIN percentage ADD CONSTRAINT percentage_check CHECK (VALUE <= 100) NOT VALID;",
+          "type": "domain",
+          "operation": "alter",
+          "path": "public.percentage"
+        },
+        {
+          "sql": "ALTER DOMAIN rating ADD CONSTRAINT rating_check CHECK (VALUE >= 1 AND VALUE <= 5) NOT VALID;",
+          "type": "domain",
+          "operation": "alter",
+          "path": "public.rating"
+        },
+        {
+          "sql": "ALTER DOMAIN score VALIDATE CONSTRAINT score_check;",
+          "type": "domain",
+          "operation": "alter",
+          "path": "public.score"
+        }
+      ]
+    }
+  ]
+}
