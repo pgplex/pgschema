@@ -4,12 +4,12 @@ description: "An honest comparison of Supabase's pg-delta (Declarative Schemas 2
 ---
 
 <Note>
-This post was rewritten after Supabase shipped [Declarative Schemas 2.0](https://supabase.com/blog/declarative-schemas-2-0-pg-delta) on top of a new diff engine, [pg-delta](https://github.com/supabase/pg-toolbelt/tree/main/packages/pg-delta). The earlier version of this article compared pgschema against the migra-based `supabase db diff`. Most of that comparison no longer holds, so we start over here. Claims about pg-delta were checked against its source at `1.0.0-alpha.60`, not only its README.
+This page was rewritten after Supabase shipped [Declarative Schemas 2.0](https://supabase.com/blog/declarative-schemas-2-0-pg-delta) on top of a new diff engine, [pg-delta](https://github.com/supabase/pg-toolbelt/tree/main/packages/pg-delta). The earlier version compared pgschema against the migra-based `supabase db diff`. Most of that comparison no longer holds, so we start over here. Claims about pg-delta were checked against its source at `1.0.0-alpha.60`, not only its README.
 </Note>
 
 Declarative schema management means you write the schema you want, and a tool computes the DDL to get there. Both Supabase and pgschema do this for PostgreSQL. Until recently the comparison was lopsided: Supabase's `supabase db diff` was built on [migra](https://github.com/djrobstep/migra), which could not see RLS policies, triggers, partitions, comments, or domains, and Supabase's own docs told you to fall back to hand-written migrations for those.
 
-That is no longer the situation. Supabase replaced migra with pg-delta, a clean-room engine that reads the catalog, builds a dependency graph, and covers more object kinds than pgschema does. This post compares the two as they stand today. Where pg-delta is ahead, we say so.
+That is no longer the situation. Supabase replaced migra with pg-delta, a clean-room engine that reads the catalog, builds a dependency graph, and covers more object kinds than pgschema does. This page compares the two as they stand today. Where pg-delta is ahead, we say so.
 
 ## What each tool is
 
@@ -225,7 +225,7 @@ It is less expressive than a profile, but it is documented and takes a minute to
 
 ## Conclusion
 
-The old version of this article could point at a long list of Postgres features Supabase simply could not diff. pg-delta closes that list and then goes past pgschema on extensions, publications, foreign data wrappers, object ownership, and extension-managed state. It also adds a `prove` step that pgschema lacks. Credit where due: it is a serious engine.
+The earlier version of this page could point at a long list of Postgres features Supabase simply could not diff. pg-delta closes that list and then goes past pgschema on extensions, publications, foreign data wrappers, object ownership, and extension-managed state. It also adds a `prove` step that pgschema lacks. Credit where due: it is a serious engine.
 
 **Choose Supabase with pg-delta** if you are on Supabase, want roles and extensions managed in the same files as your tables, and are comfortable with an alpha package behind an experimental flag. If you are not on Supabase, the standalone `pgdelta` CLI is still worth a look for its coverage and `prove`.
 

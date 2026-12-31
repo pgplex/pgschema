@@ -76,4 +76,4 @@ Practical with examples - show actual SQL/commands side-by-side demonstrating th
 
 ## Output Location
 
-`docs/blog/supabase-declarative-schema-vs-pgschema.mdx`
+`docs/compare/supabase-pg-delta.mdx`

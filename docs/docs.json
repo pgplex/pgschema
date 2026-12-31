@@ -27,6 +27,14 @@
     {
       "source": "/workflow/orm",
       "destination": "/cli/orm"
+    },
+    {
+      "source": "/blog/atlas-vs-pgschema",
+      "destination": "/compare/atlas"
+    },
+    {
+      "source": "/blog/supabase-declarative-schema-vs-pgschema",
+      "destination": "/compare/supabase-pg-delta"
     }
   ],
   "navigation": {
@@ -43,6 +51,10 @@
               "faq",
               "coding-agent"
             ]
+          },
+          {
+            "group": "Compare",
+            "pages": ["compare/atlas", "compare/supabase-pg-delta"]
           },
           {
             "group": "Using the CLI",
@@ -111,8 +123,6 @@
         "tab": "Dev Journal",
         "pages": [
           "blog/five-lesser-known-postgres-syntax",
-          "blog/atlas-vs-pgschema",
-          "blog/supabase-declarative-schema-vs-pgschema",
           "blog/demo-with-manus-and-asciinema",
           "blog/pgschema-postgres-declarative-schema-migration-like-terraform"
         ]

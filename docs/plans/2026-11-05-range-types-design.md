@@ -3,7 +3,7 @@
 ## Overview
 
 User-defined range types are the remaining `❌` row for pgschema in the
-pg-delta comparison post (`docs/blog/supabase-declarative-schema-vs-pgschema.mdx`).
+pg-delta comparison post (`docs/compare/supabase-pg-delta.mdx`).
 This document scopes the work: what pgschema does with a range type today,
 the catalog facts the design rests on, the IR and DDL representation, how a
 range type slots into the existing dependency ordering, and the phases.
@@ -361,7 +361,7 @@ inspected.
   that a changed range definition is dropped and recreated.
 - `README.md` Types row and `docs/coding-agent.mdx`: add "range".
 - `CLAUDE.md` Supported Schema Objects, Types line: add "range".
-- `docs/blog/supabase-declarative-schema-vs-pgschema.mdx`: flip the Range
+- `docs/compare/supabase-pg-delta.mdx`: flip the Range
   types row.
 
 ## Tests
