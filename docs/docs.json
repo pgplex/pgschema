@@ -123,11 +123,16 @@
         "tab": "Blog",
         "hidden": true,
         "searchable": true,
-        "pages": [
-          "blog",
-          "blog/five-lesser-known-postgres-syntax",
-          "blog/demo-with-manus-and-asciinema",
-          "blog/pgschema-postgres-declarative-schema-migration-like-terraform"
+        "groups": [
+          {
+            "group": "Blog",
+            "pages": [
+              "blog",
+              "blog/five-lesser-known-postgres-syntax",
+              "blog/demo-with-manus-and-asciinema",
+              "blog/pgschema-postgres-declarative-schema-migration-like-terraform"
+            ]
+          }
         ]
       }
     ]

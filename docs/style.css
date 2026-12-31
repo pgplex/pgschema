@@ -156,3 +156,153 @@ html:has(#navbar .nav-tabs-item[href="/blog"]) {
   margin: 0;
   font-size: 15px;
 }
+
+/* Blog posts: the description is for search engines and the blog index, and the "Blog" label
+   above the title reads as a link back to the index. blog-navigation.js makes it a real link. */
+html:has(#navbar .nav-tabs-item[href="/blog"]) #header > .prose {
+  display: none;
+}
+
+html:has(#navbar .nav-tabs-item[href="/blog"]) #header .eyebrow {
+  color: #62626b;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.dark:has(#navbar .nav-tabs-item[href="/blog"]) #header .eyebrow {
+  color: #a1a1aa;
+}
+
+html:has(#navbar .nav-tabs-item[href="/blog"]) #header .eyebrow::before {
+  content: "← ";
+}
+
+#header .pgschema-blog-breadcrumb {
+  color: inherit;
+  text-decoration: none;
+  text-underline-offset: 4px;
+}
+
+#header .pgschema-blog-breadcrumb:hover {
+  text-decoration: underline;
+}
+
+#header .pgschema-blog-breadcrumb:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+/* Blog posts have no sidebar: the article is centered, with "On this page" beside it when there is room. */
+@media (min-width: 1024px) {
+  html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #sidebar {
+    display: none;
+  }
+
+  html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #content-container > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 48rem) minmax(0, 1fr);
+    gap: 0;
+  }
+
+  html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #content-area {
+    grid-row: 1;
+    grid-column: 2;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding-left: 0.25rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #content-container > div {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 48rem) minmax(19rem, 1fr);
+  }
+
+  /* Mintlify places this column below a tab row, which blog pages do not have. */
+  html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #content-side-layout {
+    grid-row: 1;
+    grid-column: 3;
+    top: 6.5rem;
+    height: calc(100vh - 6.5rem);
+  }
+
+  html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) [data-banner-state="visible"] #content-side-layout,
+  html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"])[data-banner-state="visible"] #content-side-layout {
+    top: 9rem;
+    height: calc(100vh - 9rem);
+  }
+}
+
+/* With no sidebar beside it, the list of headings needs no "On this page" label. */
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents [data-layout-item="toc-title"] {
+  display: none;
+}
+
+/* The list of headings on a blog post: quiet text on a thin rule, with the section being read
+   marked on the rule. One size and weight, so only indent and color carry the hierarchy. */
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents {
+  --blog-toc-text: rgb(var(--gray-500));
+  --blog-toc-text-top: rgb(var(--gray-600));
+  --blog-toc-strong: rgb(var(--gray-950));
+  --blog-toc-rule: rgb(0 0 0 / 0.08);
+}
+
+.dark:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents {
+  --blog-toc-text: rgb(var(--gray-400));
+  --blog-toc-text-top: rgb(var(--gray-300));
+  --blog-toc-strong: #fff;
+  --blog-toc-rule: rgb(var(--gray-800));
+}
+
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents .toc {
+  border-left: 1px solid var(--blog-toc-rule);
+}
+
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents .toc-item > a {
+  display: block;
+  margin-left: -1px;
+  padding: 4px 0 4px 14px;
+  border-left: 1px solid transparent;
+  color: var(--blog-toc-text-top);
+  font-size: 13px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-wrap: pretty;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents .toc-item[data-depth="1"] > a {
+  padding-left: 26px;
+  color: var(--blog-toc-text);
+}
+
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents .toc-item > a:hover,
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents .toc-item[data-active="true"] > a {
+  color: var(--blog-toc-strong);
+}
+
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents .toc-item[data-active-deepest="true"] > a {
+  border-left-color: var(--blog-toc-strong);
+}
+
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents .toc-item > a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* A long list scrolls inside the column with no scrollbar, so its cut edges fade out. */
+html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents [data-component-part="scroll-area-viewport"] {
+  padding-bottom: 3rem;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 2rem, #000 calc(100% - 3rem), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 2rem, #000 calc(100% - 3rem), transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:has(#navbar.is-not-custom .nav-tabs-item[href="/blog"]) #table-of-contents .toc-item > a {
+    transition: none;
+  }
+}
