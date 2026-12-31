@@ -1,5 +1,5 @@
 ---
-title: "Roles"
+title: "Roles and Memberships"
 ---
 
 By default `pgschema` does not manage roles: they belong to the whole PostgreSQL cluster, not to a schema. Add a `[cluster.roles.<name>]` section to `pgschema.toml` to declare a role, its attributes and its memberships.
@@ -141,7 +141,7 @@ If the role granted one of these roles to a member that has no section either, p
 
 ## Plan Output
 
-The plan creates roles before granting them privileges or transferring [ownership](/cli/owner) to them.
+The plan creates roles before granting them privileges or transferring [ownership](/cli/schema-database-owner) to them.
 
 ```
 Plan: 6 to add.

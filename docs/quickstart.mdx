@@ -188,7 +188,7 @@ $ PGPASSWORD=testpwd1 pgschema apply \
 This approach automatically generates the plan internally and applies the changes in one command.
 
 <Note>
-The two-phase workflow (plan then apply) is recommended for production environments where you want to review and save the plan before execution. Direct apply is convenient for development environments.
+For production, see [Plan, Review, Apply](/cli/plan-review-apply) to learn how to check the SQL, spot unexpected drops and apply the plan you reviewed. Direct apply is convenient for local development.
 </Note>
 
 pgschema will:

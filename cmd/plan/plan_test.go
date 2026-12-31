@@ -502,7 +502,7 @@ func TestSplitPlanStatements_RoleWarning(t *testing.T) {
 		"Warning: statement has no effect: ALTER ROLE app SET search_path = app\n",
 		"declare role attributes and memberships under [cluster] in pgschema.toml",
 		"passwords, VALID UNTIL, role settings, comments and dropping a role are not managed",
-		"https://www.pgschema.com/cli/roles#roles-in-schema-files",
+		"https://www.pgschema.com/cli/roles-memberships#roles-in-schema-files",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("warnings lack %q:\n%s", want, out)

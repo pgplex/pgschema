@@ -13,10 +13,10 @@ import (
 // noEffectReasons explains, per kind, why the statement cannot change the plan.
 var noEffectReasons = map[postgres.NoEffectKind]string{
 	postgres.NoEffectOwner:                   "ownership is not read from schema files; set [schema] owner in pgschema.toml to manage the schema owner only, and [database] owner for the database, see https://www.pgschema.com/syntax/unsupported#object-ownership",
-	postgres.NoEffectRole:                    "roles are not read from schema files; declare role attributes and memberships under [cluster] in pgschema.toml. Run anything else in PostgreSQL: passwords, VALID UNTIL, role settings, comments and dropping a role are not managed, see https://www.pgschema.com/cli/roles#roles-in-schema-files",
+	postgres.NoEffectRole:                    "roles are not read from schema files; declare role attributes and memberships under [cluster] in pgschema.toml. Run anything else in PostgreSQL: passwords, VALID UNTIL, role settings, comments and dropping a role are not managed, see https://www.pgschema.com/cli/roles-memberships#roles-in-schema-files",
 	postgres.NoEffectSchema:                  "pgschema does not manage privileges, comments or names of a schema itself; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#schemas-and-databases",
 	postgres.NoEffectDatabase:                "pgschema does not manage privileges, comments or settings of a database; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#schemas-and-databases",
-	postgres.NoEffectSetRole:                 "pgschema does not switch roles from schema files, which are only loaded into the plan database; pass --role to plan, apply and dump to create objects as another role, see https://www.pgschema.com/cli/owner#running-as-another-role",
+	postgres.NoEffectSetRole:                 "pgschema does not switch roles from schema files, which are only loaded into the plan database; pass --role to plan, apply and dump to create objects as another role, see https://www.pgschema.com/cli/schema-database-owner#running-as-another-role",
 	postgres.NoEffectTablespace:              "pgschema does not manage tablespaces, which belong to the whole cluster; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#cluster-level-commands",
 	postgres.NoEffectPrivilege:               "pgschema manages privileges on tables, sequences, routines and types only; run the statement in PostgreSQL, see https://www.pgschema.com/syntax/unsupported#other-privileges",
 	postgres.NoEffectGlobalDefaultPrivileges: "list the creator in [database] default_privileges in pgschema.toml to manage database-wide defaults, see https://www.pgschema.com/syntax/unsupported#global-default-privileges",
@@ -68,7 +68,7 @@ func warnPlanRoleGrants(w io.Writer, desiredSQL, planRole string) {
 		return
 	}
 	for _, statement := range postgres.GrantsToRole(desiredSQL, planRole) {
-		fmt.Fprintf(w, "Warning: the grant to %s has no effect: %s\n  %s loads the schema file into the plan database and owns every object there, so its object grants are not compared; manage them in PostgreSQL or grant to a group role, see https://www.pgschema.com/cli/owner#privileges\n",
+		fmt.Fprintf(w, "Warning: the grant to %s has no effect: %s\n  %s loads the schema file into the plan database and owns every object there, so its object grants are not compared; manage them in PostgreSQL or grant to a group role, see https://www.pgschema.com/cli/schema-database-owner#privileges\n",
 			ir.QuoteIdentifier(planRole), statement, ir.QuoteIdentifier(planRole))
 	}
 }

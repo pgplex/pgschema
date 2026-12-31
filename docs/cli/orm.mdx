@@ -4,8 +4,8 @@ title: "Work with ORM"
 
 pgschema works with a full schema. Either the ORM itself or a custom program is needed to generate that full schema. Benefits over ORM's built-in migrations:
 
-1. [**Concurrent change detection**](/workflow/plan-review-apply#detect-concurrent-changes-with-fingerprinting): Prevents conflicts when multiple developers modify the database
-1. [**Online DDL**](/workflow/plan-review-apply#online-ddl): Safe migrations with minimal downtime
+1. [**Concurrent change detection**](/cli/plan-review-apply#detect-concurrent-changes-with-fingerprinting): Prevents conflicts when multiple developers modify the database
+1. [**Online DDL**](/cli/plan-review-apply#online-ddl): Safe migrations with minimal downtime
 
 [Drizzle](https://orm.drizzle.team/) supports exporting the full schema with `drizzle-kit export`:
 

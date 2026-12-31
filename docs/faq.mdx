@@ -35,8 +35,8 @@ Yes, pgschema works with any PostgreSQL-compatible database that you can connect
 ### How do I handle database-specific settings?
 
 pgschema focuses on schema structure (tables, indexes, functions, etc.). By default it manages nothing above the schema. A project can opt in to these through [`pgschema.toml`](/cli/config):
-- [Roles and memberships](/cli/roles)
-- [The owner of the schema and of the database](/cli/owner)
+- [Roles and memberships](/cli/roles-memberships)
+- [The owner of the schema and of the database](/cli/schema-database-owner)
 - [Database-wide default privileges](/syntax/alter_default_privileges#database-wide-defaults)
 - [Rows of lookup tables](/workflow/config-data)
 
@@ -87,7 +87,7 @@ pgschema needs:
 
 For read-only operations (dump, plan), only `SELECT` privileges are needed.
 
-Managing [roles](/cli/roles#requirements), [ownership](/cli/owner#requirements) or [database-wide defaults](/syntax/alter_default_privileges#applying-changes) needs more. `apply` checks those permissions before it runs anything. To create objects as a role other than the login, pass [`--role`](/cli/owner#running-as-another-role).
+Managing [roles](/cli/roles-memberships#requirements), [ownership](/cli/schema-database-owner#requirements) or [database-wide defaults](/syntax/alter_default_privileges#applying-changes) needs more. `apply` checks those permissions before it runs anything. To create objects as a role other than the login, pass [`--role`](/cli/schema-database-owner#running-as-another-role).
 
 ## Advanced Topics
 
@@ -106,7 +106,7 @@ pgschema uses fingerprinting to detect if the database schema has changed since 
 - Before applying changes, pgschema verifies the fingerprint still matches
 - If the schema has changed (concurrent modifications), the apply operation will fail safely
 - This prevents conflicts and ensures migrations are applied to the expected schema state
-- When `pgschema.toml` manages them, the fingerprint also covers the rows of [managed tables](/workflow/config-data#safety), [roles](/cli/roles#concurrent-change-detection) and [owners](/cli/owner#concurrent-change-detection)
+- When `pgschema.toml` manages them, the fingerprint also covers the rows of [managed tables](/workflow/config-data#safety), [roles](/cli/roles-memberships#concurrent-change-detection) and [owners](/cli/schema-database-owner#concurrent-change-detection)
 
 ### Can I use pgschema for database comparisons?
 

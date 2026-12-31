@@ -1,5 +1,5 @@
 ---
-title: "Ownership"
+title: "Schema and Database Owner"
 ---
 
 Set either or both `owner` keys in `pgschema.toml`. Removing a key stops managing that owner and leaves the current owner in place.
@@ -46,7 +46,7 @@ pgschema plan --user deployer --role app_owner --file schema.sql --output-json p
 pgschema apply --user deployer --plan plan.json
 ```
 
-`deployer` must be a member of `app_owner`. On PostgreSQL 16 and later the membership needs the [`set` option](/cli/roles#membership-options), which a plain `GRANT` includes.
+`deployer` must be a member of `app_owner`. On PostgreSQL 16 and later the membership needs the [`set` option](/cli/roles-memberships#membership-options), which a plain `GRANT` includes.
 
 pgschema runs `SET ROLE` on every session it opens on the target database, never on the [plan database](/cli/plan-db), where the role need not exist. Pass the flag to `plan`, `apply` and `dump` alike. Each of them reads the target as that role.
 
@@ -58,7 +58,7 @@ Runs as role app_owner (--role), which owns the objects it creates.
 
 The role is set for the whole run, which has two consequences:
 
-- The role must exist before the run. A run cannot create it from [`[cluster.roles]`](/cli/roles) and then switch to it.
+- The role must exist before the run. A run cannot create it from [`[cluster.roles]`](/cli/roles-memberships) and then switch to it.
 - Role changes under `[cluster]` need `CREATEROLE`, and the role given to `--role` has to hold it, not the login. Without it `apply` refuses the plan before anything is applied. Make role changes in a run of their own without `--role`, while no schema change is pending.
 
 `SET ROLE`, `SET SESSION AUTHORIZATION` and `RESET ROLE` in a schema file have no effect. A schema file is only loaded into the plan database, so `plan` prints a warning for each and skips it.
@@ -78,7 +78,7 @@ There are two other ways to set the role. Neither is recorded in a saved plan, s
 
 ## The Database Owner
 
-When both owners differ, a plan for the database `app` and schema `billing` can include these statements after [role changes](/cli/roles) and before the schema's other changes.
+When both owners differ, a plan for the database `app` and schema `billing` can include these statements after [role changes](/cli/roles-memberships) and before the schema's other changes.
 
 ```sql
 ALTER DATABASE app OWNER TO db_owner;
@@ -107,11 +107,11 @@ If `public` belongs to `pg_database_owner` and the two configured owners are the
 
 ## Requirements
 
-Each owner must exist on the target or be declared under [`[cluster.roles]`](/cli/roles) so the same plan creates it.
+Each owner must exist on the target or be declared under [`[cluster.roles]`](/cli/roles-memberships) so the same plan creates it.
 
 For a transfer, a non-superuser running `apply` needs the privileges of the current owner and permission to `SET ROLE` to the new owner. A database transfer also requires `CREATEDB`. A schema transfer requires `CREATE` on the database.
 
-`apply` checks permissions before executing the plan, including saved plans. It accounts for memberships granted or revoked earlier in the plan. On PostgreSQL 16 and later, inheriting a role's privileges and being allowed to `SET ROLE` to it are separate [membership options](/cli/roles#membership-options).
+`apply` checks permissions before executing the plan, including saved plans. It accounts for memberships granted or revoked earlier in the plan. On PostgreSQL 16 and later, inheriting a role's privileges and being allowed to `SET ROLE` to it are separate [membership options](/cli/roles-memberships#membership-options).
 
 ## Privileges
 

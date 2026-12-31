@@ -1,0 +1,131 @@
+---
+title: "Plan, Review, Apply"
+description: "Turn a schema edit into a migration, review the SQL and apply the saved plan."
+---
+
+Edit your schema files to describe the result you want. Run [`plan`](/cli/plan) to generate the migration, review the SQL, then pass the saved plan to [`apply`](/cli/apply).
+
+If you're starting from an existing database, use [`dump`](/cli/dump) to capture the schema once. For subsequent changes, edit the files you keep in version control.
+
+## Workflow
+
+### Step 1: Plan your changes
+
+Suppose the `public` schema in `myapp` contains just a `users` table with `id` and `email`. To add an optional display name and speed up lookups by email, add a column and an index to `schema.sql`.
+
+```sql schema.sql
+CREATE TABLE users (
+    id bigint PRIMARY KEY,
+    email text NOT NULL,
+    display_name text
+);
+
+CREATE INDEX users_email_idx ON users (email);
+```
+
+Generate both the review copy and the executable plan in one run.
+
+```bash
+pgschema plan --host localhost --db myapp --user postgres \
+  --file schema.sql --output-human plan.txt --output-json plan.json
+```
+
+By default, `plan` loads `schema.sql` into a temporary PostgreSQL instance. It reads the PostgreSQL catalogs there and on the target, then compares the two schemas. That's why a `CREATE TABLE` in your file can produce an `ALTER TABLE` in the plan. The target still has its original columns and rows.
+
+If the schema needs an extension unavailable in the embedded instance, use an [external plan database](/cli/plan-db).
+
+### Step 2: Review the plan
+
+Open `plan.txt`. Start with the summary, then read the SQL under each transaction group. Here's an excerpt from this example.
+
+```text plan.txt
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ users
+    + display_name (column)
+    + users_email_idx (index)
+
+SQL to be executed:
+--------------------------------------------------
+
+-- Transaction Group #1
+ALTER TABLE users ADD COLUMN display_name text;
+
+-- Transaction Group #2
+-- pgschema:non_transactional=true
+CREATE INDEX CONCURRENTLY IF NOT EXISTS users_email_idx ON users (email);
+
+-- Transaction Group #3
+-- pgschema:wait
+SELECT ...
+```
+
+**One table changes, but the plan runs in three groups.** The first adds the column. The second builds the index outside an explicit transaction. The third checks that the index is valid. If the index build fails, the column has already been added.
+
+| Check | What to look for |
+| --- | --- |
+| Scope | Expect only `users` here. If unrelated objects appear, check the target database, schema, [ignore rules](/cli/ignore) and [entry file](/workflow/modular-schema-files). |
+| Data loss | Investigate every unexpected `DROP`. A dropped column and a new column might be a rename. Applying both statements would discard the old values. |
+| Existing rows | The new column here accepts `NULL`. For a required column, check how existing rows will get a value. |
+| Locks and commits | Check which statements run together, how long they may hold locks and what will already have committed if a later group fails. See [Online DDL](#online-ddl). |
+
+If the desired schema is wrong, fix the files and plan again. If the desired schema is right but the migration needs a rename or a backfill, [edit the steps in `plan.json`](/workflow/edit-plan). Review the edited SQL before applying it. The original `plan.txt` won't reflect those edits.
+
+### Step 3: Apply the changes
+
+Use the same pgschema version and [project configuration](/cli/config) you used to plan. Pass the reviewed JSON file to `apply` and confirm the SQL it displays.
+
+```bash
+pgschema apply --host localhost --db myapp --user postgres --plan plan.json
+```
+
+`apply --plan` runs the saved steps. `apply --file schema.sql` generates a fresh plan and skips any edits you made to `plan.json`.
+
+To verify the result, compare the target with the desired schema again.
+
+```bash
+pgschema plan --host localhost --db myapp --user postgres --file schema.sql
+```
+
+For this example, expect `No changes detected.` If a group failed, inspect the database and review a fresh plan before retrying. Earlier groups may have committed.
+
+## Detect concurrent changes with fingerprinting
+
+The [JSON plan](/cli/plan#json-output-for-automation) records a `source_fingerprint`, a hash of the managed state on the target at planning time. Before asking for approval, `apply` reads the target again. If the fingerprints differ, it stops with `schema fingerprint mismatch`.
+
+For example, if a teammate adds `display_name` after you generate the plan, the saved plan is stale. Generate a new one and compare the two review copies.
+
+```bash
+pgschema plan --host localhost --db myapp --user postgres \
+  --file schema.sql --output-human new-plan.txt --output-json new-plan.json
+diff -u plan.txt new-plan.txt
+```
+
+The column addition should disappear, leaving the index build and its wait step. Review the remaining steps and apply `new-plan.json` once approved.
+
+The fingerprint covers managed schema objects. Depending on `pgschema.toml`, it can also cover [selected rows](/workflow/config-data#safety), [roles and memberships](/cli/roles-memberships#concurrent-change-detection) and [schema and database owners](/cli/schema-database-owner#concurrent-change-detection).
+
+<Warning>
+  The fingerprint checks the target database. It cannot tell whether someone changed the SQL in `plan.json` after review. Protect the approved file until deployment and review any edits again.
+</Warning>
+
+## Online DDL
+
+In this example, `CREATE INDEX CONCURRENTLY` lets writes continue during the index build. The preceding `ALTER TABLE` still needs an exclusive lock. A long-running transaction can keep it waiting even when adding the column takes very little time.
+
+Use [`--lock-timeout`](/cli/apply#param-lock-timeout) to limit each lock wait. The limit applies per wait, so retries and the index build can take longer than that limit. See [Online DDL](/workflow/online-ddl) for how pgschema builds indexes and validates constraints in separate steps.
+
+## Next steps
+
+The [Guides](/workflow/local-to-production) apply this workflow to common situations:
+
+- [Local to Production](/workflow/local-to-production): promote a change through each environment
+- [GitOps](/workflow/gitops): run `plan` and `apply` from your CI pipeline
+- [Rollback](/workflow/rollback): return to a previous version of the schema
+- [Online DDL](/workflow/online-ddl): change indexes and constraints without blocking writes
+- [Edit a Plan](/workflow/edit-plan): add a backfill, or turn a drop and add into a rename
+- [Tenant Schema Reconciliation](/workflow/tenant-schema): apply one schema file to every tenant schema

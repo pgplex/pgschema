@@ -21,6 +21,10 @@
   },
   "redirects": [
     {
+      "source": "/workflow/plan-review-apply",
+      "destination": "/cli/plan-review-apply"
+    },
+    {
       "source": "/workflow/orm",
       "destination": "/cli/orm"
     }
@@ -41,16 +45,19 @@
             ]
           },
           {
-            "group": "CLI Reference",
-            "pages": ["cli/dump", "cli/plan", "cli/apply"]
+            "group": "Using the CLI",
+            "pages": [
+              "cli/plan-review-apply",
+              "cli/dump",
+              "cli/plan",
+              "cli/apply"
+            ]
           },
           {
             "group": "Configuration",
             "pages": [
               "cli/config",
               "cli/ignore",
-              "cli/owner",
-              "cli/roles",
               "workflow/modular-schema-files",
               "cli/orm",
               "cli/dotenv",
@@ -58,24 +65,25 @@
             ]
           },
           {
-            "group": "Workflow",
+            "group": "Manage Roles and Data",
             "pages": [
-              "workflow/plan-review-apply",
-              "workflow/local-to-production",
-              "workflow/gitops",
-              "workflow/tenant-schema"
-            ]
-          },
-          {
-            "group": "Guides",
-            "pages": [
-              "workflow/online-ddl",
-              "workflow/rollback",
-              "workflow/edit-plan",
               "workflow/config-data",
-              "workflow/application-roles"
+              "cli/roles-memberships",
+              "workflow/application-roles",
+              "cli/schema-database-owner"
             ]
           }
+        ]
+      },
+      {
+        "tab": "Guides",
+        "pages": [
+          "workflow/local-to-production",
+          "workflow/gitops",
+          "workflow/rollback",
+          "workflow/online-ddl",
+          "workflow/edit-plan",
+          "workflow/tenant-schema"
         ]
       },
       {

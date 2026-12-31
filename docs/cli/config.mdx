@@ -35,10 +35,10 @@ Every section is optional, and each one turns on a feature that is off without i
 |---|---|---|
 | `[ignore]` | Excludes objects from `dump`, `plan` and `apply` by name pattern | [Ignore](/cli/ignore) |
 | `[data]` | Treats the rows of the listed tables as part of the schema | [Config Data](/workflow/config-data) |
-| `[schema] owner` | Sets the role that owns the schema | [Ownership](/cli/owner) |
-| `[database] owner` | Sets the role that owns the database | [Ownership](/cli/owner#the-database-owner) |
+| `[schema] owner` | Sets the role that owns the schema | [Schema and Database Owner](/cli/schema-database-owner) |
+| `[database] owner` | Sets the role that owns the database | [Schema and Database Owner](/cli/schema-database-owner#the-database-owner) |
 | `[database] default_privileges` | Lists the roles whose database-wide default privileges are managed | [ALTER DEFAULT PRIVILEGES](/syntax/alter_default_privileges#database-wide-defaults) |
-| `[cluster.roles.<name>]` | Declares a role, its attributes and its memberships | [Roles](/cli/roles) |
+| `[cluster.roles.<name>]` | Declares a role, its attributes and its memberships | [Roles and Memberships](/cli/roles-memberships) |
 
 Removing an owner, a role section or a default privileges entry stops managing it and changes nothing in the database: the owner stays the owner, and the role stays in the cluster. Removing an `[ignore]` pattern has the opposite effect, because the objects it matched are managed again.
 

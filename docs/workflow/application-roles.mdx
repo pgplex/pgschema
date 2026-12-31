@@ -12,7 +12,7 @@ Give an existing login access to one table without making it the owner. This exa
 
 ## Start with an empty or existing database
 
-This example starts with a non-superuser login named `deployer` that owns the database and has `INHERIT`, `CREATEDB` and `CREATEROLE`. Connect as `deployer`. For an existing project, check the [role](/cli/roles#requirements) and [ownership](/cli/owner#requirements) requirements before transferring a database or schema. The commands use `PGHOST`, `PGDATABASE`, `PGUSER` and your usual authentication settings.
+This example starts with a non-superuser login named `deployer` that owns the database and has `INHERIT`, `CREATEDB` and `CREATEROLE`. Connect as `deployer`. For an existing project, check the [role](/cli/roles-memberships#requirements) and [ownership](/cli/schema-database-owner#requirements) requirements before transferring a database or schema. The commands use `PGHOST`, `PGDATABASE`, `PGUSER` and your usual authentication settings.
 
 Provision `app_login` through your identity or credential management system. This example assumes a login with `INHERIT`, access to the database, `USAGE` on `public`, and no other path to the table. Leave its credentials and role attributes outside pgschema.
 
@@ -41,7 +41,7 @@ owner = "app_owner"
 owner = "app_owner"
 ```
 
-Both application roles default to `NOLOGIN`. Membership in `app_owner` lets `deployer` transfer the database and schema and continue making changes after the transfer. The `app_runtime` section grants membership to `app_login`. A name alone means a plain membership without `ADMIN OPTION`. On PostgreSQL 16 and later it allows `SET ROLE` and inherits if the login has `INHERIT`. Specify [membership options](/cli/roles#membership-options) to declare anything else, such as restricting `SET ROLE`.
+Both application roles default to `NOLOGIN`. Membership in `app_owner` lets `deployer` transfer the database and schema and continue making changes after the transfer. The `app_runtime` section grants membership to `app_login`. A name alone means a plain membership without `ADMIN OPTION`. On PostgreSQL 16 and later it allows `SET ROLE` and inherits if the login has `INHERIT`. Specify [membership options](/cli/roles-memberships#membership-options) to declare anything else, such as restricting `SET ROLE`.
 
 <Warning>
   Before adopting existing roles, review their attributes and direct members. Omitted attributes reset to PostgreSQL defaults. Unlisted members can lose access, including administrators. List every member you intend to keep. A member listed by name alone loses `ADMIN OPTION`.
@@ -105,7 +105,7 @@ To rebuild the original setup, use the revision of both files from before offboa
 
 To retire the application roles, first revoke access as above. Set both `owner` keys back to `"deployer"` or another existing role taking over the database and schema. Apply and verify that transfer before removing the old role sections. Remove the owner keys too if pgschema should stop managing ownership.
 
-Removing a section stops management. It leaves the PostgreSQL role and its remaining members in place. A member that keeps its own section stays in the role only if its `member_of` lists it, so remove the group's section together with its members' sections, or add the group to their `member_of`. If you need to delete a role, check its dependencies across the cluster, including any default privileges it owns, and [drop it separately](/cli/roles#dropping-a-role).
+Removing a section stops management. It leaves the PostgreSQL role and its remaining members in place. A member that keeps its own section stays in the role only if its `member_of` lists it, so remove the group's section together with its members' sections, or add the group to their `member_of`. If you need to delete a role, check its dependencies across the cluster, including any default privileges it owns, and [drop it separately](/cli/roles-memberships#dropping-a-role).
 
 ## Optional database-wide defaults
 

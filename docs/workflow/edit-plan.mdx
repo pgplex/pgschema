@@ -20,7 +20,7 @@ The plan's `source_fingerprint` records the **database state** the plan was gene
 
 After `apply`, the database matches the schema file, so the next plan is empty. Your edit runs once and needs no bookkeeping.
 
-`pgschema` does not check the SQL you add. Review an edited plan as you would a migration written by hand, and [protect the reviewed file](/workflow/plan-review-apply#detect-concurrent-changes-with-fingerprinting) until it is applied.
+`pgschema` does not check the SQL you add. Review an edited plan as you would a migration written by hand, and [protect the reviewed file](/cli/plan-review-apply#detect-concurrent-changes-with-fingerprinting) until it is applied.
 
 ## Editing Steps
 

@@ -202,7 +202,7 @@ By default, the plan command uses an embedded PostgreSQL instance to validate yo
 
   `plan` reads the target database as that role, and the plan records it so that [apply](/cli/apply) creates the objects as the same role. The role is not set on the [plan database](/cli/plan-db).
 
-  The login must be a member of the role, and the role must already exist. See [Running as Another Role](/cli/owner#running-as-another-role).
+  The login must be a member of the role, and the role must already exist. See [Running as Another Role](/cli/schema-database-owner#running-as-another-role).
 </ParamField>
 
 <ParamField path="--lock-timeout" type="string">
@@ -237,7 +237,7 @@ See [Unsupported](/syntax/unsupported) for the full list and what to use instead
 
 ### Default Human-Readable Output
 
-The next three examples show the same plan on PostgreSQL 18. It transfers ownership of the `public` schema and revokes a membership granted by `testuser`. See [Roles](/cli/roles) and [Ownership](/cli/owner) for the configuration.
+The next three examples show the same plan on PostgreSQL 18. It transfers ownership of the `public` schema and revokes a membership granted by `testuser`. See [Roles and Memberships](/cli/roles-memberships) and [Schema and Database Owner](/cli/schema-database-owner) for the configuration.
 
 ```bash
 pgschema plan --host localhost --db myapp --user postgres --file schema.sql
@@ -326,7 +326,7 @@ jq -r '.groups[]?.steps[] | [.type, .operation, .path] | @tsv' plan.json
 | `schema.owner` | `alter` | `public` | Transfer schema ownership |
 | `role.membership` | `drop` | `app_runtime.old_login` | Revoke `app_runtime` from `old_login` |
 
-Changing [membership options](/cli/roles#membership-options) produces a `role.membership` step with operation `alter`, including when PostgreSQL 15 uses `REVOKE ADMIN OPTION FOR`. When a change both enables and disables options, pgschema enables access before schema work and disables options after dependent revokes. If either this ordering or multiple grantors require several steps, the additional steps have `continuation: true` and the summary counts the membership once.
+Changing [membership options](/cli/roles-memberships#membership-options) produces a `role.membership` step with operation `alter`, including when PostgreSQL 15 uses `REVOKE ADMIN OPTION FOR`. When a change both enables and disables options, pgschema enables access before schema work and disables options after dependent revokes. If either this ordering or multiple grantors require several steps, the additional steps have `continuation: true` and the summary counts the membership once.
 
 Use the [CI/CD example](#cicd-integration) to check these fields before deployment. Keep the complete JSON file for [`pgschema apply --plan plan.json`](/cli/apply#plan-mode-execute-pre-generated-plan).
 
@@ -407,7 +407,7 @@ pgschema apply \
 
 This GitHub Actions step fails the job for any `drop` operation, ownership assignment, or change to a role or membership. It checks every group, including steps after a concurrent index build.
 
-The example flags **all** role and membership creations for review. A `create` step can give a new role `BYPASSRLS` or grant a member `ADMIN TRUE`. The [human summary](/cli/roles#plan-output) shows these options. The JSON fields `type` and `operation` alone cannot distinguish those grants from ordinary ones.
+The example flags **all** role and membership creations for review. A `create` step can give a new role `BYPASSRLS` or grant a member `ADMIN TRUE`. The [human summary](/cli/roles-memberships#plan-output) shows these options. The JSON fields `type` and `operation` alone cannot distinguish those grants from ordinary ones.
 
 Run this step after checkout with `pgschema` and `jq` installed. Set the four repository secrets to the connection details of the database to compare against.
 

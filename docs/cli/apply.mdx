@@ -173,7 +173,7 @@ When using File Mode (`--file`), the apply command generates a plan internally u
 
   New objects belong to that role. With `--plan`, the plan is applied as the role it was made with, so the flag can be left out; a different role is refused.
 
-  The login must be a member of the role, and the role must already exist. See [Running as Another Role](/cli/owner#running-as-another-role).
+  The login must be a member of the role, and the role must already exist. See [Running as Another Role](/cli/schema-database-owner#running-as-another-role).
 </ParamField>
 
 <ParamField path="--lock-timeout" type="string">
@@ -200,7 +200,7 @@ When using File Mode (`--file`), the apply command generates a plan internally u
 
   A file named with `--config` must exist, and it replaces the default file rather than merging with it.
 
-  With `--plan`, pass the same `--config` the plan was generated with. The [schema fingerprint](#schema-fingerprint-validation) covers the objects included by your ignore rules, roles declared under [`[cluster]`](/cli/roles), and rows in tables listed under [`[data]`](/workflow/config-data). The [ownership settings](/cli/owner) add the schema or database owner to the check. Setting `[database] owner` also includes the database name.
+  With `--plan`, pass the same `--config` the plan was generated with. The [schema fingerprint](#schema-fingerprint-validation) covers the objects included by your ignore rules, roles declared under [`[cluster]`](/cli/roles-memberships), and rows in tables listed under [`[data]`](/workflow/config-data). The [ownership settings](/cli/schema-database-owner) add the schema or database owner to the check. Setting `[database] owner` also includes the database name.
 </ParamField>
 
 ## Ignoring Objects
@@ -357,11 +357,11 @@ To resolve this issue:
 3. Apply the new plan: pgschema apply ...
 ```
 
-The fingerprint covers more than the schema objects when `pgschema.toml` asks for it: rows of the tables under [`[data]`](/workflow/config-data#safety), roles under [`[cluster]`](/cli/roles#concurrent-change-detection), and the [schema and database owners](/cli/owner#concurrent-change-detection). Run `apply --plan` with the configuration the plan was made with.
+The fingerprint covers more than the schema objects when `pgschema.toml` asks for it: rows of the tables under [`[data]`](/workflow/config-data#safety), roles under [`[cluster]`](/cli/roles-memberships#concurrent-change-detection), and the [schema and database owners](/cli/schema-database-owner#concurrent-change-detection). Run `apply --plan` with the configuration the plan was made with.
 
 ### Permission Checks
 
-Before it executes the first group, `apply` checks that the role applying the plan may make its role, membership, ownership and default privilege changes. A plan that would fail on its last step for lack of a privilege is refused before anything runs, including a saved plan made by another account. See the requirements for [roles](/cli/roles#requirements), [ownership](/cli/owner#requirements) and [database-wide defaults](/syntax/alter_default_privileges#applying-changes).
+Before it executes the first group, `apply` checks that the role applying the plan may make its role, membership, ownership and default privilege changes. A plan that would fail on its last step for lack of a privilege is refused before anything runs, including a saved plan made by another account. See the requirements for [roles](/cli/roles-memberships#requirements), [ownership](/cli/schema-database-owner#requirements) and [database-wide defaults](/syntax/alter_default_privileges#applying-changes).
 
 ### Schema Scope
 

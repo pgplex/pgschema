@@ -3,7 +3,7 @@ title: "GitOps"
 ---
 
 pgschema integrates seamlessly with GitOps workflows, providing a declarative approach to database schema management that fits naturally into your existing CI/CD pipelines.
-Run the plan and deployment workflows when either `schema/**` or `pgschema.toml` changes. For example, removing a member from a [role](/cli/roles) in `pgschema.toml` can revoke access without changing any SQL files. Include any other files referenced by your schema in both workflows' path filters.
+Run the plan and deployment workflows when either `schema/**` or `pgschema.toml` changes. For example, removing a member from a [role](/cli/roles-memberships) in `pgschema.toml` can revoke access without changing any SQL files. Include any other files referenced by your schema in both workflows' path filters.
 
 <Steps>
   <Step title="Development Phase">

@@ -25,7 +25,7 @@ const (
 	configDocsURL = "https://www.pgschema.com/cli/ignore"
 
 	// clusterDocsURL documents the [cluster] table.
-	clusterDocsURL = "https://www.pgschema.com/cli/roles"
+	clusterDocsURL = "https://www.pgschema.com/cli/roles-memberships"
 
 	// removedStorageParametersKey is the opt-in that table storage parameters
 	// shipped behind in pgschema 2.1.0. They are always managed now.

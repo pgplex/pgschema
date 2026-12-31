@@ -148,7 +148,7 @@ func pinSessionSettings(ctx context.Context, conn *pgx.Conn, config *ConnectionC
 		// Quoted, so the name is taken as written, like a name in pgschema.toml
 		switchRole := `SET ROLE "` + strings.ReplaceAll(config.Role, `"`, `""`) + `"`
 		if _, err := conn.PgConn().Exec(ctx, switchRole).ReadAll(); err != nil {
-			return fmt.Errorf("--role %s: %w; the role must exist on the target database and %s must be a member of it, see https://www.pgschema.com/cli/owner#running-as-another-role", config.Role, err, config.User)
+			return fmt.Errorf("--role %s: %w; the role must exist on the target database and %s must be a member of it, see https://www.pgschema.com/cli/schema-database-owner#running-as-another-role", config.Role, err, config.User)
 		}
 	}
 	if config.LockTimeout != "" {

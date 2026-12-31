@@ -59,7 +59,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner
 
 When `app_owner` creates a table in any schema, `app_reader` gets `SELECT`. New functions created by `app_owner` no longer grant `EXECUTE` to everyone. [PostgreSQL uses the current role at creation time](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html). If `deployer` creates a function in a schema owned by `app_owner`, PostgreSQL uses the defaults for `deployer`. Changing the schema owner leaves the function and its privileges unchanged.
 
-Each listed role must exist or be created in the same plan under [`[cluster.roles]`](/cli/roles). Listing a creator does not manage its attributes or memberships. The [database owner](/cli/owner#the-database-owner) is configured independently.
+Each listed role must exist or be created in the same plan under [`[cluster.roles]`](/cli/roles-memberships). Listing a creator does not manage its attributes or memberships. The [database owner](/cli/schema-database-owner#the-database-owner) is configured independently.
 
 <Warning>
   For each listed creator, pgschema manages **all** database-wide defaults. When adopting an existing database, set the list, run `pgschema dump`, and copy the defaults you want to keep into your schema file before applying. Use one project per creator in a database.

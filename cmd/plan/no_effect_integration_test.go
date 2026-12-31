@@ -114,7 +114,7 @@ func TestPlan_WarnsAboutGrantsToPlanLogin(t *testing.T) {
 
 	out := warnings.String()
 	require.Contains(t, out, "Warning: the grant to "+user+" has no effect: GRANT SELECT ON TABLE item TO plan_login_reader, "+user)
-	require.Contains(t, out, "cli/owner#privileges")
+	require.Contains(t, out, "cli/schema-database-owner#privileges")
 	require.NotContains(t, out, "GRANT UPDATE (id)")
 }
 

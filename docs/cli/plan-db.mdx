@@ -133,7 +133,7 @@ CREATE TABLE products (
 
 ### Roles
 
-Roles are cluster-global, so they stay out of schema files: `dump` emits `GRANT ... TO app_user` but never `CREATE ROLE app_user`, and a `CREATE ROLE` in a schema file is skipped with a warning. To have pgschema create and maintain roles, declare them under [`[cluster]`](/cli/roles) in `pgschema.toml`.
+Roles are cluster-global, so they stay out of schema files: `dump` emits `GRANT ... TO app_user` but never `CREATE ROLE app_user`, and a `CREATE ROLE` in a schema file is skipped with a warning. To have pgschema create and maintain roles, declare them under [`[cluster]`](/cli/roles-memberships) in `pgschema.toml`.
 
 A role referenced by a grant, a policy, or a default privilege rule must exist on the **target** or be declared in `[cluster.roles]` for creation by the same plan.
 

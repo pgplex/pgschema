@@ -85,7 +85,7 @@ pgschema plan --host localhost --db myapp --user postgres \
   --file schema/main.sql
 ```
 
-To add a column, add `display_name text` to the `users` table definition in `schema/tables/users.sql`. Then [plan, review and apply](/workflow/plan-review-apply) the change from the project root.
+To add a column, add `display_name text` to the `users` table definition in `schema/tables/users.sql`. Then [plan, review and apply](/cli/plan-review-apply) the change from the project root.
 
 ```bash
 pgschema plan --host localhost --db myapp --user postgres \

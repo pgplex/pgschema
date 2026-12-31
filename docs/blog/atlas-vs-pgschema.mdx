@@ -41,13 +41,13 @@ That gating has a real price tag: Atlas Pro is \$9/seat/month, plus usage-based 
 
 The extension and FDW rows are different. pgschema doesn't gate them; they are out of scope by design. pgschema manages a single schema, not the whole database or cluster. Extensions and foreign servers sit above that boundary - usually set up once by a DBA or infra tooling, not something an app developer touches when adding a column. Atlas, by contrast, manages at the database level, so it reaches into those cluster-adjacent objects too - just paywalled on Postgres like everything else.
 
-Roles sit above that boundary too, but grants and policies depend on them, so pgschema lets a project opt in: declare [roles and memberships](/cli/roles) and the [schema and database owner](/cli/owner) in `pgschema.toml`, and the same plan creates the role before it grants to it. Passwords stay out of it.
+Roles sit above that boundary too, but grants and policies depend on them, so pgschema lets a project opt in: declare [roles and memberships](/cli/roles-memberships) and the [schema and database owner](/cli/schema-database-owner) in `pgschema.toml`, and the same plan creates the role before it grants to it. Passwords stay out of it.
 
 ## Workflow
 
 ### Plan, Review, Apply
 
-pgschema's [plan/review/apply workflow](/workflow/plan-review-apply) is part of the free tool, not an upsell on top of it: every `apply` is preceded by an explicit, reviewable plan, generated from a fresh comparison of your schema files against the live database.
+pgschema's [plan/review/apply workflow](/cli/plan-review-apply) is part of the free tool, not an upsell on top of it: every `apply` is preceded by an explicit, reviewable plan, generated from a fresh comparison of your schema files against the live database.
 
 Atlas's equivalent - `schema plan`, the pre-plan/review/approve step that lets a team see the diff and approve it before anything touches the database - **requires Atlas Pro**. Community Edition can run `schema apply` directly, but without that reviewable plan step in front of it.
 

@@ -12,7 +12,7 @@ import (
 // [cluster.roles] section creates. use says where the role is named, as in
 // "is the [schema] owner in pgschema.toml".
 func MissingRoleError(name, use string) error {
-	return fmt.Errorf("role %s %s but does not exist on the target database; create it on the target first, or add a [cluster.roles] section for it in pgschema.toml, see https://www.pgschema.com/cli/roles", ir.QuoteIdentifier(name), use)
+	return fmt.Errorf("role %s %s but does not exist on the target database; create it on the target first, or add a [cluster.roles] section for it in pgschema.toml, see https://www.pgschema.com/cli/roles-memberships", ir.QuoteIdentifier(name), use)
 }
 
 // GenerateClusterMigration compares the [cluster] table with the target's
