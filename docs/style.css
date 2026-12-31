@@ -19,6 +19,11 @@ img {
   border-radius: 0;
 }
 
+/* Keep frontmatter descriptions in SEO metadata and out of page headers. */
+#header > .prose {
+  display: none;
+}
+
 /* Blog pages have no tab row. The Blog tab is hidden in docs.json, and Mintlify lists it only while a blog page is open. */
 #navbar div:has(> .nav-tabs > .nav-tabs-item[href="/blog"]) {
   display: none;
@@ -157,12 +162,7 @@ html:has(#navbar .nav-tabs-item[href="/blog"]) {
   font-size: 15px;
 }
 
-/* Blog posts: the description is for search engines and the blog index, and the "Blog" label
-   above the title reads as a link back to the index. blog-navigation.js makes it a real link. */
-html:has(#navbar .nav-tabs-item[href="/blog"]) #header > .prose {
-  display: none;
-}
-
+/* blog-navigation.js turns the "Blog" label above each post title into a link to the index. */
 html:has(#navbar .nav-tabs-item[href="/blog"]) #header .eyebrow {
   color: #62626b;
   font-size: 14px;
