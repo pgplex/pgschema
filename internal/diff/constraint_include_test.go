@@ -50,7 +50,7 @@ func TestConstraintIncludeRoundTrip(t *testing.T) {
 	db, _, _, _, _, _ := testutil.ConnectToPostgres(t, sharedTestPostgres)
 	defer db.Close()
 	original := testutil.ParseSQLToIR(t, sharedTestPostgres, source, "public")
-	rows, err := queries.New(db).GetConstraints(context.Background())
+	rows, err := queries.New(db).GetConstraintsForSchema(context.Background(), sql.NullString{String: "public", Valid: true})
 	require.NoError(t, err)
 	found := false
 	for _, row := range rows {
