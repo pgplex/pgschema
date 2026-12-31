@@ -506,12 +506,12 @@ func (i *Inspector) buildMetadata(ctx context.Context, schema *IR) error {
 
 func (i *Inspector) buildSchemas(ctx context.Context, schema *IR, targetSchema string) error {
 	// Use the schema-specific query to prefilter at the database level
-	schemaName, err := i.queries.GetSchema(ctx, sql.NullString{String: targetSchema, Valid: true})
+	schemaName, err := i.queries.GetSchema(ctx, targetSchema)
 	if err != nil {
 		return err
 	}
 
-	schema.getOrCreateSchema(i.safeInterfaceToString(schemaName))
+	schema.getOrCreateSchema(schemaName)
 
 	return nil
 }
@@ -2883,13 +2883,15 @@ func (i *Inspector) buildTypes(ctx context.Context, schema *IR, targetSchema str
 
 // validateSchema checks that the schema exists and records its quoted name.
 func (i *Inspector) validateSchema(ctx context.Context, schemaName string, quotedName *string) error {
+	// pg_namespace, not information_schema.schemata: the view leaves out a
+	// schema the current role has no privilege on, which is not a missing one.
 	query := `
-		SELECT pg_catalog.quote_ident(schema_name)
-		FROM information_schema.schemata 
-		WHERE schema_name = $1
-		  AND schema_name NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
-		  AND schema_name NOT LIKE 'pg_temp_%'
-		  AND schema_name NOT LIKE 'pg_toast_temp_%'`
+		SELECT pg_catalog.quote_ident(nspname)
+		FROM pg_catalog.pg_namespace
+		WHERE nspname = $1
+		  AND nspname NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
+		  AND nspname NOT LIKE 'pg_temp_%'
+		  AND nspname NOT LIKE 'pg_toast_temp_%'`
 
 	err := i.db.QueryRowContext(ctx, query, schemaName).Scan(quotedName)
 	if err == sql.ErrNoRows {
