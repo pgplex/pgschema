@@ -65,7 +65,7 @@
             "pages": [
               "workflow/online-ddl",
               "workflow/rollback",
-              "workflow/data-migration",
+              "workflow/edit-plan",
               "workflow/config-data",
               "workflow/application-roles"
             ]

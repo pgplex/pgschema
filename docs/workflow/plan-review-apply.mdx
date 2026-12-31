@@ -48,7 +48,7 @@ pgschema apply --host localhost --db myapp --user postgres --plan plan.json
 ## Detect Concurrent Changes with Fingerprinting
 
 <Note>
-The fingerprint checks the database state used to generate the plan. The SQL in `plan.json` can still be [edited](/workflow/data-migration). Protect the reviewed file from further changes before applying it.
+The fingerprint checks the database state used to generate the plan. The SQL in `plan.json` can still be [edited](/workflow/edit-plan). Protect the reviewed file from further changes before applying it.
 </Note>
 
 ### How Fingerprinting Works

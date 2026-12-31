@@ -365,7 +365,7 @@ Before it executes the first group, `apply` checks that the role applying the pl
 
 ### Schema Scope
 
-A plan names the objects of its schema without the schema, and `apply` runs it with `search_path` set to the target schema followed by `public`. One plan file therefore fits any [tenant schema](/workflow/tenant-schema). For a schema other than `public`, `apply` names the target schema in each `DROP` it runs, so a drop never reaches an object of the same name in `public`. A step you [added by hand](/workflow/data-migration) runs as written.
+A plan names the objects of its schema without the schema, and `apply` runs it with `search_path` set to the target schema followed by `public`. One plan file therefore fits any [tenant schema](/workflow/tenant-schema). For a schema other than `public`, `apply` names the target schema in each `DROP` it runs, so a drop never reaches an object of the same name in `public`. A step you [added by hand](/workflow/edit-plan) runs as written.
 
 ### Version Compatibility
 

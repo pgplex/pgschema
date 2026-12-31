@@ -1,0 +1,199 @@
+---
+title: "Edit a Plan"
+description: "Edit a generated plan to backfill a column, turn a drop-and-add into a rename, or add any step the diff cannot infer."
+---
+
+`plan` works out its SQL from the difference between two schemas. Some changes need a step that the difference cannot express:
+
+- A new `NOT NULL` column needs values for the rows that already exist.
+- A renamed column looks like one column dropped and another added.
+
+For these, declare the end state in your schema file as usual, generate a plan, then edit `plan.json` before you apply it.
+
+<Note>
+To keep the rows of a lookup table in your schema files, use [Config Data](/workflow/config-data) instead. This page is about one-off steps.
+</Note>
+
+## How It Works
+
+The plan's `source_fingerprint` records the **database state** the plan was generated against, not the plan's SQL. You can change the steps, and `apply` still refuses to run if the database has changed since planning.
+
+After `apply`, the database matches the schema file, so the next plan is empty. Your edit runs once and needs no bookkeeping.
+
+`pgschema` does not check the SQL you add. Review an edited plan as you would a migration written by hand, and [protect the reviewed file](/workflow/plan-review-apply#detect-concurrent-changes-with-fingerprinting) until it is applied.
+
+## Editing Steps
+
+A plan holds `groups`, and each group holds `steps`. `apply` runs the groups in order. See [JSON output](/cli/plan#json-output-for-automation) for the whole file.
+
+- **A step needs only `sql`.** The other fields are optional for a step you add.
+- **A group is one transaction.** Its steps run in order and succeed or roll back together. Add a step to the group whose change it belongs with.
+- **A statement that cannot run in a transaction needs a group of its own.** `CREATE INDEX CONCURRENTLY` in a group with other steps fails.
+- **Set `can_run_in_transaction` to `true` on steps that are safe to run again.** It defaults to `false`. With `--lock-timeout`, `apply` retries a group that timed out waiting for a lock only when every step in it has the field set to `true`.
+- **Keep `type`, `operation` and `path` on a step you rewrite.** The summary that `apply` shows before it asks for confirmation is built from them. A step without them still runs and still appears under "SQL to be executed", but the summary does not list it. A plan in which no step has them is shown as "No changes detected", with no SQL at all.
+- **A `DROP` you add runs as written.** `apply` scopes generated drops to the [target schema](/cli/apply#schema-scope), but not the ones in steps you add.
+
+Leave `source_fingerprint`, `pgschema_version` and `role` as they are. Do not edit the row steps of a plan that changes [managed rows](/workflow/config-data): `apply` checks them against the plan's `data_guards`, so generate that plan again instead.
+
+## Example: Backfill a New Column
+
+The schema file adds a required column to a table that already has rows:
+
+```sql schema.sql
+CREATE TABLE users (
+    id bigint PRIMARY KEY,
+    email text NOT NULL,
+    email_domain text NOT NULL
+);
+```
+
+<Steps>
+  <Step title="Generate the plan">
+    ```bash
+    pgschema plan --host localhost --db myapp --user postgres \
+      --file schema.sql --output-json plan.json
+    ```
+
+    The plan adds the column in one statement:
+
+    ```json plan.json
+    {
+      "groups": [
+        {
+          "steps": [
+            {
+              "sql": "ALTER TABLE users ADD COLUMN email_domain text NOT NULL;",
+              "can_run_in_transaction": true,
+              "type": "table.column",
+              "operation": "create",
+              "path": "public.users.email_domain"
+            }
+          ]
+        }
+      ]
+    }
+    ```
+
+    Applied as it is, this fails on a table with rows:
+
+    ```
+    ERROR: column "email_domain" of relation "users" contains null values (SQLSTATE 23502)
+    ```
+  </Step>
+
+  <Step title="Edit the plan">
+    Add the column as nullable, fill it, then enforce the constraint. The first step keeps its `type`, `operation` and `path`, so the summary still lists the new column:
+
+    ```json plan.json
+    {
+      "groups": [
+        {
+          "steps": [
+            {
+              "sql": "ALTER TABLE users ADD COLUMN email_domain text;",
+              "can_run_in_transaction": true,
+              "type": "table.column",
+              "operation": "create",
+              "path": "public.users.email_domain"
+            },
+            {
+              "sql": "UPDATE users SET email_domain = split_part(email, '@', 2);",
+              "can_run_in_transaction": true
+            },
+            {
+              "sql": "ALTER TABLE users ALTER COLUMN email_domain SET NOT NULL;",
+              "can_run_in_transaction": true
+            }
+          ]
+        }
+      ]
+    }
+    ```
+
+    All three steps are in one group, so the backfill and the constraint succeed or roll back together.
+  </Step>
+
+  <Step title="Apply the plan">
+    ```bash
+    pgschema apply --host localhost --db myapp --user postgres --plan plan.json
+    ```
+
+    The SQL shown for confirmation is the edited SQL:
+
+    ```
+    Tables:
+      ~ users
+        + email_domain (column)
+
+    SQL to be executed:
+    --------------------------------------------------
+
+    ALTER TABLE users ADD COLUMN email_domain text;
+
+    UPDATE users SET email_domain = split_part(email, '@', 2);
+
+    ALTER TABLE users ALTER COLUMN email_domain SET NOT NULL;
+    ```
+
+    Afterwards the database matches `schema.sql`, and the next `plan` reports no changes.
+  </Step>
+</Steps>
+
+<Tip>
+On a large table, a backfill in the same transaction holds its locks for the whole update. Split the change in three: apply a plan that adds the column as nullable, run the `UPDATE` in batches with your own tooling, then apply a second plan that sets `NOT NULL`. See [Online DDL](/workflow/online-ddl#not-null-constraints) for how `pgschema` adds the constraint without a long lock.
+</Tip>
+
+## Example: Rename a Column
+
+`pgschema` compares states, so it cannot tell a rename from a drop and an add. Renaming `fullname` to `full_name` in the schema file produces a plan that loses the column's data:
+
+```json plan.json
+{
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE users DROP COLUMN fullname;",
+          "can_run_in_transaction": true,
+          "type": "table.column",
+          "operation": "drop",
+          "path": "public.users.fullname"
+        },
+        {
+          "sql": "ALTER TABLE users ADD COLUMN full_name text NOT NULL;",
+          "can_run_in_transaction": true,
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.users.full_name"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Replace both steps with one rename:
+
+```json plan.json
+{
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE users RENAME COLUMN fullname TO full_name;",
+          "can_run_in_transaction": true,
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.users.fullname"
+        }
+      ]
+    }
+  ]
+}
+```
+
+After `apply`, the column has its new name and its data, and the next `plan` reports no changes.
+
+<Note>
+A renamed table keeps the names of its constraints, such as `account_pkey`. If your schema file lets PostgreSQL name them, rename them in the same edit with `ALTER TABLE ... RENAME CONSTRAINT`, or the next plan drops and recreates them under the new names.
+</Note>
