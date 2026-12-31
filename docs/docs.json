@@ -12,7 +12,7 @@
   },
   "favicon": "/favicon.ico",
   "banner": {
-    "content": "pgschema 3.0 is out. [See\u00a0what’s\u00a0new\u00a0→](/blog/pgschema-3-0)",
+    "content": "[pgschema 3.0: Declarative Data and Roles Alongside Your Postgres Schema\u00a0→](/blog/pgschema-3-0)",
     "color": {
       "light": "#E7F1FF",
       "dark": "#193C70"
