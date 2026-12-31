@@ -127,3 +127,8 @@ tenant may require different migration steps depending on their current state.
     All tenants now have the same schema structure matching the template and are ready for application deployment.
   </Step>
 </Steps>
+
+## Notes
+
+- `apply` names the tenant schema in every `DROP` it runs, so a plan for `tenant_001` never drops an object of the same name in `public`. See [Schema Scope](/cli/apply#schema-scope).
+- Run every tenant with the same `pgschema.toml`. [`[cluster]`](/cli/roles#several-schemas) and [`[database]`](/cli/owner#the-database-owner) settings cover the whole cluster or database, so two tenant runs that disagree would undo each other. `[schema] owner`, `[ignore]` and [`[data]`](/workflow/config-data) apply to each tenant schema in turn.

@@ -61,6 +61,8 @@ jq -r '.source_fingerprint.hash' plan.json
 
 Before executing the first group, `pgschema apply` recalculates the fingerprint. If the values differ, it stops so you can review a fresh plan.
 
+The fingerprint covers the schema objects that your ignore rules include. With the matching sections in `pgschema.toml`, it also covers the rows of [managed tables](/workflow/config-data#safety), the [managed roles](/cli/roles#concurrent-change-detection) and their memberships, and the [schema and database owners](/cli/owner#concurrent-change-detection).
+
 ### Fingerprint Validation Example
 
 ```bash
@@ -72,9 +74,7 @@ pgschema plan --host prod.db.com --db myapp --user postgres --file schema.sql --
 # Apply checks fingerprint before proceeding
 pgschema apply --host prod.db.com --db myapp --user postgres --plan plan.json
 # ✅ Success: Database state matches plan expectations
-# ❌ Error: schema fingerprint mismatch detected - the database schema has changed since the plan was generated.
-#
-#          schema fingerprint mismatch - expected: 965b1131737c955e, actual: abc123456789abcd
+# ❌ Error: schema fingerprint mismatch - expected: 965b1131737c955e, actual: abc123456789abcd
 ```
 
 When fingerprint mismatches occur, you need to regenerate the plan:

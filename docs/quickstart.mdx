@@ -26,14 +26,31 @@ $ PGPASSWORD=testpwd1 pgschema dump \
 This creates a `schema.sql` file containing your complete schema definition. Let's look at what it contains:
 
 ```sql schema.sql
--- Example output
-CREATE TABLE users (
-    id SERIAL PRIMARY KEY,
-    email VARCHAR(255) UNIQUE NOT NULL,
-    created_at TIMESTAMP DEFAULT NOW()
+--
+-- pgschema database dump
+--
+
+-- Dumped from database version PostgreSQL 17.6
+-- Dumped by pgschema version 3.0.0
+
+
+--
+-- Name: users; Type: TABLE; Schema: -; Owner: -
+--
+
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL,
+    email varchar(255) NOT NULL,
+    created_at timestamp DEFAULT now(),
+    CONSTRAINT users_pkey PRIMARY KEY (id),
+    CONSTRAINT users_email_key UNIQUE (email)
 );
 
-CREATE INDEX idx_users_email ON users(email);
+--
+-- Name: idx_users_email; Type: INDEX; Schema: -; Owner: -
+--
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 ```
 
 <Note>
@@ -45,25 +62,30 @@ The output is clean and developer-friendly, unlike the verbose output from `pg_d
 Now, let's modify the `schema.sql` file to add new features. Edit the file to include:
 
 ```sql schema.sql (modified)
-CREATE TABLE users (
-    id SERIAL PRIMARY KEY,
-    email VARCHAR(255) UNIQUE NOT NULL,
-    name VARCHAR(100),  -- New column
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()  -- New column
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL,
+    email varchar(255) NOT NULL,
+    name varchar(100),  -- New column
+    created_at timestamp DEFAULT now(),
+    updated_at timestamp DEFAULT now(),  -- New column
+    CONSTRAINT users_pkey PRIMARY KEY (id),
+    CONSTRAINT users_email_key UNIQUE (email)
 );
 
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+
 -- New index
-CREATE INDEX idx_users_name ON users(name);
-CREATE INDEX idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_name ON users (name);
 
 -- New table
-CREATE TABLE posts (
-    id SERIAL PRIMARY KEY,
-    user_id INTEGER REFERENCES users(id),
-    title VARCHAR(200) NOT NULL,
-    content TEXT,
-    created_at TIMESTAMP DEFAULT NOW()
+CREATE TABLE IF NOT EXISTS posts (
+    id SERIAL,
+    user_id integer,
+    title varchar(200) NOT NULL,
+    content text,
+    created_at timestamp DEFAULT now(),
+    CONSTRAINT posts_pkey PRIMARY KEY (id),
+    CONSTRAINT posts_user_id_fkey FOREIGN KEY (user_id) REFERENCES users (id)
 );
 ```
 
@@ -82,42 +104,58 @@ $ PGPASSWORD=testpwd1 pgschema plan \
 
 This will save the migration plan to `plan.json` and print the human-readable version to `stdout`:
 
-```sql plan.txt
-Plan: 2 to add, 1 to modify.
+```text plan.txt
+Plan: 1 to add, 1 to modify.
 
 Summary by type:
   tables: 1 to add, 1 to modify
-  indexes: 1 to add
 
 Tables:
-  + public.posts
-  ~ public.users
-    + column name
-    + column updated_at
-
-Indexes:
-  + public.idx_users_name
+  + posts
+  ~ users
+    + name (column)
+    + updated_at (column)
+    + idx_users_name (index)
 
 SQL to be executed:
 --------------------------------------------------
-ALTER TABLE users 
-ADD COLUMN name VARCHAR(100);
 
-ALTER TABLE users 
-ADD COLUMN updated_at TIMESTAMP DEFAULT NOW();
-
-CREATE INDEX idx_users_name ON users (name);
-
-CREATE TABLE posts (
-    id SERIAL NOT NULL,
+-- Transaction Group #1
+CREATE TABLE IF NOT EXISTS posts (
+    id SERIAL,
     user_id integer,
-    title VARCHAR(200) NOT NULL,
+    title varchar(200) NOT NULL,
     content text,
-    created_at timestamp DEFAULT NOW(),
-    PRIMARY KEY (id),
-    FOREIGN KEY (user_id) REFERENCES users (id)
+    created_at timestamp DEFAULT now(),
+    CONSTRAINT posts_pkey PRIMARY KEY (id),
+    CONSTRAINT posts_user_id_fkey FOREIGN KEY (user_id) REFERENCES users (id)
 );
+
+ALTER TABLE users ADD COLUMN name varchar(100);
+
+ALTER TABLE users ADD COLUMN updated_at timestamp DEFAULT now();
+
+-- Transaction Group #2
+-- pgschema:non_transactional=true
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_name ON users (name);
+
+-- Transaction Group #3
+-- pgschema:wait
+SELECT 
+    COALESCE(i.indisvalid, false) as done,
+    CASE 
+        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total
+        ELSE 0
+    END as progress
+FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
+LEFT JOIN pg_index i ON c.oid = i.indexrelid
+LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
+WHERE c.relname = 'idx_users_name'
+  AND n.nspname = 'public';
 ```
+
+The new index is built with `CREATE INDEX CONCURRENTLY` in a group of its own, followed by a step that waits for the build to finish. See [Online DDL](/workflow/online-ddl).
 
 ## Step 4: Apply Changes
 

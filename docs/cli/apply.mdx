@@ -225,32 +225,49 @@ This will:
 
 Example output:
 ```
-Plan: 2 to add, 1 to modify.
+Plan: 1 to add, 1 to modify.
 
 Summary by type:
   tables: 1 to add, 1 to modify
-  indexes: 1 to add
 
 Tables:
   + posts
   ~ users
     + email (column)
-
-Indexes:
-  + idx_users_email
+    + idx_users_email (index)
 
 SQL to be executed:
 --------------------------------------------------
 
+-- Transaction Group #1
 CREATE TABLE IF NOT EXISTS posts (
-    id SERIAL PRIMARY KEY,
-    title TEXT NOT NULL,
-    user_id INTEGER REFERENCES users(id)
+    id SERIAL,
+    title text NOT NULL,
+    user_id integer,
+    CONSTRAINT posts_pkey PRIMARY KEY (id),
+    CONSTRAINT posts_user_id_fkey FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
-ALTER TABLE users ADD COLUMN email VARCHAR(255) UNIQUE;
+ALTER TABLE users ADD COLUMN email varchar(255);
 
-CREATE INDEX idx_users_email ON users(email);
+-- Transaction Group #2
+-- pgschema:non_transactional=true
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);
+
+-- Transaction Group #3
+-- pgschema:wait
+SELECT 
+    COALESCE(i.indisvalid, false) as done,
+    CASE 
+        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total
+        ELSE 0
+    END as progress
+FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
+LEFT JOIN pg_index i ON c.oid = i.indexrelid
+LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
+WHERE c.relname = 'idx_users_email'
+  AND n.nspname = 'public';
 
 Do you want to apply these changes? (yes/no): 
 ```
@@ -332,17 +349,23 @@ pgschema apply --host localhost --db myapp --user postgres --plan plan.json
 
 If schema changes are detected:
 ```
-Error: schema fingerprint mismatch detected - the database schema has changed since the plan was generated.
-
-Expected fingerprint: abc123...
-Current fingerprint:  def456...
-Difference: Table 'users' was modified
+Error: schema fingerprint mismatch - expected: 965b1131737c955e, actual: abc123456789abcd
 
 To resolve this issue:
 1. Regenerate the plan with current database state: pgschema plan ...
 2. Review the new plan to ensure it's still correct
 3. Apply the new plan: pgschema apply ...
 ```
+
+The fingerprint covers more than the schema objects when `pgschema.toml` asks for it: rows of the tables under [`[data]`](/workflow/config-data#safety), roles under [`[cluster]`](/cli/roles#concurrent-change-detection), and the [schema and database owners](/cli/owner#concurrent-change-detection). Run `apply --plan` with the configuration the plan was made with.
+
+### Permission Checks
+
+Before it executes the first group, `apply` checks that the role applying the plan may make its role, membership, ownership and default privilege changes. A plan that would fail on its last step for lack of a privilege is refused before anything runs, including a saved plan made by another account. See the requirements for [roles](/cli/roles#requirements), [ownership](/cli/owner#requirements) and [database-wide defaults](/syntax/alter_default_privileges#applying-changes).
+
+### Schema Scope
+
+A plan names the objects of its schema without the schema, and `apply` runs it with `search_path` set to the target schema followed by `public`. One plan file therefore fits any [tenant schema](/workflow/tenant-schema). For a schema other than `public`, `apply` names the target schema in each `DROP` it runs, so a drop never reaches an object of the same name in `public`. A step you [added by hand](/workflow/data-migration) runs as written.
 
 ### Version Compatibility
 

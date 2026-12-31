@@ -34,12 +34,9 @@ tree schema/
 # ├── views/
 # │   ├── user_orders.sql
 # │   └── product_stats.sql
-# ├── functions/
-# │   ├── calculate_discount.sql
-# │   └── update_inventory.sql
-# └── indexes/
-#     ├── idx_users_email.sql
-#     └── idx_orders_date.sql
+# └── functions/
+#     ├── calculate_discount.sql
+#     └── update_inventory.sql
 
 # View the main.sql file
 cat schema/main.sql
@@ -50,8 +47,6 @@ cat schema/main.sql
 # \i views/product_stats.sql
 # \i functions/calculate_discount.sql
 # \i functions/update_inventory.sql
-# \i indexes/idx_users_email.sql
-# \i indexes/idx_orders_date.sql
 
 # Create CODEOWNERS file for GitHub to define team ownership
 cat > .github/CODEOWNERS << 'EOF'
@@ -64,7 +59,7 @@ schema/functions/*inventory* @inventory-team
 EOF
 ```
 
-Each database object is now in its own file, organized by object type for easy navigation and maintenance.
+Each database object is now in its own file, organized by object type for easy navigation and maintenance. A table's file also holds its indexes, triggers, policies and comments.
 
 ### Step 2: Development Workflow
 
@@ -211,14 +206,21 @@ pgschema generates files organized by database object type:
 ```
 schema/
 ├── main.sql               # Generated with \i directives
-├── tables/
+├── types/
+├── domains/
+├── sequences/
+├── tables/                # Each table with its indexes, triggers and policies
 ├── views/
+├── materialized_views/
 ├── functions/
 ├── procedures/
-├── indexes/
-├── triggers/
-└── types/
+├── aggregates/
+├── privileges/
+├── default_privileges/
+└── data/                  # Rows of the tables listed under [data]
 ```
+
+Only the directories your schema needs are created. `constraints/`, `indexes/` and `policies/` hold the statements that [must run after the tables](/cli/dump#multi-file-output), such as a foreign key in a cycle. `data/` holds the rows of [managed tables](/workflow/config-data).
 
 ### Custom Organization
 

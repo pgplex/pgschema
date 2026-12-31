@@ -180,7 +180,7 @@ The JSON plan groups SQL steps in execution order. Here, adding the `name` colum
 ```json
 {
   "version": "1.0.0",
-  "pgschema_version": "2.1.0",
+  "pgschema_version": "3.0.0",
   "created_at": "2026-12-29T03:55:40-08:00",
   "source_fingerprint": {
     "hash": "abeb39d3c3cac8da55235d076955d574e7a01bd374039c4bf86c8897a7b27416"
@@ -363,9 +363,11 @@ SELECT
         ELSE 0
     END as progress
 FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
 LEFT JOIN pg_index i ON c.oid = i.indexrelid
 LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
-WHERE c.relname = 'idx_users_email_status';
+WHERE c.relname = 'idx_users_email_status'
+  AND n.nspname = 'public';
 ```
 
 The `pgschema:wait` directive blocks migration execution, polls the database to monitor progress, and automatically continues when operations complete.

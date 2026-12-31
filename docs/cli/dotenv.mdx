@@ -41,6 +41,18 @@ pgschema supports all standard PostgreSQL environment variables:
   SSL mode for database connection. Valid values: `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`
 </ParamField>
 
+<ParamField path="PGSSLCERT" type="string">
+  Client certificate path, used with `PGSSLKEY`
+</ParamField>
+
+<ParamField path="PGSSLKEY" type="string">
+  Client private key path
+</ParamField>
+
+<ParamField path="PGSSLROOTCERT" type="string">
+  Root CA certificate for verifying the server
+</ParamField>
+
 <ParamField path="PGAPPNAME" type="string" default="pgschema">
   Application name visible in `pg_stat_activity`
 </ParamField>
@@ -48,6 +60,10 @@ pgschema supports all standard PostgreSQL environment variables:
 <ParamField path="PGOPTIONS" type="string">
   Session settings for the target database, such as `-c statement_timeout=30s`. They are not sent to the plan database. To [run as another role](/cli/owner#running-as-another-role), prefer `--role`, which a saved plan records.
 </ParamField>
+
+The `PGSCHEMA_PLAN_*` variables configure an [external plan database](/cli/plan-db#using-environment-variables).
+
+Project settings such as ignore rules, roles and ownership are not environment variables. They go in `pgschema.toml`: see [Ignore](/cli/ignore), [Roles](/cli/roles), [Ownership](/cli/owner) and [Config Data](/workflow/config-data).
 
 ## .env Setup
 

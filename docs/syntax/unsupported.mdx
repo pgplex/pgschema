@@ -15,7 +15,7 @@ Roles are not read from schema files. `plan` and `apply` warn about and skip `CR
 
 Tablespaces are not managed. `plan` and `apply` warn about and skip `CREATE`, `ALTER` and `DROP TABLESPACE`, and `COMMENT ON TABLESPACE`. Create the tablespace in PostgreSQL. A table or index in a schema file can still name the tablespace it is stored in.
 
-You can still grant to roles in schema files: `plan` stubs every role your schema references (`GRANT`/`REVOKE`, `CREATE POLICY ... TO`, `ALTER DEFAULT PRIVILEGES FOR ROLE`) in its temporary database, provided the role exists on the target database. See [Roles](/cli/plan-db#roles).
+You can still grant to roles in schema files. A role your schema references (`GRANT`/`REVOKE`, `CREATE POLICY ... TO`, `ALTER DEFAULT PRIVILEGES FOR ROLE`) must exist on the target database or be declared under [`[cluster.roles]`](/cli/roles). The embedded plan database stubs it in its temporary instance. An external plan database has further limits: see [Roles](/cli/plan-db#roles).
 
 ## Database Level Commands
 
@@ -83,7 +83,7 @@ Run these statements in PostgreSQL. A role needs `USAGE` on a schema before a ta
 
 ## Other Privileges
 
-`pgschema` manages privileges on tables, sequences, functions, procedures and types. `plan` and `apply` warn about a `GRANT` or `REVOKE` on any of these and skip it:
+`pgschema` manages [privileges](/syntax/grant_revoke) on tables and their columns, sequences, functions, procedures, aggregates and types. `plan` and `apply` warn about a `GRANT` or `REVOKE` on any of the following and skip it:
 
 - `ON PARAMETER`
 - `ON TABLESPACE`

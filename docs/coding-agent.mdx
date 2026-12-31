@@ -85,6 +85,31 @@ Use these connection parameters for all commands:
 - `--password` - Database password (or use PGPASSWORD environment variable)
 - `--sslmode` - SSL mode (default: prefer, or use PGSSLMODE environment variable)
 - `--schema` - Target schema (default: public)
+- `--role` - Role to run as on the target database, as `SET ROLE` does; new objects belong to it
+- `--config` - Project configuration file (default: `pgschema.toml` in the current directory)
+
+### Project Configuration (pgschema.toml)
+Optional. Every section is opt-in, and unknown keys are rejected. Use the same file for `plan` and `apply`. The values below are examples; include only the sections the project needs:
+```toml
+[ignore]                    # objects to leave out, by glob pattern
+tables = ["temp_*"]
+
+[data]                      # lookup tables whose rows are kept in the schema files
+tables = ["country"]
+
+[cluster.roles.app_owner]   # a managed role; omitted attributes take PostgreSQL defaults
+
+[cluster.roles.app_runtime] # members is the complete list of direct members
+members = ["app_login"]
+
+[schema]
+owner = "app_owner"         # owner of the target schema
+
+[database]
+owner = "app_owner"         # owner of the database
+default_privileges = ["app_owner"]  # creators whose database-wide defaults are managed
+```
+Roles, ownership and `SET ROLE` are never read from schema files. `plan` warns about such statements and skips them.
 
 ### Multi-File Schema Management
 For large schemas, use `--multi-file` to organize by object type:
@@ -163,6 +188,7 @@ pgschema handles most common PostgreSQL schema objects:
 - **Constraints**: Primary keys, foreign keys, unique, check constraints
 - **Sequences**: Auto-generated and custom sequences
 - **Policies**: Row-level security policies
+- **Privileges**: GRANT/REVOKE and ALTER DEFAULT PRIVILEGES
 - **Comments**: Comments on all supported objects
 
 For unsupported objects, see the documentation.
@@ -172,3 +198,4 @@ For unsupported objects, see the documentation.
 - **Concise reference**: [pgschema.com/llms.txt](https://www.pgschema.com/llms.txt) - Essential commands and patterns
 - **Complete reference**: [pgschema.com/llms-full.txt](https://www.pgschema.com/llms-full.txt) - Full API reference and examples
 - **Documentation**: [pgschema.com](https://www.pgschema.com) - Complete documentation
+````

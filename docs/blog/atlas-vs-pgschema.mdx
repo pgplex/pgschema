@@ -33,13 +33,15 @@ Atlas's published feature compatibility list shows what the PostgreSQL driver su
 | Table partitioning | Pro | Free |
 | Extensions | Pro | Not supported |
 | Foreign servers / FDW | Pro | Not supported |
-| Roles & users | Pro | Not supported |
+| Roles & users | Pro | Free (attributes and memberships, declared in `pgschema.toml`) |
 
 Most non-trivial Postgres schemas have at least one view, trigger, or RLS policy - and that's exactly where Atlas's free tier stops working. It's fine for a toy schema, not for a production one.
 
 That gating has a real price tag: Atlas Pro is \$9/seat/month, plus usage-based charges for CI/CD pipelines and databases. A 10-engineer team lands around \$90/month in seats alone, before usage. pgschema: \$0.
 
-The last three rows - extensions, FDW, roles - are different. pgschema doesn't gate them; it's just out of scope by design. pgschema manages a single schema, not the whole database or cluster. Extensions, foreign servers, and roles sit above that boundary - usually set up once by a DBA or infra tooling, not something an app developer touches when adding a column. Atlas, by contrast, manages at the database level, so it reaches into those cluster-adjacent objects too - just paywalled on Postgres like everything else.
+The extension and FDW rows are different. pgschema doesn't gate them; they are out of scope by design. pgschema manages a single schema, not the whole database or cluster. Extensions and foreign servers sit above that boundary - usually set up once by a DBA or infra tooling, not something an app developer touches when adding a column. Atlas, by contrast, manages at the database level, so it reaches into those cluster-adjacent objects too - just paywalled on Postgres like everything else.
+
+Roles sit above that boundary too, but grants and policies depend on them, so pgschema lets a project opt in: declare [roles and memberships](/cli/roles) and the [schema and database owner](/cli/owner) in `pgschema.toml`, and the same plan creates the role before it grants to it. Passwords stay out of it.
 
 ## Workflow
 
@@ -116,7 +118,7 @@ To be fair on the other direction: the paid Atlas Pro provides things pgschema d
 - **`migrate down`** - versioned rollback support.
 - **Drift detection and schema monitoring** - via Atlas Cloud.
 - **Integrations** - Kubernetes Operator, Terraform provider, GitHub Action, IDE plugins, Go SDK.
-- **Extensions, FDW, and roles as code** - database-level objects pgschema deliberately leaves out of scope.
+- **Extensions and FDW as code** - database-level objects pgschema deliberately leaves out of scope.
 
 ## Conclusion
 

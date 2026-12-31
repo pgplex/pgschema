@@ -34,9 +34,15 @@ Yes, pgschema works with any PostgreSQL-compatible database that you can connect
 
 ### How do I handle database-specific settings?
 
-pgschema focuses on schema structure (tables, indexes, functions, etc.) and doesn't manage:
+pgschema focuses on schema structure (tables, indexes, functions, etc.). By default it manages nothing above the schema. A project can opt in to these through `pgschema.toml`:
+- [Roles and memberships](/cli/roles)
+- [The owner of the schema and of the database](/cli/owner)
+- [Database-wide default privileges](/syntax/alter_default_privileges#database-wide-defaults)
+- [Rows of lookup tables](/workflow/config-data)
+
+It doesn't manage:
 - Database-level settings
-- User/role management
+- Role passwords and per-role settings
 - Tablespace configuration
 - Extensions
 
@@ -56,6 +62,7 @@ These should be managed separately through your infrastructure tooling.  See [un
 
 Common causes:
 - The changes are in objects pgschema doesn't track yet
+- The statement is one pgschema skips, such as `OWNER TO` or a grant on a schema. `plan` prints a warning for each: see [unsupported syntax](/syntax/unsupported)
 - The database already matches your desired state
 - You're comparing against the wrong schema (check [`--schema`](/cli/plan#param-schema) flag)
 
@@ -80,6 +87,8 @@ pgschema needs:
 
 For read-only operations (dump, plan), only `SELECT` privileges are needed.
 
+Managing [roles](/cli/roles#requirements), [ownership](/cli/owner#requirements) or [database-wide defaults](/syntax/alter_default_privileges#applying-changes) needs more. `apply` checks those permissions before it runs anything. To create objects as a role other than the login, pass [`--role`](/cli/owner#running-as-another-role).
+
 ## Advanced Topics
 
 ### How does pgschema handle dependencies?
@@ -97,6 +106,7 @@ pgschema uses fingerprinting to detect if the database schema has changed since 
 - Before applying changes, pgschema verifies the fingerprint still matches
 - If the schema has changed (concurrent modifications), the apply operation will fail safely
 - This prevents conflicts and ensures migrations are applied to the expected schema state
+- When `pgschema.toml` manages them, the fingerprint also covers the rows of [managed tables](/workflow/config-data#safety), [roles](/cli/roles#concurrent-change-detection) and [owners](/cli/owner#concurrent-change-detection)
 
 ### Can I use pgschema for database comparisons?
 

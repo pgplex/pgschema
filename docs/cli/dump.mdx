@@ -222,8 +222,8 @@ Example output:
 -- pgschema database dump
 --
 
--- Dumped from database version PostgreSQL 17.5
--- Dumped by pgschema version 1.0.0
+-- Dumped from database version PostgreSQL 17.6
+-- Dumped by pgschema version 3.0.0
 
 
 --
@@ -231,17 +231,19 @@ Example output:
 --
 
 CREATE TABLE IF NOT EXISTS users (
-    id SERIAL PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    email VARCHAR(255) UNIQUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    id SERIAL,
+    name varchar(255) NOT NULL,
+    email varchar(255),
+    created_at timestamp DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT users_pkey PRIMARY KEY (id),
+    CONSTRAINT users_email_key UNIQUE (email)
 );
 
 --
 -- Name: idx_users_email; Type: INDEX; Schema: -; Owner: -
 --
 
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 ```
 
 ### Multi-File Output
@@ -276,17 +278,19 @@ The main `schema.sql` file contains:
 -- pgschema database dump
 --
 
--- Dumped from database version PostgreSQL 17.5
--- Dumped by pgschema version 1.0.0
+-- Dumped from database version PostgreSQL 17.6
+-- Dumped by pgschema version 3.0.0
 
 
+\i functions/update_timestamp.sql
+\i tables/products.sql
 \i tables/users.sql
 \i tables/orders.sql
-\i tables/products.sql
-\i views/user_stats.sql
-\i functions/update_timestamp.sql
 \i procedures/cleanup_old_data.sql
+\i views/user_stats.sql
 ```
+
+The `\i` lines follow the dependencies between objects rather than the directories. Here `orders` comes after the two tables it references.
 
 For circular foreign keys, `pgschema` writes postponed constraints to separate
 files under `constraints/`, such as `constraints/0001_orders.sql`. The numeric
@@ -323,17 +327,19 @@ Each individual file (e.g., `tables/users.sql`) contains the specific object def
 --
 
 CREATE TABLE IF NOT EXISTS users (
-    id SERIAL PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    email VARCHAR(255) UNIQUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    id SERIAL,
+    name varchar(255) NOT NULL,
+    email varchar(255),
+    created_at timestamp DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT users_pkey PRIMARY KEY (id),
+    CONSTRAINT users_email_key UNIQUE (email)
 );
 
 --
 -- Name: idx_users_email; Type: INDEX; Schema: -; Owner: -
 --
 
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 
 --
 -- Name: users; Type: RLS; Schema: -; Owner: -
@@ -358,18 +364,27 @@ pgschema dump --host localhost --db myapp --user postgres --schema public
 
 Output for objects within 'public' schema (no qualification):
 ```sql
--- Objects in the dumped schema have no qualifier
-CREATE TABLE users (
-    id SERIAL PRIMARY KEY,
-    name VARCHAR(255) NOT NULL
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL,
+    name varchar(255) NOT NULL,
+    CONSTRAINT users_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE orders (
-    id SERIAL PRIMARY KEY,
-    user_id INTEGER REFERENCES users(id),  -- Same schema, no qualifier
-    product_id INTEGER REFERENCES catalog.products(id)  -- Different schema, qualified
+CREATE TABLE IF NOT EXISTS orders (
+    id SERIAL,
+    user_id integer,
+    product_id integer,
+    CONSTRAINT orders_pkey PRIMARY KEY (id),
+    CONSTRAINT orders_user_id_fkey FOREIGN KEY (user_id) REFERENCES users (id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders (user_id);
+
+ALTER TABLE orders
+ADD CONSTRAINT orders_product_id_fkey FOREIGN KEY (product_id) REFERENCES catalog.products (id);
 ```
+
+`users` and `orders` are in the dumped schema and have no qualifier, including in the foreign key between them. `catalog.products` is in another schema and keeps its qualifier.
 
 This qualification strategy enables using one schema as a template for multiple tenants:
 
@@ -395,19 +410,24 @@ pgschema dump --host localhost --db myapp --user postgres --schema public --qual
 
 Object names and references keep their schema prefix:
 ```sql
--- Objects in the dumped schema are now fully qualified
-CREATE TABLE public.users (
-    id SERIAL PRIMARY KEY,
-    name VARCHAR(255) NOT NULL
+CREATE TABLE IF NOT EXISTS public.users (
+    id SERIAL,
+    name varchar(255) NOT NULL,
+    CONSTRAINT users_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE public.orders (
-    id SERIAL PRIMARY KEY,
-    user_id INTEGER REFERENCES public.users(id),         -- Same schema, now qualified
-    product_id INTEGER REFERENCES catalog.products(id)   -- Different schema, still qualified
+CREATE TABLE IF NOT EXISTS public.orders (
+    id SERIAL,
+    user_id integer,
+    product_id integer,
+    CONSTRAINT orders_pkey PRIMARY KEY (id),
+    CONSTRAINT orders_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users (id)
 );
 
-CREATE INDEX idx_orders_user_id ON public.orders(user_id);
+CREATE INDEX IF NOT EXISTS idx_orders_user_id ON public.orders (user_id);
+
+ALTER TABLE public.orders
+ADD CONSTRAINT orders_product_id_fkey FOREIGN KEY (product_id) REFERENCES catalog.products (id);
 ```
 
 PostgreSQL keeps `CREATE INDEX` names unqualified (an index lives in its table's schema), so only the target table is qualified.

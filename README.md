@@ -86,11 +86,23 @@ pgschema covers all the schema objects developers use in real-world Postgres app
 | **Types** | ENUM (add values in-place), composite types, range types |
 | **Domains** | Base type, DEFAULT, NOT NULL, named and anonymous CHECK constraints |
 | **Policies** | Row-level security (RLS), PERMISSIVE/RESTRICTIVE, ALL/SELECT/INSERT/UPDATE/DELETE commands, USING/WITH CHECK expressions, ENABLE/DISABLE/FORCE ROW LEVEL SECURITY |
-| **Privileges** | GRANT/REVOKE for tables (including column-level), sequences, functions, procedures, types/domains; WITH GRANT OPTION |
-| **Default Privileges** | ALTER DEFAULT PRIVILEGES for tables, sequences, functions, types |
+| **Privileges** | GRANT/REVOKE for tables (including column-level), sequences, functions, procedures, aggregates, types/domains; WITH GRANT OPTION |
+| **Default Privileges** | ALTER DEFAULT PRIVILEGES for tables, sequences, functions, types; per schema, or database-wide for the creator roles you list |
 | **Comments** | COMMENT ON for tables, columns, constraints, views, materialized views, functions, procedures, aggregates, indexes |
 
 See [Unsupported](https://www.pgschema.com/syntax/unsupported) for objects that are explicitly out of scope.
+
+### Beyond schema objects
+
+A project can opt in to more through `pgschema.toml`. Nothing below is managed unless you configure it:
+
+| Setting | What it manages |
+|---------|-----------------|
+| [`[ignore]`](https://www.pgschema.com/cli/ignore) | Objects to leave out of dump, plan and apply |
+| [`[data]`](https://www.pgschema.com/workflow/config-data) | Rows of the lookup tables you list, such as countries or plan tiers |
+| [`[cluster.roles]`](https://www.pgschema.com/cli/roles) | Role attributes and memberships |
+| [`[schema] owner`, `[database] owner`](https://www.pgschema.com/cli/owner) | The owner of the schema and of the database |
+| [`[database] default_privileges`](https://www.pgschema.com/syntax/alter_default_privileges#database-wide-defaults) | Database-wide default privileges of the creator roles you list |
 
 ## Installation
 
@@ -138,13 +150,13 @@ $ PGPASSWORD=testpwd1 pgschema dump \
 # Edit schema file declaratively
 --- a/schema.sql
 +++ b/schema.sql
-@@ -12,5 +12,6 @@
-
+@@ -13,6 +13,7 @@
  CREATE TABLE IF NOT EXISTS users (
-     id SERIAL PRIMARY KEY,
--    username varchar(50) NOT NULL UNIQUE
-+    username varchar(50) NOT NULL UNIQUE,
-+    age INT NOT NULL
+     id SERIAL,
+     username varchar(50) NOT NULL,
++    age INT NOT NULL,
+     CONSTRAINT users_pkey PRIMARY KEY (id),
+     CONSTRAINT users_username_key UNIQUE (username)
  );
 ```
 
@@ -168,8 +180,6 @@ Summary by type:
 Tables:
   ~ users
     + age (column)
-
-Transaction: true
 
 SQL to be executed:
 --------------------------------------------------
@@ -197,8 +207,6 @@ Tables:
   ~ users
     + age (column)
 
-Transaction: true
-
 SQL to be executed:
 --------------------------------------------------
 
@@ -207,6 +215,9 @@ ALTER TABLE users ADD COLUMN age integer NOT NULL;
 Do you want to apply these changes? (yes/no): yes
 
 Applying changes...
+
+Executing group 1/1...
+  Executing 1 statements in implicit transaction
 Changes applied successfully!
 ```
 

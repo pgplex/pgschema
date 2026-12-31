@@ -83,7 +83,7 @@ pg-delta's `apply` is also described as fingerprint-gated, so this is no longer 
 
 ## Object coverage
 
-This is where pg-delta has moved furthest. The tables below are drawn from pg-delta's [COVERAGE.md](https://github.com/supabase/pg-toolbelt/blob/main/packages/pg-delta/COVERAGE.md) and pgschema's [unsupported](/syntax/unsupported) page. They are split by level, because the two tools draw their boundaries differently: pgschema manages one schema at a time and leaves everything above it to your provisioning layer. pg-delta manages the whole database, roles included.
+This is where pg-delta has moved furthest. The tables below are drawn from pg-delta's [COVERAGE.md](https://github.com/supabase/pg-toolbelt/blob/main/packages/pg-delta/COVERAGE.md) and pgschema's [unsupported](/syntax/unsupported) page. They are split by level, because the two tools draw their boundaries differently: pgschema manages one schema at a time, and above it only what you opt in to in `pgschema.toml`. pg-delta manages the whole database, roles included.
 
 ### Schema-level objects
 
@@ -107,15 +107,15 @@ Both tools target this layer. The differences here are real gaps, not scoping ch
 | Rewrite rules | ✅ | ❌ |
 | Foreign tables | ✅ (CHECK constraints only) | ❌ |
 | Security labels | ✅ | ❌ |
-| Object ownership (`OWNER TO`) | ✅ | ❌ by design |
+| Object ownership (`OWNER TO`) | ✅ | ❌ by design (schema and database owner only) |
 | Operators, operator classes, text search, statistics, casts, transforms | ❌ (reported as `unmodeled_kind`) | ❌ |
 | `RENAME` | Opt-in detection (`--renames auto` or `prompt`, `--accept-rename`); drop + add by default | ❌ (drop + create) |
 
-On ownership: pgschema deliberately ignores `OWNER TO`, like `pg_dump --no-owner`, so one schema file works across environments with different owners. pg-delta models ownership as an edge and emits `ALTER ... OWNER TO`. Which you prefer depends on whether your environments share role names.
+On ownership: pgschema deliberately ignores `OWNER TO` in schema files, like `pg_dump --no-owner`, so one schema file works across environments with different owners. It can manage the [owner of the schema and of the database](/cli/owner) from `pgschema.toml`, and [`--role`](/cli/owner#running-as-another-role) makes new objects belong to a role other than the login. It never transfers existing tables or functions. pg-delta models ownership as an edge and emits `ALTER ... OWNER TO`. Which you prefer depends on whether your environments share role names.
 
 ### Database- and cluster-level objects
 
-pgschema does not manage this layer at all. Its [docs](/syntax/unsupported) scope it out in one sentence: the tool operates at the schema level, and anything above that is expected to come from infrastructure tooling or a setup script. Roles referenced in grants and policies are stubbed during planning so the schema file still loads, but nothing at this level is dumped or diffed.
+pgschema manages little of this layer, and none of it by default. Its [docs](/syntax/unsupported) scope it out: the tool operates at the schema level, and statements above that in a schema file are skipped with a warning. Three things are opt-in through `pgschema.toml` rather than SQL: [roles and memberships](/cli/roles), the [database owner](/cli/owner), and [database-wide default privileges](/syntax/alter_default_privileges#database-wide-defaults) for the creator roles you list. `dump` does not write roles, so you declare them by hand. Extensions, event triggers, publications and foreign data wrappers are still expected to come from infrastructure tooling or a setup script.
 
 pg-delta made the opposite choice. It models:
 
@@ -130,7 +130,7 @@ pg-delta made the opposite choice. It models:
 
 It does not model languages, parameter ACLs, or large objects, and reports those as `unmodeled_kind`.
 
-If you want one tool to reconcile roles and extensions alongside tables, pg-delta does that today. There is an open pgschema issue, [pgplex/pgschema#627](https://github.com/pgplex/pgschema/issues/627), proposing opt-in declarative roles, memberships, and ownership, but nothing has shipped.
+If you want one tool to reconcile extensions, publications and foreign data wrappers alongside tables, pg-delta does that today. For roles the two differ in shape: pg-delta models them as SQL and exports them to its `_cluster/` directory, while pgschema ([pgplex/pgschema#627](https://github.com/pgplex/pgschema/issues/627)) reconciles the attributes and memberships of the roles you declare in `pgschema.toml`. It never reads or writes passwords and never drops a role.
 
 ### Extension-managed state
 
@@ -140,9 +140,9 @@ Some extensions keep their configuration in ordinary tables rather than the cata
 - pgmq queues, via `pgmq.create` and `pgmq.drop_queue`
 - pg_partman configuration
 
-Supabase Storage buckets are not covered by either tool. They are rows, and pg-delta does not diff rows outside these handlers.
+Supabase Storage buckets are not covered by either tool. They are rows, and pg-delta does not diff rows outside these handlers. pgschema diffs rows only for the [lookup tables you list](/workflow/config-data) in the schema it manages.
 
-This is a genuinely novel feature, and pgschema has nothing comparable. Objects of a kind pg-delta cannot model surface as `unmodeled_kind` warnings, and `--strict-coverage` turns them into failures. pgschema warns on some skipped statements (`OWNER TO`, global default privileges) but does not inventory every unsupported object kind in the target.
+This is a genuinely novel feature, and pgschema has nothing comparable. Objects of a kind pg-delta cannot model surface as `unmodeled_kind` warnings, and `--strict-coverage` turns them into failures. pgschema warns on the statements it skips in schema files (`OWNER TO`, role statements, grants on a schema or database, unlisted global default privileges) but does not inventory every unsupported object kind in the target.
 
 ## Online DDL and production safety
 
@@ -216,7 +216,7 @@ It is less expressive than a profile, but it is documented and takes a minute to
 | Maturity | Alpha, breaking changes expected | Stable |
 | Workflow (Supabase CLI) | Schema files → migration files → history table | n/a |
 | Workflow (standalone) | Schema files or DB → fingerprinted plan → apply | Schema files → fingerprinted plan → apply |
-| Object coverage | Schema, database, and cluster level, plus extension state | Schema level only, by design |
+| Object coverage | Schema, database, and cluster level, plus extension state | Schema level, plus opt-in roles, schema and database owner, database-wide default privileges and lookup-table rows |
 | Online DDL | Transaction segments, destructive-action gating, lock-table splitting; concurrent indexes and timeouts via library only; no NOT VALID rewrite | CONCURRENTLY, NOT VALID + VALIDATE, lock timeout, transaction handling, all default and on the CLI |
 | Verification | `prove` on a clone, `drift`, `schema lint` | Test suite and staging runs |
 | Shadow database | Docker/Podman (Supabase CLI) or user-supplied | Embedded Postgres or `--plan-host` |
@@ -225,11 +225,11 @@ It is less expressive than a profile, but it is documented and takes a minute to
 
 ## Conclusion
 
-The old version of this article could point at a long list of Postgres features Supabase simply could not diff. pg-delta closes that list and then goes past pgschema on roles, extensions, publications, foreign data wrappers, ownership, and extension-managed state. It also adds a `prove` step that pgschema lacks. Credit where due: it is a serious engine.
+The old version of this article could point at a long list of Postgres features Supabase simply could not diff. pg-delta closes that list and then goes past pgschema on extensions, publications, foreign data wrappers, object ownership, and extension-managed state. It also adds a `prove` step that pgschema lacks. Credit where due: it is a serious engine.
 
 **Choose Supabase with pg-delta** if you are on Supabase, want roles and extensions managed in the same files as your tables, and are comfortable with an alpha package behind an experimental flag. If you are not on Supabase, the standalone `pgdelta` CLI is still worth a look for its coverage and `prove`.
 
-**Choose pgschema** if you need the migration to be safe to run against a live production database without hand-editing it, want a dependency-free binary in CI, or prefer a stable tool that scopes itself to the schema level and leaves roles and extensions to your provisioning layer.
+**Choose pgschema** if you need the migration to be safe to run against a live production database without hand-editing it, want a dependency-free binary in CI, or prefer a stable tool that scopes itself to the schema level, manages roles and ownership only where you opt in, and leaves extensions to your provisioning layer.
 
 Both are open source and both work against any PostgreSQL 14 to 18. Try each on a copy of your database. The gaps that matter to you will show up in the first plan.
 

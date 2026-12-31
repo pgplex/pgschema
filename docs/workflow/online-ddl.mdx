@@ -22,9 +22,11 @@ SELECT
         ELSE 0
     END as progress
 FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
 LEFT JOIN pg_index i ON c.oid = i.indexrelid
 LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
-WHERE c.relname = 'idx_users_email_status';
+WHERE c.relname = 'idx_users_email_status'
+  AND n.nspname = 'public';
 ```
 
 The `pgschema:wait` directive blocks the schema migration execution, polls the database to monitor progress, displays the progress to the user, and automatically continues when the operation completes. It tracks:
@@ -49,12 +51,14 @@ SELECT
         ELSE 0
     END as progress
 FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
 LEFT JOIN pg_index i ON c.oid = i.indexrelid
 LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
-WHERE c.relname = 'idx_users_email_pgschema_new';
+WHERE c.relname = 'idx_users_email_pgschema_new'
+  AND n.nspname = 'public';
 
 -- 3. Drop old index (fast operation)
-DROP INDEX idx_users_email;
+DROP INDEX IF EXISTS idx_users_email;
 
 -- 4. Rename new index to final name
 ALTER INDEX idx_users_email_pgschema_new RENAME TO idx_users_email;
@@ -173,9 +177,11 @@ SELECT
         ELSE 0
     END as progress
 FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
 LEFT JOIN pg_index i ON c.oid = i.indexrelid
 LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
-WHERE c.relname = 'idx_users_email_status';
+WHERE c.relname = 'idx_users_email_status'
+  AND n.nspname = 'public';
 ```
 
 ### Adding a Foreign Key Constraint
