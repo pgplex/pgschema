@@ -1,31 +1,30 @@
 ---
 title: "Application Roles"
-description: "Create application roles, verify access, change permissions and hand off ownership."
+description: "Create application roles, grant them access, change it later and hand off ownership."
 ---
 
-Give an existing login access to one table without making it the owner. This example uses two files. Keep both in version control.
+This walkthrough gives an existing login access to one table without making it the owner. It uses two files, both kept in version control.
 
 | File | What it controls |
 | --- | --- |
 | `pgschema.toml` | The roles, who belongs to them, and who owns the database and schema |
 | `schema.sql` | The table and the privileges granted on it |
 
-## Start with an empty or existing database
+## Before You Start
 
-This example starts with a non-superuser login named `deployer` that owns the database and has `INHERIT`, `CREATEDB` and `CREATEROLE`. Connect as `deployer`. For an existing project, check the [role](/cli/roles-memberships#requirements) and [ownership](/cli/schema-database-owner#requirements) requirements before transferring a database or schema. The commands use `PGHOST`, `PGDATABASE`, `PGUSER` and your usual authentication settings.
+The example assumes two logins that already exist:
 
-Provision `app_login` through your identity or credential management system. This example assumes a login with `INHERIT`, access to the database, `USAGE` on `public`, and no other path to the table. Leave its credentials and role attributes outside pgschema.
+- `deployer` runs `pgschema`. It owns the database and has `CREATEDB` and `CREATEROLE`.
+- `app_login` is the application's login. `pgschema` does not create it or manage its password.
 
-For an existing database, start by capturing the schema in a new project directory.
+For an existing database, dump the schema first and check that the plan is empty before you edit anything:
 
 ```bash
 pgschema dump --file schema.sql
 pgschema plan --file schema.sql
 ```
 
-Check the baseline plan before editing. Keep the other objects and grants in the dump. For an empty database, start with the two files below.
-
-## Declare ownership and access
+## Declare Roles and Owners
 
 ```toml pgschema.toml
 [cluster.roles.app_owner]
@@ -41,13 +40,13 @@ owner = "app_owner"
 owner = "app_owner"
 ```
 
-Both application roles default to `NOLOGIN`. Membership in `app_owner` lets `deployer` transfer the database and schema and continue making changes after the transfer. The `app_runtime` section grants membership to `app_login`. A name alone means a plain membership without `ADMIN OPTION`. On PostgreSQL 16 and later it allows `SET ROLE` and inherits if the login has `INHERIT`. Specify [membership options](/cli/roles-memberships#membership-options) to declare anything else, such as restricting `SET ROLE`.
+Both roles are created as `NOLOGIN` groups. Membership in `app_owner` lets `deployer` hand the database and schema to it and keep making changes afterwards. Membership in `app_runtime` is how `app_login` gets its access.
 
 <Warning>
-  Before adopting existing roles, review their attributes and direct members. Omitted attributes reset to PostgreSQL defaults. Unlisted members can lose access, including administrators. List every member you intend to keep. A member listed by name alone loses `ADMIN OPTION`.
+  A role section is complete. If `app_owner` or `app_runtime` already exists, list every attribute and member you want to keep, or the plan resets and revokes them. See [What a Section Manages](/cli/roles-memberships#what-a-section-manages).
 </Warning>
 
-The two owner settings cover the database and schema only. Existing objects keep their owners. Objects created or recreated by `deployer` belong to `deployer`. Check that this is the intended execution role for any `SECURITY DEFINER` functions.
+## Grant Access
 
 ```sql schema.sql
 CREATE TABLE documents (
@@ -57,23 +56,23 @@ CREATE TABLE documents (
 GRANT SELECT, INSERT ON TABLE documents TO app_runtime;
 ```
 
-This grant applies to `documents`. Add grants alongside each new table. In a schema other than `public`, the role also needs `USAGE` on the schema. Grant that in PostgreSQL, because pgschema [skips schema grants](/syntax/unsupported#schemas-and-databases) in schema files. Changing the owner does not grant the application access to future tables.
+Grant to the group, not to the login. The owner settings do not give `app_runtime` access to anything, so add a grant next to each new table.
 
-## Plan, review and apply
+## Plan and Apply
 
 ```bash
 pgschema plan --file schema.sql --output-human plan.txt --output-json plan.json
 cat plan.txt
 ```
 
-Check the membership, ownership transfers and grants. On a fresh database, `public` may already follow the database owner through `pg_database_owner`. The plan can then omit `ALTER SCHEMA`. There should be no `ALTER ROLE app_login`.
+The plan should create the two roles, grant the memberships, change the database owner and create the table with its grant. In a new database `public` follows the database owner, so there may be no `ALTER SCHEMA`. There should be no `ALTER ROLE app_login`.
 
 ```bash
 pgschema apply --plan plan.json
 pgschema plan --file schema.sql
 ```
 
-The second plan should be empty. Verify effective access as well. Run the following query in the target database.
+The second plan should be empty. To confirm the access itself, run this in the target database. All three columns should be true.
 
 ```sql
 SELECT pg_has_role('app_login', 'app_runtime', 'MEMBER') AS member,
@@ -81,60 +80,31 @@ SELECT pg_has_role('app_login', 'app_runtime', 'MEMBER') AS member,
        has_table_privilege('app_login', 'public.documents', 'INSERT') AS can_write;
 ```
 
-All three results should be true. If a membership already existed with inheritance disabled, the plan enables it, because `app_login` has `INHERIT`.
+## Change or Revoke Access
 
-## Check and repair drift
+Edit the files, then plan, review and apply again.
 
-Keep the TOML declarations alongside the SQL dump. For example, if someone revokes `INSERT` from `app_runtime` in the database, a plan against these two files should restore that privilege. If the change was intentional, update the SQL file before planning again.
-
-## Change or revoke access
-
-After each edit, generate a fresh plan, review it, apply it and repeat the access check.
-
-| Goal | Edit | Expected result |
+| Goal | Edit | Result |
 | --- | --- | --- |
-| Make the application read-only | Replace the table grant with `GRANT SELECT ON TABLE documents TO app_runtime;` | The login retains read access and loses insert access. |
-| Offboard the login | Keep `[cluster.roles.app_runtime]` and set `members = []` | The login loses this membership. Its account still exists. |
-| Remove the group's table access | Delete the remaining table grant from `schema.sql` | The group loses `SELECT` on the table. |
+| Make the application read-only | Change the grant to `GRANT SELECT ON TABLE documents TO app_runtime;` | The login keeps read access and loses insert. |
+| Offboard the login | Keep `[cluster.roles.app_runtime]` and set `members = []` | The login leaves the group. Its account still exists. |
+| Remove the group's access | Delete the grant from `schema.sql` | The group loses `SELECT` on the table. |
 
-If a check still reports access after revocation, check for direct grants, other memberships and grants to `PUBLIC`. A plan with no changes means the declarations match, even if the login has access through another path.
+The same plan repairs drift. If someone revokes `INSERT` from `app_runtime` directly in the database, the next plan grants it back.
 
-## Rebuild or hand off
+If the access check still returns true after a revoke, look for a direct grant to the login, another membership, or a grant to `PUBLIC`.
 
-To rebuild the original setup, use the revision of both files from before offboarding. Provision the external logins and generate a new plan against the destination database. A [dump](/cli/dump) captures object grants. Keep the TOML file alongside it because the dump omits roles, memberships and ownership.
+## Retire the Roles
 
-To retire the application roles, first revoke access as above. Set both `owner` keys back to `"deployer"` or another existing role taking over the database and schema. Apply and verify that transfer before removing the old role sections. Remove the owner keys too if pgschema should stop managing ownership.
+1. Revoke access as above.
+2. Set both `owner` keys to the role taking over, such as `"deployer"`, and apply.
+3. Remove the role sections from `pgschema.toml`.
 
-Removing a section stops management. It leaves the PostgreSQL role and its remaining members in place. A member that keeps its own section stays in the role only if its `member_of` lists it, so remove the group's section together with its members' sections, or add the group to their `member_of`. If you need to delete a role, check its dependencies across the cluster, including any default privileges it owns, and [drop it separately](/cli/roles-memberships#dropping-a-role).
+Removing a section stops managing a role and leaves it in PostgreSQL. To delete it, [drop it separately](/cli/roles-memberships#dropping-a-role).
 
-## Optional database-wide defaults
+## Things to Know
 
-The table workflow needs no database-wide defaults. Use them when a rule should apply to **future objects created by a particular role across all schemas**. For example, to keep new functions private, add this key to the existing `[database]` section.
-
-```toml
-default_privileges = ["deployer"]
-```
-
-This selects **all** database-wide defaults for `deployer`. Before applying to an existing database, [dump and review its existing defaults](/syntax/alter_default_privileges#database-wide-defaults). Include the rules you intend to keep in `schema.sql`.
-
-```sql
-ALTER DEFAULT PRIVILEGES FOR ROLE deployer
-    REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
-
-CREATE FUNCTION private_report() RETURNS integer LANGUAGE sql AS 'SELECT 1';
-```
-
-Here `deployer` creates and owns the function, even though `app_owner` controls the schema. PostgreSQL uses the defaults for `deployer`. A default for `app_owner` alone would leave this function executable by everyone under PostgreSQL's built-in defaults.
-
-| Goal | Change |
-| --- | --- |
-| Stop managing the default and leave it in PostgreSQL | Remove `deployer` from the list and remove its database-wide SQL rule together. Check that the plan leaves the existing function private. |
-| Restore the built-in default for future functions | Keep `deployer` listed and remove the database-wide revoke. Explicitly revoke access on any existing functions that must stay private. |
-
-For the second case, keep the function definition and add this statement after it.
-
-```sql
-REVOKE EXECUTE ON FUNCTION private_report() FROM PUBLIC;
-```
-
-Review the plan for a database-wide change only. After applying, verify that `SELECT has_function_privilege('app_login', 'public.private_report()', 'EXECUTE');` still returns false.
+- **New objects belong to their creator.** A table that `deployer` creates belongs to `deployer`, even in a schema owned by `app_owner`. To create objects as `app_owner`, use [`--role`](/cli/schema-database-owner#running-as-another-role).
+- **Schemas other than `public` need `USAGE`.** Grant it in PostgreSQL, because `pgschema` [skips schema grants](/syntax/unsupported#schemas-and-databases) in schema files.
+- **Roles are not in a dump.** `dump` writes object grants only, so keep `pgschema.toml` next to `schema.sql` to rebuild the setup elsewhere.
+- **Defaults for future objects are separate.** To set privileges on every object a role will create, see [database-wide defaults](/syntax/alter_default_privileges#database-wide-defaults).
