@@ -3227,6 +3227,12 @@ func (i *Inspector) safeInterfaceToInt(val interface{}, defaultVal int) int {
 		}
 		return defaultVal
 	}
+	if sqlVal, ok := val.(sql.NullInt32); ok {
+		if sqlVal.Valid {
+			return int(sqlVal.Int32)
+		}
+		return defaultVal
+	}
 	if intVal, ok := val.(int64); ok {
 		return int(intVal)
 	}
@@ -3245,6 +3251,9 @@ func (i *Inspector) safeInterfaceToInt64OK(val interface{}) (int64, bool) {
 	}
 	if sqlVal, ok := val.(sql.NullInt64); ok {
 		return sqlVal.Int64, sqlVal.Valid
+	}
+	if sqlVal, ok := val.(sql.NullInt32); ok {
+		return int64(sqlVal.Int32), sqlVal.Valid
 	}
 	if sqlVal, ok := val.(sql.NullString); ok {
 		if !sqlVal.Valid {

@@ -752,7 +752,49 @@ WITH column_base AS (
         ad.adbin,
         ad.adrelid,
         cl.oid AS table_oid
-    FROM information_schema.columns c
+    FROM (
+        -- The columns of information_schema.columns that are read here, with
+        -- the expressions of the view and without its privilege filter. The
+        -- view lists only the columns the current role may read or write, so
+        -- a role without a privilege on a table saw none of its columns.
+        SELECT
+            nc.nspname::information_schema.sql_identifier AS table_schema,
+            rel.relname::information_schema.sql_identifier AS table_name,
+            att.attname::information_schema.sql_identifier AS column_name,
+            att.attnum::information_schema.cardinal_number AS ordinal_position,
+            (CASE WHEN att.attgenerated = '' THEN pg_get_expr(def.adbin, def.adrelid) END)::information_schema.character_data AS column_default,
+            (CASE WHEN att.attnotnull OR (typ.typtype = 'd' AND typ.typnotnull) THEN 'NO' ELSE 'YES' END)::information_schema.yes_or_no AS is_nullable,
+            (CASE WHEN typ.typtype = 'd' THEN
+                CASE WHEN bt.typelem <> 0 AND bt.typlen = -1 THEN 'ARRAY'
+                     WHEN nbt.nspname = 'pg_catalog' THEN format_type(typ.typbasetype, null)
+                     ELSE 'USER-DEFINED' END
+             ELSE
+                CASE WHEN typ.typelem <> 0 AND typ.typlen = -1 THEN 'ARRAY'
+                     WHEN nt.nspname = 'pg_catalog' THEN format_type(att.atttypid, null)
+                     ELSE 'USER-DEFINED' END
+             END)::information_schema.character_data AS data_type,
+            information_schema._pg_char_max_length(information_schema._pg_truetypid(att, typ), information_schema._pg_truetypmod(att, typ))::information_schema.cardinal_number AS character_maximum_length,
+            information_schema._pg_numeric_precision(information_schema._pg_truetypid(att, typ), information_schema._pg_truetypmod(att, typ))::information_schema.cardinal_number AS numeric_precision,
+            information_schema._pg_numeric_scale(information_schema._pg_truetypid(att, typ), information_schema._pg_truetypmod(att, typ))::information_schema.cardinal_number AS numeric_scale,
+            COALESCE(bt.typname, typ.typname)::information_schema.sql_identifier AS udt_name,
+            (CASE WHEN att.attidentity IN ('a', 'd') THEN 'YES' ELSE 'NO' END)::information_schema.yes_or_no AS is_identity,
+            (CASE att.attidentity WHEN 'a' THEN 'ALWAYS' WHEN 'd' THEN 'BY DEFAULT' END)::information_schema.character_data AS identity_generation,
+            seq.seqstart::information_schema.character_data AS identity_start,
+            seq.seqincrement::information_schema.character_data AS identity_increment,
+            seq.seqmax::information_schema.character_data AS identity_maximum,
+            seq.seqmin::information_schema.character_data AS identity_minimum,
+            (CASE WHEN seq.seqcycle THEN 'YES' ELSE 'NO' END)::information_schema.yes_or_no AS identity_cycle
+        FROM (pg_catalog.pg_attribute att LEFT JOIN pg_catalog.pg_attrdef def ON att.attrelid = def.adrelid AND att.attnum = def.adnum)
+        JOIN (pg_catalog.pg_class rel JOIN pg_catalog.pg_namespace nc ON rel.relnamespace = nc.oid) ON att.attrelid = rel.oid
+        JOIN (pg_catalog.pg_type typ JOIN pg_catalog.pg_namespace nt ON typ.typnamespace = nt.oid) ON att.atttypid = typ.oid
+        LEFT JOIN (pg_catalog.pg_type bt JOIN pg_catalog.pg_namespace nbt ON bt.typnamespace = nbt.oid)
+            ON typ.typtype = 'd' AND typ.typbasetype = bt.oid
+        LEFT JOIN (pg_catalog.pg_depend seqdep JOIN pg_catalog.pg_sequence seq ON seqdep.classid = 'pg_catalog.pg_class'::regclass AND seqdep.objid = seq.seqrelid AND seqdep.deptype = 'i')
+            ON seqdep.refclassid = 'pg_catalog.pg_class'::regclass AND seqdep.refobjid = rel.oid AND seqdep.refobjsubid = att.attnum
+        WHERE att.attnum > 0
+            AND NOT att.attisdropped
+            AND rel.relkind IN ('r', 'v', 'f', 'p')
+    ) c
     LEFT JOIN pg_namespace n ON n.nspname = c.table_schema
     LEFT JOIN pg_class cl ON cl.relname = c.table_name AND cl.relnamespace = n.oid
     LEFT JOIN pg_description d ON d.objoid = cl.oid AND d.classoid = 'pg_class'::regclass AND d.objsubid = c.ordinal_position
@@ -840,35 +882,35 @@ ORDER BY cb.table_name, cb.ordinal_position
 `
 
 type GetColumnsForSchemaRow struct {
-	TableSchema              interface{}    `db:"table_schema" json:"table_schema"`
-	TableName                interface{}    `db:"table_name" json:"table_name"`
-	ColumnName               interface{}    `db:"column_name" json:"column_name"`
-	OrdinalPosition          interface{}    `db:"ordinal_position" json:"ordinal_position"`
+	TableSchema              sql.NullString `db:"table_schema" json:"table_schema"`
+	TableName                sql.NullString `db:"table_name" json:"table_name"`
+	ColumnName               sql.NullString `db:"column_name" json:"column_name"`
+	OrdinalPosition          sql.NullInt32  `db:"ordinal_position" json:"ordinal_position"`
 	ColumnDefault            sql.NullString `db:"column_default" json:"column_default"`
-	IsNullable               interface{}    `db:"is_nullable" json:"is_nullable"`
-	DataType                 interface{}    `db:"data_type" json:"data_type"`
-	CharacterMaximumLength   interface{}    `db:"character_maximum_length" json:"character_maximum_length"`
-	NumericPrecision         interface{}    `db:"numeric_precision" json:"numeric_precision"`
-	NumericScale             interface{}    `db:"numeric_scale" json:"numeric_scale"`
-	UdtName                  interface{}    `db:"udt_name" json:"udt_name"`
+	IsNullable               sql.NullString `db:"is_nullable" json:"is_nullable"`
+	DataType                 sql.NullString `db:"data_type" json:"data_type"`
+	CharacterMaximumLength   sql.NullInt32  `db:"character_maximum_length" json:"character_maximum_length"`
+	NumericPrecision         sql.NullInt32  `db:"numeric_precision" json:"numeric_precision"`
+	NumericScale             sql.NullInt32  `db:"numeric_scale" json:"numeric_scale"`
+	UdtName                  sql.NullString `db:"udt_name" json:"udt_name"`
 	ColumnComment            sql.NullString `db:"column_comment" json:"column_comment"`
 	InvalidNotNullConstraint sql.NullString `db:"invalid_not_null_constraint" json:"invalid_not_null_constraint"`
 	ColumnCollation          sql.NullString `db:"column_collation" json:"column_collation"`
 	ResolvedType             sql.NullString `db:"resolved_type" json:"resolved_type"`
-	IsIdentity               interface{}    `db:"is_identity" json:"is_identity"`
-	IdentityGeneration       interface{}    `db:"identity_generation" json:"identity_generation"`
-	IdentityStart            interface{}    `db:"identity_start" json:"identity_start"`
-	IdentityIncrement        interface{}    `db:"identity_increment" json:"identity_increment"`
-	IdentityMaximum          interface{}    `db:"identity_maximum" json:"identity_maximum"`
-	IdentityMinimum          interface{}    `db:"identity_minimum" json:"identity_minimum"`
-	IdentityCycle            interface{}    `db:"identity_cycle" json:"identity_cycle"`
+	IsIdentity               sql.NullString `db:"is_identity" json:"is_identity"`
+	IdentityGeneration       sql.NullString `db:"identity_generation" json:"identity_generation"`
+	IdentityStart            sql.NullString `db:"identity_start" json:"identity_start"`
+	IdentityIncrement        sql.NullString `db:"identity_increment" json:"identity_increment"`
+	IdentityMaximum          sql.NullString `db:"identity_maximum" json:"identity_maximum"`
+	IdentityMinimum          sql.NullString `db:"identity_minimum" json:"identity_minimum"`
+	IdentityCycle            sql.NullString `db:"identity_cycle" json:"identity_cycle"`
 	Attgenerated             interface{}    `db:"attgenerated" json:"attgenerated"`
 	GeneratedExpr            sql.NullString `db:"generated_expr" json:"generated_expr"`
 }
 
 // GetColumnsForSchema retrieves all columns for tables in a specific schema
-func (q *Queries) GetColumnsForSchema(ctx context.Context, tableSchema sql.NullString) ([]GetColumnsForSchemaRow, error) {
-	rows, err := q.db.QueryContext(ctx, getColumnsForSchema, tableSchema)
+func (q *Queries) GetColumnsForSchema(ctx context.Context, dollar_1 sql.NullString) ([]GetColumnsForSchemaRow, error) {
+	rows, err := q.db.QueryContext(ctx, getColumnsForSchema, dollar_1)
 	if err != nil {
 		return nil, err
 	}
@@ -2308,7 +2350,26 @@ SELECT
     -- Planner cost estimate (COST n), text for the same reason
     p.procost::text AS execution_cost,
     COALESCE(p.proconfig, '{}') AS set_config
-FROM information_schema.routines r
+FROM (
+    -- The columns of information_schema.routines that are read here, without
+    -- the privilege filter of the view, which leaves out a routine the
+    -- current role neither owns nor may execute.
+    SELECT
+        nameconcatoid(pr.proname, pr.oid)::information_schema.sql_identifier AS specific_name,
+        rn.nspname::information_schema.sql_identifier AS routine_schema,
+        pr.proname::information_schema.sql_identifier AS routine_name,
+        (CASE pr.prokind WHEN 'f' THEN 'FUNCTION' WHEN 'p' THEN 'PROCEDURE' END)::information_schema.character_data AS routine_type,
+        (CASE WHEN pr.prokind = 'p' THEN NULL
+              WHEN rt.typelem <> 0 AND rt.typlen = -1 THEN 'ARRAY'
+              WHEN rtn.nspname = 'pg_catalog' THEN format_type(rt.oid, null)
+              ELSE 'USER-DEFINED' END)::information_schema.character_data AS data_type,
+        upper(lang.lanname)::information_schema.character_data AS external_language
+    FROM pg_catalog.pg_namespace rn
+    JOIN pg_catalog.pg_proc pr ON rn.oid = pr.pronamespace
+    JOIN pg_catalog.pg_language lang ON pr.prolang = lang.oid
+    LEFT JOIN (pg_catalog.pg_type rt JOIN pg_catalog.pg_namespace rtn ON rt.typnamespace = rtn.oid)
+        ON pr.prorettype = rt.oid AND pr.prokind <> 'p'
+) r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
@@ -2351,13 +2412,13 @@ ORDER BY r.routine_schema, r.routine_name
 `
 
 type GetFunctionsForSchemaRow struct {
-	RoutineSchema              interface{}    `db:"routine_schema" json:"routine_schema"`
-	RoutineName                interface{}    `db:"routine_name" json:"routine_name"`
+	RoutineSchema              sql.NullString `db:"routine_schema" json:"routine_schema"`
+	RoutineName                sql.NullString `db:"routine_name" json:"routine_name"`
 	RoutineDefinition          sql.NullString `db:"routine_definition" json:"routine_definition"`
 	QualifiedRoutineDefinition sql.NullString `db:"qualified_routine_definition" json:"qualified_routine_definition"`
-	RoutineType                interface{}    `db:"routine_type" json:"routine_type"`
+	RoutineType                sql.NullString `db:"routine_type" json:"routine_type"`
 	DataType                   sql.NullString `db:"data_type" json:"data_type"`
-	ExternalLanguage           interface{}    `db:"external_language" json:"external_language"`
+	ExternalLanguage           sql.NullString `db:"external_language" json:"external_language"`
 	FunctionComment            sql.NullString `db:"function_comment" json:"function_comment"`
 	FunctionArguments          sql.NullString `db:"function_arguments" json:"function_arguments"`
 	FunctionSignature          sql.NullString `db:"function_signature" json:"function_signature"`
@@ -3713,7 +3774,26 @@ SELECT
     COALESCE(pg_get_userbyid(p.proowner), '')::text AS procedure_owner,
     p.prosecdef AS is_security_definer,
     COALESCE(p.proconfig, '{}') AS set_config
-FROM information_schema.routines r
+FROM (
+    -- The columns of information_schema.routines that are read here, without
+    -- the privilege filter of the view, which leaves out a routine the
+    -- current role neither owns nor may execute.
+    SELECT
+        nameconcatoid(pr.proname, pr.oid)::information_schema.sql_identifier AS specific_name,
+        rn.nspname::information_schema.sql_identifier AS routine_schema,
+        pr.proname::information_schema.sql_identifier AS routine_name,
+        (CASE pr.prokind WHEN 'f' THEN 'FUNCTION' WHEN 'p' THEN 'PROCEDURE' END)::information_schema.character_data AS routine_type,
+        (CASE WHEN pr.prokind = 'p' THEN NULL
+              WHEN rt.typelem <> 0 AND rt.typlen = -1 THEN 'ARRAY'
+              WHEN rtn.nspname = 'pg_catalog' THEN format_type(rt.oid, null)
+              ELSE 'USER-DEFINED' END)::information_schema.character_data AS data_type,
+        upper(lang.lanname)::information_schema.character_data AS external_language
+    FROM pg_catalog.pg_namespace rn
+    JOIN pg_catalog.pg_proc pr ON rn.oid = pr.pronamespace
+    JOIN pg_catalog.pg_language lang ON pr.prolang = lang.oid
+    LEFT JOIN (pg_catalog.pg_type rt JOIN pg_catalog.pg_namespace rtn ON rt.typnamespace = rtn.oid)
+        ON pr.prorettype = rt.oid AND pr.prokind <> 'p'
+) r
 LEFT JOIN pg_proc p ON p.proname = r.routine_name
     AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = r.routine_schema)
     AND p.oid = (regexp_match(r.specific_name, '_(\d+)$'))[1]::oid
@@ -3756,12 +3836,12 @@ ORDER BY r.routine_schema, r.routine_name
 `
 
 type GetProceduresForSchemaRow struct {
-	RoutineSchema              interface{}    `db:"routine_schema" json:"routine_schema"`
-	RoutineName                interface{}    `db:"routine_name" json:"routine_name"`
+	RoutineSchema              sql.NullString `db:"routine_schema" json:"routine_schema"`
+	RoutineName                sql.NullString `db:"routine_name" json:"routine_name"`
 	RoutineDefinition          sql.NullString `db:"routine_definition" json:"routine_definition"`
 	QualifiedRoutineDefinition sql.NullString `db:"qualified_routine_definition" json:"qualified_routine_definition"`
-	RoutineType                interface{}    `db:"routine_type" json:"routine_type"`
-	ExternalLanguage           interface{}    `db:"external_language" json:"external_language"`
+	RoutineType                sql.NullString `db:"routine_type" json:"routine_type"`
+	ExternalLanguage           sql.NullString `db:"external_language" json:"external_language"`
 	ProcedureComment           sql.NullString `db:"procedure_comment" json:"procedure_comment"`
 	ProcedureArguments         sql.NullString `db:"procedure_arguments" json:"procedure_arguments"`
 	ProcedureSignature         sql.NullString `db:"procedure_signature" json:"procedure_signature"`
@@ -4743,7 +4823,20 @@ SELECT
         SELECT format('toast.%I=%L', option_name, option_value)
         FROM pg_catalog.pg_options_to_table(toast.reloptions)
     )::text[] AS storage_parameters
-FROM information_schema.tables t
+FROM (
+    -- information_schema.tables without its privilege filter. The view lists
+    -- only the tables the current role owns or has a privilege on, so under
+    -- --role an existing table of another role was planned as a new one.
+    SELECT
+        nc.nspname::information_schema.sql_identifier AS table_schema,
+        rel.relname::information_schema.sql_identifier AS table_name,
+        (CASE WHEN rel.relkind IN ('r', 'p') THEN 'BASE TABLE'
+              WHEN rel.relkind = 'v' THEN 'VIEW'
+         END)::information_schema.character_data AS table_type
+    FROM pg_catalog.pg_class rel
+    JOIN pg_catalog.pg_namespace nc ON nc.oid = rel.relnamespace
+    WHERE rel.relkind IN ('r', 'p', 'v')
+) t
 LEFT JOIN pg_namespace n ON n.nspname = t.table_schema
 LEFT JOIN pg_class c ON c.relname = t.table_name AND c.relnamespace = n.oid
 LEFT JOIN pg_class toast ON toast.oid = c.reltoastrelid
@@ -4764,9 +4857,9 @@ ORDER BY t.table_name
 `
 
 type GetTablesForSchemaRow struct {
-	TableSchema       interface{}    `db:"table_schema" json:"table_schema"`
-	TableName         interface{}    `db:"table_name" json:"table_name"`
-	TableType         interface{}    `db:"table_type" json:"table_type"`
+	TableSchema       sql.NullString `db:"table_schema" json:"table_schema"`
+	TableName         sql.NullString `db:"table_name" json:"table_name"`
+	TableType         sql.NullString `db:"table_type" json:"table_type"`
 	TableComment      sql.NullString `db:"table_comment" json:"table_comment"`
 	Relpersistence    sql.NullString `db:"relpersistence" json:"relpersistence"`
 	StorageParameters []string       `db:"storage_parameters" json:"storage_parameters"`
