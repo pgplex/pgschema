@@ -1,0 +1,103 @@
+---
+title: "Unsupported"
+---
+
+`pgschema` operates at the schema level. This means it does not support SQL commands that operate the non-schema level objects.
+
+## Cluster Level Commands
+
+- `CREATE DATABASE`
+- `CREATE ROLE`
+- `CREATE TABLESPACE`
+- `CREATE USER`
+
+Roles are not read from schema files. `plan` and `apply` warn about and skip `CREATE`, `ALTER` and `DROP` of a `ROLE`, `USER` or `GROUP`, and membership grants (`GRANT role TO member`). To manage roles and memberships, declare them in `pgschema.toml`: see [Roles and Memberships](/docs/cli/roles-memberships).
+
+Tablespaces are not managed. `plan` and `apply` warn about and skip `CREATE`, `ALTER` and `DROP TABLESPACE`, and `COMMENT ON TABLESPACE`. Create the tablespace in PostgreSQL. A table or index in a schema file can still name the tablespace it is stored in.
+
+You can still grant to roles in schema files. A role your schema references (`GRANT`/`REVOKE`, `CREATE POLICY ... TO`, `ALTER DEFAULT PRIVILEGES FOR ROLE`) must exist on the target database or be declared under [`[cluster.roles]`](/docs/cli/roles-memberships). The embedded plan database stubs it in its temporary instance. An external plan database has further limits: see [Roles](/docs/cli/plan-db#roles).
+
+## Database Level Commands
+
+- `CREATE CAST`
+- `CREATE COLLATION`
+- `CREATE CONVERSION`
+- `CREATE EVENT TRIGGER`
+- `CREATE EXTENSION`
+- `CREATE FOREIGN DATA WRAPPER`
+- `CREATE LANGUAGE`
+- `CREATE OPERATOR`
+- `CREATE PUBLICATION`
+- `CREATE SCHEMA`
+- `CREATE SERVER`
+- `CREATE SUBSCRIPTION`
+- `CREATE TEXT SEARCH`
+- `CREATE USER MAPPING`
+
+## Schema Level Commands
+
+We plan to support most schema-level commands in the future. Please check other sections for the schema-level database objects that we support right now.
+
+## Object Ownership
+
+`pgschema` does not read ownership from schema files. Like `pg_dump --no-owner`, `dump` never emits `ALTER ... OWNER TO`, so the same schema file stays portable across environments where owners differ. To manage ownership, name the owner in `pgschema.toml` instead: see [Schema and Database Owner](/docs/cli/schema-database-owner).
+
+This applies to `OWNER TO` on every kind of object:
+
+- Objects in the schema, such as `ALTER TABLE ... OWNER TO`, `ALTER VIEW ... OWNER TO`, `ALTER FUNCTION ... OWNER TO`, `ALTER SEQUENCE ... OWNER TO` and `ALTER TYPE ... OWNER TO`
+- The schema and the database themselves: `ALTER SCHEMA ... OWNER TO` and `ALTER DATABASE ... OWNER TO`
+- Objects outside the schema, such as `ALTER LANGUAGE ... OWNER TO`, `ALTER SERVER ... OWNER TO`, `ALTER PUBLICATION ... OWNER TO` and `ALTER EVENT TRIGGER ... OWNER TO`
+
+<Warning>
+An `OWNER TO` statement in your schema files has no effect on the plan. `plan` and `apply` print a warning for it and skip it, and the owner on the target database stays as it is. When `OWNER TO` shares an `ALTER TABLE` with other actions, only the `OWNER TO` action is skipped.
+</Warning>
+
+Configure [ownership](/docs/cli/schema-database-owner) of the schema itself and the database independently in `pgschema.toml`. Objects created by `apply` belong to the role that creates them. Neither key transfers those objects.
+
+`SET ROLE`, `SET SESSION AUTHORIZATION` and their `RESET` in a schema file are skipped with the same warning. A schema file is only loaded into the plan database, so the switch never reaches the target. To create objects as another role, pass [`--role`](/docs/cli/schema-database-owner#running-as-another-role).
+
+```toml
+[schema]
+owner = "app_owner"
+
+[database]
+owner = "app_owner"
+```
+
+## Schemas and Databases
+
+`pgschema` manages the objects inside a schema. Apart from [ownership](/docs/cli/schema-database-owner), it does not manage the schema itself or the database. `plan` and `apply` print a warning for each of these statements in your schema files and skip it:
+
+- `GRANT` and `REVOKE ... ON SCHEMA`
+- `GRANT` and `REVOKE ... ON DATABASE`
+- `COMMENT ON SCHEMA` and `COMMENT ON DATABASE`
+- `SECURITY LABEL ON SCHEMA` and `SECURITY LABEL ON DATABASE`
+- `ALTER SCHEMA ... RENAME TO`
+- `ALTER DATABASE`, including `SET`, `RESET`, `RENAME TO` and `CONNECTION LIMIT`
+
+```text
+Warning: statement has no effect: GRANT USAGE ON SCHEMA app TO app_runtime
+```
+
+Run these statements in PostgreSQL. A role needs `USAGE` on a schema before a table grant in it is of any use, so grant it when you create the schema.
+
+## Other Privileges
+
+`pgschema` manages [privileges](/docs/syntax/grant_revoke) on tables and their columns, sequences, functions, procedures, aggregates and types. `plan` and `apply` warn about a `GRANT` or `REVOKE` on any of the following and skip it:
+
+- `ON PARAMETER`
+- `ON TABLESPACE`
+- `ON LANGUAGE`
+- `ON FOREIGN DATA WRAPPER` and `ON FOREIGN SERVER`
+- `ON LARGE OBJECT`
+
+Parameters and tablespaces belong to the whole cluster. The others belong to the database. Run these statements in PostgreSQL.
+
+## Global Default Privileges
+
+Without `IN SCHEMA`, `ALTER DEFAULT PRIVILEGES` affects objects created across the database. List the creator roles in `[database] default_privileges` to [manage database-wide defaults](/docs/syntax/alter_default_privileges#database-wide-defaults). For unlisted creators, `plan` warns and skips the statement.
+
+## Rename
+
+`RENAME` is not supported.
+

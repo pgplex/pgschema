@@ -39,7 +39,7 @@ While database migrations have traditionally been imperative (writing step-by-st
 
 ## Comprehensive Postgres Support
 
-`pgschema` supports a wide range of [Postgres features](/syntax/create_table), including:
+`pgschema` supports a wide range of [Postgres features](/docs/syntax/create_table), including:
 
 - Tables, columns, and constraints (primary keys, foreign keys, unique constraints, check constraints)
 - Indexes (including partial, functional, and concurrent indexes)
@@ -63,7 +63,7 @@ Unlike many migration tools that operate at the database level, `pgschema` is de
 
 **Single Schema Simplicity**: Most Postgres applications use only the default `public` schema. For these cases, schema-level operations eliminate unnecessary complexity while providing all the functionality needed for effective schema management.
 
-**Multi-Tenant Architecture Support**: For applications using multiple schemas, the predominant pattern is **schema-per-tenant architecture** - where each customer or tenant gets their own schema within the same database. This schema-level approach enables [tenant schema reconciliation](/workflow/tenant-schema) - ensuring all tenant schemas stay in sync with the canonical schema definition.
+**Multi-Tenant Architecture Support**: For applications using multiple schemas, the predominant pattern is **schema-per-tenant architecture** - where each customer or tenant gets their own schema within the same database. This schema-level approach enables [tenant schema reconciliation](/docs/workflow/tenant-schema) - ensuring all tenant schemas stay in sync with the canonical schema definition.
 
 ### Schema-Agnostic Migrations
 
@@ -128,7 +128,7 @@ The tool automatically:
 
 ![Dump the schema, add a name column to users in schema.sql, then preview and apply the change with pgschema.](/images/workflow.svg)
 
-This workflow mirrors Terraform's approach and fits [GitOps](/workflow/gitops) nicely:
+This workflow mirrors Terraform's approach and fits [GitOps](/docs/workflow/gitops) nicely:
 
 ### 1. Dump: Extract Current Schema
 ```bash
@@ -181,7 +181,7 @@ ALTER TABLE users ADD COLUMN name varchar(100);
 </Tab>
 <Tab title="JSON Format">
 
-The JSON plan groups SQL steps in execution order. Here, adding the `name` column is a `create` operation on a `table.column` step. The [CI/CD example](/cli/plan#cicd-integration) shows how to check steps across all groups.
+The JSON plan groups SQL steps in execution order. Here, adding the `name` column is a `create` operation on a `table.column` step. The [CI/CD example](/docs/cli/plan#cicd-integration) shows how to check steps across all groups.
 
 ```json
 {
@@ -378,23 +378,23 @@ WHERE c.relname = 'idx_users_email_status'
 
 The `pgschema:wait` directive blocks migration execution, polls the database to monitor progress, and automatically continues when operations complete.
 
-For comprehensive details, see the [Online DDL documentation](/workflow/online-ddl).
+For comprehensive details, see the [Online DDL documentation](/docs/workflow/online-ddl).
 
 ## Adaptive Transaction
 
-The [JSON plan](/cli/plan#json-output-for-automation) records transaction boundaries in its ordered `groups`. Compatible SQL steps run together. A statement such as `CREATE INDEX CONCURRENTLY` runs in its own group, followed by a separate wait step.
+The [JSON plan](/docs/cli/plan#json-output-for-automation) records transaction boundaries in its ordered `groups`. Compatible SQL steps run together. A statement such as `CREATE INDEX CONCURRENTLY` runs in its own group, followed by a separate wait step.
 
 ### Smart Transaction Wrapping
 
-If a transaction fails, PostgreSQL rolls back that group. Earlier groups may already have committed. Check the database state before retrying and [generate a fresh plan](/cli/plan-review-apply) if it changed.
+If a transaction fails, PostgreSQL rolls back that group. Earlier groups may already have committed. Check the database state before retrying and [generate a fresh plan](/docs/cli/plan-review-apply) if it changed.
 
 ## Modular Schema Organization
 
-For large applications and teams, managing your database schema as a single monolithic file becomes unwieldy. The [modular](/workflow/modular-schema-files) approach transforms your schema into an organized structure that enables better collaboration, clearer ownership, and easier maintenance.
+For large applications and teams, managing your database schema as a single monolithic file becomes unwieldy. The [modular](/docs/workflow/modular-schema-files) approach transforms your schema into an organized structure that enables better collaboration, clearer ownership, and easier maintenance.
 
 ### Breaking Down the Monolith
 
-Instead of a single large schema file, the tool can organize your database objects into logical, manageable files with the [`--multi-file`](/cli/dump#param-multi-file) option:
+Instead of a single large schema file, the tool can organize your database objects into logical, manageable files with the [`--multi-file`](/docs/cli/dump#param-multi-file) option:
 
 ```bash
 # Initialize modular structure from existing database
@@ -680,4 +680,4 @@ Special thanks to Claude Code for sweating millions of tokens to make this proje
 
 ---
 
-Ready to give it a try? 👉👉👉[Installation](/installation)
+Ready to give it a try? 👉👉👉[Installation](/docs/installation)

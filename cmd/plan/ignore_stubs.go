@@ -59,7 +59,7 @@ func prependIgnoredTableStubs(ctx context.Context, cfg *util.ConnectionConfig, i
 			return "", err
 		}
 		if ddl == "" {
-			return "", fmt.Errorf("ignored table %s.%s is referenced by a foreign key but does not exist in the target database; add a stub CREATE TABLE to your schema file, see https://www.pgschema.com/cli/plan-db", ref.Schema, ref.Table)
+			return "", fmt.Errorf("ignored table %s.%s is referenced by a foreign key but does not exist in the target database; add a stub CREATE TABLE to your schema file, see https://www.pgschema.com/docs/cli/plan-db", ref.Schema, ref.Table)
 		}
 		logger.Get().Debug("prepending stub for ignored foreign key target",
 			"schema", ref.Schema, "table", ref.Table)

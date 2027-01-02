@@ -1,0 +1,202 @@
+---
+title: "Quickstart"
+---
+
+This guide will walk you through the core pgschema workflow: dumping a schema, making edits, planning changes, and applying migrations. By the end, you'll understand how to manage Postgres schemas declaratively.
+
+## Prerequisites
+
+Before starting, ensure you have:
+- pgschema installed ([see installation guide](/docs/installation))
+- Access to a PostgreSQL database (15+)
+- Database credentials with appropriate permissions
+
+## Step 1: Dump Your Current Schema
+
+First, let's capture the current state of your database schema:
+
+```bash
+$ PGPASSWORD=testpwd1 pgschema dump \
+    --host localhost \
+    --db testdb \
+    --user postgres \
+    --schema public > schema.sql
+```
+
+This creates a `schema.sql` file containing your complete schema definition. Let's look at what it contains:
+
+```sql schema.sql
+--
+-- pgschema database dump
+--
+
+-- Dumped from database version PostgreSQL 17.6
+-- Dumped by pgschema version 3.0.0
+
+
+--
+-- Name: users; Type: TABLE; Schema: -; Owner: -
+--
+
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL,
+    email varchar(255) NOT NULL,
+    created_at timestamp DEFAULT now(),
+    CONSTRAINT users_pkey PRIMARY KEY (id),
+    CONSTRAINT users_email_key UNIQUE (email)
+);
+
+--
+-- Name: idx_users_email; Type: INDEX; Schema: -; Owner: -
+--
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+```
+
+<Note>
+The output is clean and developer-friendly, unlike the verbose output from `pg_dump`.
+</Note>
+
+## Step 2: Make Schema Changes
+
+Now, let's modify the `schema.sql` file to add new features. Edit the file to include:
+
+```sql schema.sql (modified)
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL,
+    email varchar(255) NOT NULL,
+    name varchar(100),  -- New column
+    created_at timestamp DEFAULT now(),
+    updated_at timestamp DEFAULT now(),  -- New column
+    CONSTRAINT users_pkey PRIMARY KEY (id),
+    CONSTRAINT users_email_key UNIQUE (email)
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+
+-- New index
+CREATE INDEX IF NOT EXISTS idx_users_name ON users (name);
+
+-- New table
+CREATE TABLE IF NOT EXISTS posts (
+    id SERIAL,
+    user_id integer,
+    title varchar(200) NOT NULL,
+    content text,
+    created_at timestamp DEFAULT now(),
+    CONSTRAINT posts_pkey PRIMARY KEY (id),
+    CONSTRAINT posts_user_id_fkey FOREIGN KEY (user_id) REFERENCES users (id)
+);
+```
+
+## Step 3: Generate Plan
+
+```bash
+$ PGPASSWORD=testpwd1 pgschema plan \
+    --host localhost \
+    --db testdb \
+    --user postgres \
+    --schema public \
+    --file schema.sql \
+    --output-json plan.json \
+    --output-human stdout
+```
+
+This will save the migration plan to `plan.json` and print the human-readable version to `stdout`:
+
+```text plan.txt
+Plan: 1 to add, 1 to modify.
+
+Summary by type:
+  tables: 1 to add, 1 to modify
+
+Tables:
+  + posts
+  ~ users
+    + name (column)
+    + updated_at (column)
+    + idx_users_name (index)
+
+SQL to be executed:
+--------------------------------------------------
+
+-- Transaction Group #1
+CREATE TABLE IF NOT EXISTS posts (
+    id SERIAL,
+    user_id integer,
+    title varchar(200) NOT NULL,
+    content text,
+    created_at timestamp DEFAULT now(),
+    CONSTRAINT posts_pkey PRIMARY KEY (id),
+    CONSTRAINT posts_user_id_fkey FOREIGN KEY (user_id) REFERENCES users (id)
+);
+
+ALTER TABLE users ADD COLUMN name varchar(100);
+
+ALTER TABLE users ADD COLUMN updated_at timestamp DEFAULT now();
+
+-- Transaction Group #2
+-- pgschema:non_transactional=true
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_name ON users (name);
+
+-- Transaction Group #3
+-- pgschema:wait
+SELECT 
+    COALESCE(i.indisvalid, false) as done,
+    CASE 
+        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total
+        ELSE 0
+    END as progress
+FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
+LEFT JOIN pg_index i ON c.oid = i.indexrelid
+LEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid
+WHERE c.relname = 'idx_users_name'
+  AND n.nspname = 'public';
+```
+
+The new index is built with `CREATE INDEX CONCURRENTLY` in a group of its own, followed by a step that waits for the build to finish. See [Online DDL](/docs/workflow/online-ddl).
+
+## Step 4: Apply Changes
+
+When you're ready to apply the changes:
+
+```bash
+# Apply using the plan file from Step 3
+$ PGPASSWORD=testpwd1 pgschema apply \
+    --host localhost \
+    --db testdb \
+    --user postgres \
+    --schema public \
+    --plan plan.json
+```
+
+### Alternative: Direct Apply
+
+You can also skip the separate planning step and apply changes directly from the schema file:
+
+```bash
+# Apply directly from schema file (combines plan + apply)
+$ PGPASSWORD=testpwd1 pgschema apply \
+    --host localhost \
+    --db testdb \
+    --user postgres \
+    --schema public \
+    --file schema.sql
+```
+
+This approach automatically generates the plan internally and applies the changes in one command.
+
+<Note>
+For production, see [Plan, Review, Apply](/docs/cli/plan-review-apply) to learn how to check the SQL, spot unexpected drops and apply the plan you reviewed. Direct apply is convenient for local development.
+</Note>
+
+pgschema will:
+1. Show you the migration plan
+1. Ask for confirmation (unless using [`--auto-approve`](/docs/cli/apply#param-auto-approve))
+1. Apply the changes
+1. Report success or any errors
+
+
+
+

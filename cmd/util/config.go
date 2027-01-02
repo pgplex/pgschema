@@ -22,10 +22,10 @@ const (
 	configFlagName = "config"
 
 	// configDocsURL documents the file format; appended to load errors.
-	configDocsURL = "https://www.pgschema.com/cli/ignore"
+	configDocsURL = "https://www.pgschema.com/docs/cli/ignore"
 
 	// clusterDocsURL documents the [cluster] table.
-	clusterDocsURL = "https://www.pgschema.com/cli/roles-memberships"
+	clusterDocsURL = "https://www.pgschema.com/docs/cli/roles-memberships"
 
 	// removedStorageParametersKey is the opt-in that table storage parameters
 	// shipped behind in pgschema 2.1.0. They are always managed now.

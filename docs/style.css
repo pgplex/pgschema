@@ -34,12 +34,12 @@ html:has(#navbar .nav-tabs-item[href="/blog"]) {
 }
 
 /* Mark the section the reader is in. */
-#navbar:not(:has(.nav-tabs-item[href="/blog"])) nav[aria-label="Main"] .navbar-link a[href="/"],
+#navbar:not(:has(.nav-tabs-item[href="/blog"])) nav[aria-label="Main"] .navbar-link a[href="/docs"],
 #navbar:has(.nav-tabs-item[href="/blog"]) nav[aria-label="Main"] .navbar-link a[href="/blog"] {
   color: #111827;
 }
 
-.dark #navbar:not(:has(.nav-tabs-item[href="/blog"])) nav[aria-label="Main"] .navbar-link a[href="/"],
+.dark #navbar:not(:has(.nav-tabs-item[href="/blog"])) nav[aria-label="Main"] .navbar-link a[href="/docs"],
 .dark #navbar:has(.nav-tabs-item[href="/blog"]) nav[aria-label="Main"] .navbar-link a[href="/blog"] {
   color: #f3f4f6;
 }

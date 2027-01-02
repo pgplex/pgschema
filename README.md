@@ -90,23 +90,23 @@ pgschema covers all the schema objects developers use in real-world Postgres app
 | **Default Privileges** | ALTER DEFAULT PRIVILEGES for tables, sequences, functions, types; per schema, or database-wide for the creator roles you list |
 | **Comments** | COMMENT ON for tables, columns, constraints, views, materialized views, functions, procedures, aggregates, indexes |
 
-See [Unsupported](https://www.pgschema.com/syntax/unsupported) for objects that are explicitly out of scope.
+See [Unsupported](https://www.pgschema.com/docs/syntax/unsupported) for objects that are explicitly out of scope.
 
 ### Beyond schema objects
 
-A project can opt in to more through [`pgschema.toml`](https://www.pgschema.com/cli/config). Nothing below is managed unless you configure it:
+A project can opt in to more through [`pgschema.toml`](https://www.pgschema.com/docs/cli/config). Nothing below is managed unless you configure it:
 
 | Setting | What it manages |
 |---------|-----------------|
-| [`[ignore]`](https://www.pgschema.com/cli/ignore) | Objects to leave out of dump, plan and apply |
-| [`[data]`](https://www.pgschema.com/workflow/config-data) | Rows of the lookup tables you list, such as countries or plan tiers |
-| [`[cluster.roles]`](https://www.pgschema.com/cli/roles-memberships) | Role attributes and memberships |
-| [`[schema] owner`, `[database] owner`](https://www.pgschema.com/cli/schema-database-owner) | The owner of the schema and of the database |
-| [`[database] default_privileges`](https://www.pgschema.com/syntax/alter_default_privileges#database-wide-defaults) | Database-wide default privileges of the creator roles you list |
+| [`[ignore]`](https://www.pgschema.com/docs/cli/ignore) | Objects to leave out of dump, plan and apply |
+| [`[data]`](https://www.pgschema.com/docs/workflow/config-data) | Rows of the lookup tables you list, such as countries or plan tiers |
+| [`[cluster.roles]`](https://www.pgschema.com/docs/cli/roles-memberships) | Role attributes and memberships |
+| [`[schema] owner`, `[database] owner`](https://www.pgschema.com/docs/cli/schema-database-owner) | The owner of the schema and of the database |
+| [`[database] default_privileges`](https://www.pgschema.com/docs/syntax/alter_default_privileges#database-wide-defaults) | Database-wide default privileges of the creator roles you list |
 
 ## Installation
 
-Visit https://www.pgschema.com/installation
+Visit https://www.pgschema.com/docs/installation
 
 > [!NOTE]
 > Windows is not supported. Please use WSL (Windows Subsystem for Linux) or a Linux VM.
@@ -128,7 +128,7 @@ If the build fails with a `vendorHash` mismatch, update `nix/pgschema.nix` with 
 
 ## Getting help
 
-- [Docs](https://www.pgschema.com)
+- [Docs](https://www.pgschema.com/docs)
 - [GitHub issues](https://github.com/pgplex/pgschema/issues)
 
 ## Quick example

@@ -69,6 +69,6 @@ func validateReferencedRoles(ctx context.Context, cfg *util.ConnectionConfig, de
 		for i, role := range missing {
 			missing[i] = ir.QuoteIdentifier(role)
 		}
-		return fmt.Errorf("roles %s are referenced by the schema but do not exist on the target database; create them on the target first, or add a [cluster.roles] section for each in pgschema.toml, see https://www.pgschema.com/cli/roles-memberships", strings.Join(missing, ", "))
+		return fmt.Errorf("roles %s are referenced by the schema but do not exist on the target database; create them on the target first, or add a [cluster.roles] section for each in pgschema.toml, see https://www.pgschema.com/docs/cli/roles-memberships", strings.Join(missing, ", "))
 	}
 }

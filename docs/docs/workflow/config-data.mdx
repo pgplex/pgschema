@@ -1,0 +1,164 @@
+---
+title: "Config Data"
+---
+
+Some tables hold rows that belong with the schema: countries, tax rates, feature flags, plan tiers. List them under `[data]` in `pgschema.toml`, and `pgschema` manages their rows with the same dump, edit, plan and apply workflow as the schema.
+
+```toml pgschema.toml
+[data]
+tables = ["country", "tax_rate", "ref_*"]
+ignore_columns = ["updated_at", "country.note"]
+```
+
+Without `[data]`, rows are never read or changed. Rows of tables that are not listed stay as they are.
+
+<Warning>
+The schema files hold **all** the rows of a listed table. A row in the database that is not in the files is deleted by the next plan. Run `pgschema dump` after adding a table, before the first plan.
+</Warning>
+
+## Workflow
+
+<Steps>
+  <Step title="Dump">
+    ```bash
+    pgschema dump --host localhost --db myapp --user postgres --file schema.sql
+    ```
+
+    The rows follow the schema objects, one row per line and in a stable order, so a change to a row is a one-line diff:
+
+    ```sql
+    INSERT INTO country (code, name, active) VALUES
+        ('IL', 'Israel', true),
+        ('US', 'United States', true),
+        ('XX', 'Neutral Zone', false);
+    ```
+
+    With `--multi-file`, each table's rows go to a file in `data/`. `main.sql` includes it with a `\i` line; add one yourself when you create a data file by hand.
+  </Step>
+
+  <Step title="Edit">
+    Add, change or remove rows:
+
+    ```sql
+    INSERT INTO country (code, name, active) VALUES
+        ('FR', 'France', true),
+        ('IL', 'State of Israel', true),
+        ('US', 'United States', true);
+    ```
+  </Step>
+
+  <Step title="Plan">
+    ```bash
+    pgschema plan --host localhost --db myapp --user postgres --file schema.sql
+    ```
+
+    Rows are matched by primary key, and the plan shows each one it changes:
+
+    ```
+    Plan: 1 to modify.
+
+    Summary by type:
+      tables: 1 to modify
+      rows: 1 to add, 1 to modify, 1 to drop
+
+    Tables:
+      ~ country
+        + FR (row)
+        ~ IL (row)
+            name: 'Israel' → 'State of Israel'
+        - XX (row)
+
+    SQL to be executed:
+    --------------------------------------------------
+
+    INSERT INTO country (code, name, active) VALUES ('FR', 'France', true);
+
+    UPDATE country SET name = 'State of Israel' WHERE code = 'IL';
+
+    DELETE FROM country WHERE code = 'XX';
+    ```
+  </Step>
+
+  <Step title="Apply">
+    ```bash
+    pgschema apply --host localhost --db myapp --user postgres --file schema.sql
+    ```
+  </Step>
+</Steps>
+
+Plans, plan files and logs contain the values of the rows. Do not list tables that hold secrets.
+
+## Configuration
+
+### tables
+
+Table names without a schema. `*` is a wildcard and a leading `!` excludes, as in [`[ignore]`](/docs/cli/ignore):
+
+```toml
+[data]
+tables = ["ref_*", "!ref_audit"]
+```
+
+A name without a wildcard must be a table in the schema files for `plan`, and in the database for `dump`. A table cannot be both listed here and ignored under `[ignore]`.
+
+### ignore_columns
+
+Columns that `pgschema` never reads or writes, for values the application maintains. `"column"` applies to every listed table, `"table.column"` to one. Both are exact names, not patterns.
+
+An ignored column must be nullable or have a default, because rows are inserted without it. It cannot be part of the primary key.
+
+## Requirements
+
+A listed table must:
+
+- have a primary key, of type `smallint`, `integer`, `bigint`, `text`, `varchar`, `char`, `uuid`, `boolean`, `date` or an enum of the same schema
+- have no default on a primary key column, other than a sequence or an identity
+- hold at most 10,000 rows
+- not be partitioned, a partition, or a parent of `INHERITS` children
+- not have a foreign key to itself, or be part of a foreign key cycle between listed tables
+
+Its rows must satisfy every constraint, including ones added as `NOT VALID`. PostgreSQL does not check the rows that were there before such a constraint, but it checks them when `plan` loads the schema files. Correct those rows in the database first.
+
+Every `INSERT` must give the primary key, also when it is `serial` or an identity column.
+
+If a listed table references another table, list that one too. The schema files are loaded into a temporary database, where the foreign key needs the referenced rows. `dump` warns when they are missing. If the other table should not be managed, put a nullable referencing column in `ignore_columns`.
+
+## Safety
+
+`apply` changes rows only if they are still what the plan was made from:
+
+- The rows are part of the [schema fingerprint](/docs/cli/apply#schema-fingerprint-validation). If one changed since the plan, `apply` stops before running anything. Changes to ignored columns do not count.
+- `apply` then locks the listed tables that the plan changes, checks their rows again, and changes them in one transaction. Reads continue, and writers to those tables wait until it commits.
+
+Some row changes are refused:
+
+- **Emptying a table.** When the schema files have no rows for a table that has some in the database, `plan` stops. This is usually a table that was listed but not dumped yet.
+- **Dropping a listed table.** Exclude it with `!` first.
+- **Changing the primary key** of a listed table, or its type. Make that change with the table left out of `[data]`.
+- **Triggering a foreign key action.** A delete or update that would set off `ON DELETE CASCADE`, `SET NULL` or the like changes rows that the plan does not show, so it is refused, whether or not referencing rows exist.
+
+A listed table that has no rows in the schema files, and none in the database, is not refused. `plan` prints a warning, because the usual cause is a data file that is not included.
+
+Use the same `pgschema.toml` for `plan` and `apply`. A plan with row changes does not pass the fingerprint check if `apply` runs without its `[data]` table.
+
+## Sequences
+
+Rows are written with their primary key, which on its own does not advance the sequence of a `serial` or identity column. When a plan writes such a column, it therefore also moves the sequence past the highest value in the schema files, so that a later `INSERT` without the key does not run into a row that exists:
+
+```sql
+INSERT INTO color (id, name) OVERRIDING SYSTEM VALUE VALUES (4, 'yellow');
+
+SELECT setval(pg_get_serial_sequence('color', 'id'), greatest(n, 4), n <= 4) FROM (SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('color', 'id')), nextval(pg_get_serial_sequence('color', 'id'))) AS n WHERE coalesce(pg_sequence_last_value(pg_get_serial_sequence('color', 'id')) < 4, true)) AS s;
+```
+
+A sequence that is already further is left alone. The role running `apply` needs the privilege to update the sequence, which its owner has. Sequences that `[ignore]` excludes or that are in another schema are not moved.
+
+Do not call `setval()` in the schema files. It makes `plan` stop, because it looks like a row that took its key from the sequence.
+
+## Materialized Views
+
+When `apply` creates a materialized view together with the rows it reads, the rows come first. A view that already exists is not refreshed when rows change, so run `REFRESH MATERIALIZED VIEW` after `apply`. If you run a dump directly with `psql`, refresh the views too, because the dump has the rows after them.
+
+## Triggers
+
+Triggers in the schema files also fire when the files are loaded for `plan`. If a trigger changes the rows of a listed table on insert, the plan compares with the changed values. Put columns that a trigger maintains, such as `updated_at`, in `ignore_columns`.

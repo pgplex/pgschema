@@ -1,0 +1,99 @@
+---
+title: "Schema and Database Owner"
+---
+
+Set either or both `owner` keys in `pgschema.toml` to manage who owns the schema and the database. Removing a key stops managing that owner and leaves the current owner in place.
+
+```toml pgschema.toml
+[database]
+owner = "db_owner"
+
+[schema]
+owner = "app_owner"
+```
+
+## What It Manages
+
+| Setting | Scope |
+| --- | --- |
+| `[database] owner` | The database you connect to |
+| `[schema] owner` | The target schema itself |
+
+Neither key changes who owns the objects inside the schema:
+
+- Existing tables, views, sequences, routines and types keep their owners.
+- New objects belong to the role that creates them. If `deployer` runs `apply` in a schema owned by `app_owner`, the tables it creates belong to `deployer`. To create them as `app_owner`, [run as that role](#running-as-another-role).
+
+One exception: a new sequence that is `OWNED BY` a column of another role's table is given to that table's owner, because PostgreSQL requires the two to match.
+
+## The Database Owner
+
+When both owners differ, a plan for the database `app` and schema `billing` includes these statements, after [role changes](/docs/cli/roles-memberships) and before the schema's other changes.
+
+```sql
+ALTER DATABASE app OWNER TO db_owner;
+ALTER SCHEMA billing OWNER TO app_owner;
+```
+
+```text
+Databases:
+  ~ app (OWNER TO db_owner)
+
+Schemas:
+  ~ billing (OWNER TO app_owner)
+```
+
+If you run `pgschema` for several schemas in one database, set the database owner to the same role in every config. Two configs that name different owners undo each other.
+
+## The public Schema
+
+In a new database on PostgreSQL 15 or later, `public` usually belongs to `pg_database_owner`, which means it follows whoever owns the database. If the two `owner` keys name the same role, `pgschema` leaves that arrangement alone and plans no `ALTER SCHEMA`. If they differ, it assigns `public` to the schema owner you named.
+
+## Running as Another Role
+
+To have new objects belong to a role other than the login, such as a `NOLOGIN` owner role, pass `--role`:
+
+```bash
+pgschema plan --user deployer --role app_owner --file schema.sql --output-json plan.json
+pgschema apply --user deployer --plan plan.json
+```
+
+`pgschema` runs `SET ROLE` on every session it opens on the target database. A saved plan records the role, so `apply --plan` needs no flag, and it refuses a `--role` that differs from the plan's.
+
+- `deployer` must be a member of `app_owner`.
+- The role must exist before the run. A run cannot create it from [`[cluster.roles]`](/docs/cli/roles-memberships) and then switch to it.
+- Role changes under `[cluster]` need `CREATEROLE` on the role given to `--role`, not on the login. It is simpler to make them in a run of their own without `--role`.
+- Use a direct connection or a pooler in session mode. `SET ROLE` does not survive transaction pooling.
+- Pass the flag to `dump` as well, so that it reads the database as the same role.
+
+Objects the login created earlier stay with the login, and the new role cannot alter them. Transfer them in PostgreSQL before switching:
+
+```sql
+ALTER TABLE orders OWNER TO app_owner;
+```
+
+## Requirements
+
+Each owner must exist on the target, or be declared under [`[cluster.roles]`](/docs/cli/roles-memberships) so that the same plan creates it.
+
+A non-superuser running `apply` needs:
+
+- The privileges of the current owner, and permission to `SET ROLE` to the new owner. On PostgreSQL 16 and later these are separate [membership options](/docs/cli/roles-memberships#membership-options).
+- `CREATEDB` to transfer a database.
+- `CREATE` on the database to transfer a schema.
+
+`apply` checks these before it runs anything.
+
+Owning the schema does not let a role alter another role's tables. The deployment role still needs its own privileges on the objects it changes.
+
+## Concurrent Change Detection
+
+The owners you manage are part of the [schema fingerprint](/docs/cli/apply#schema-fingerprint-validation), and so is the database name when `[database] owner` is set. If an owner changes between `plan` and `apply`, `apply` stops and asks for a new plan. Generate a separate plan for each database, and use the same `pgschema.toml` for `plan` and `apply`.
+
+## What It Does Not Do
+
+- `OWNER TO` statements in schema files are skipped with a warning, whatever kind of object they name. So are `SET ROLE` and `SET SESSION AUTHORIZATION`.
+- Privileges, comments and settings of the schema itself and of the database are not managed. Statements for them in schema files are [skipped with a warning](/docs/syntax/unsupported#schemas-and-databases).
+- An object `GRANT` to the role that loads your schema files into the [plan database](/docs/cli/plan-db) has no effect and prints a warning, because that role owns every object there. This is the target user, or `--plan-user` for an external plan database. Grant to a group role instead.
+- `dump` omits ownership statements.
+- `pgschema` does not create, drop or rename databases.

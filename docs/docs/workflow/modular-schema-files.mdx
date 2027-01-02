@@ -1,0 +1,98 @@
+---
+title: "Modular Schema Files"
+description: "Split a schema into SQL files and control the order in which pgschema loads them."
+---
+
+Keep one entry file, such as `schema/main.sql`, and use `\i` to include the files that define your tables, views and other objects. Pass the entry file to `plan` or `apply --file` so pgschema sees the whole schema.
+
+## File organization
+
+To start from an existing database, run [`dump --multi-file`](/docs/cli/dump#param-multi-file) with the path to the entry file.
+
+```bash
+pgschema dump --host localhost --db myapp --user postgres \
+  --multi-file --file schema/main.sql
+```
+
+For a schema with two tables and a view, the dump creates this layout.
+
+```text
+schema/
+├── main.sql
+├── tables/
+│   ├── orders.sql
+│   └── users.sql
+└── views/
+    └── user_orders.sql
+```
+
+A table's file usually includes its indexes, triggers, policies and comments. The dump writes [statements that must run later](/docs/cli/dump#multi-file-output) to separate files under `constraints/`, `indexes/` or `policies/`. Rows of [managed tables](/docs/workflow/config-data) go under `data/`.
+
+## Include files
+
+Put each `\i` directive on its own line. pgschema reads the files in the order listed.
+
+```sql schema/main.sql
+\i tables/users.sql
+\i tables/orders.sql
+\i views/user_orders.sql
+```
+
+You can also split an existing SQL file by hand. Move each definition into a file and replace it with a `\i` directive in the original file.
+
+### Folder includes
+
+End a path with `/` to include every `.sql` file in a folder and its subfolders. For example, replace the last line of `main.sql` with the following directive to pick up new views automatically.
+
+```sql
+\i views/
+```
+
+pgschema reads entries alphabetically, descending into each subfolder as it encounters it. Use explicit file paths when one view depends on another and alphabetical order would load them in the wrong order.
+
+### Nested includes
+
+Each path is relative to the file containing the directive. To group the orders table and its views by business domain, move `tables/orders.sql` to `sales/orders.sql` and `views/` to `sales/views/`. Give the sales module its own entry file.
+
+```sql schema/main.sql
+\i tables/users.sql
+\i sales/init.sql
+```
+
+```sql schema/sales/init.sql
+\i orders.sql
+\i views/
+```
+
+Here `\i views/` reads `schema/sales/views/`. Keep included files under the entry file's directory. pgschema rejects paths that climb to a parent directory and reports circular includes.
+
+## Ordering requirements
+
+`dump --multi-file` orders the includes by dependency. In the original layout, `orders` references `users` through a foreign key, so `users.sql` comes first. Replacing both table includes with `\i tables/` would load `orders.sql` first.
+
+When editing the entry file, put each object before anything that needs it at creation time. For example, a function declared with `RETURNS SETOF users` needs the row type PostgreSQL creates with the `users` table. If you see `type "users" does not exist`, check that the table comes before the function.
+
+## Plan and apply a change
+
+<Warning>
+  Pass the entry file to `plan` even when you edit just one table. In this example, passing only `schema/tables/users.sql` would generate a plan to drop the `user_orders` view and the `orders` table.
+</Warning>
+
+After splitting or moving files, run `plan` against the original database before editing any definitions. If only the layout changed, expect `No changes detected.`
+
+```bash
+pgschema plan --host localhost --db myapp --user postgres \
+  --file schema/main.sql
+```
+
+To add a column, add `display_name text` to the `users` table definition in `schema/tables/users.sql`. Then [plan, review and apply](/docs/cli/plan-review-apply) the change from the project root.
+
+```bash
+pgschema plan --host localhost --db myapp --user postgres \
+  --file schema/main.sql --output-json plan.json --output-human stdout
+
+# Review the SQL before applying the saved plan.
+pgschema apply --host localhost --db myapp --user postgres --plan plan.json
+```
+
+Run `plan` again with `--file schema/main.sql` to verify that no changes remain.

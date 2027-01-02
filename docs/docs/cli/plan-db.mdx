@@ -1,0 +1,371 @@
+---
+title: "External Plan Database"
+---
+
+The `plan` and `apply` commands can use an external PostgreSQL database instead of the default embedded PostgreSQL instance for validating desired state schemas. This is useful in environments where embedded PostgreSQL has limitations.
+
+## Overview
+
+By default, the `plan` command (and `apply` command in File Mode) spins up a temporary embedded PostgreSQL instance to apply and validate your desired state SQL. However, you can optionally provide your own PostgreSQL database using the `--plan-*` flags or `PGSCHEMA_PLAN_*` environment variables.
+
+**Note**: For the `apply` command, these options only apply when using File Mode (`--file`). When using Plan Mode (`--plan`), the plan has already been generated, so plan database options are not applicable.
+
+<Warning>
+  **A separate database on the target cluster still shares its roles.** For schema-only projects, `plan` and `apply --file` may create temporary placeholder roles on the plan cluster. Other sessions on that cluster can see them, including sessions connected to the target database. Cleanup is best effort, so an interrupted run can leave placeholders behind.
+
+  To keep planning isolated from the target cluster, use the default embedded database or an external database on a **different PostgreSQL cluster**. See [Roles](#roles) for the required permissions.
+</Warning>
+
+### When to Use External Database
+
+Use an external database for plan generation when:
+
+- Your schema uses **third-party PostgreSQL extensions** (like `postgis` or `pgvector`) - The embedded database automatically mirrors every extension installed on the target, but only extensions bundled with PostgreSQL (contrib: `hstore`, `pg_trgm`, `citext`, `uuid-ossp`, etc.) are available to it. Anything else causes plan generation to fail with "type does not exist" errors ([#121](https://github.com/pgplex/pgschema/issues/121), [#584](https://github.com/pgplex/pgschema/issues/584))
+- Your schema has **cross-schema foreign key references** to tables you do not manage (for example Supabase `auth.users`) - If the referenced table exists on the target database, [ignore that schema or table](/docs/cli/ignore) and pgschema stubs it automatically during plan (embedded postgres is enough). Use the fallbacks below only when the table is missing on target ([#122](https://github.com/pgplex/pgschema/issues/122), [#548](https://github.com/pgplex/pgschema/issues/548))
+- Your target runs a **PostgreSQL version newer than the embedded database supports** - The embedded database covers PostgreSQL 15-19. A newer target can still be planned against an external database of the same major version ([#766](https://github.com/pgplex/pgschema/issues/766))
+
+### How It Works
+
+When using an external database:
+
+1. **Temporary Schema Creation**: pgschema creates a temporary schema with a unique timestamp (e.g., `pgschema_tmp_20251030_154501_123456789`)
+2. **SQL Application**: Your desired state SQL is applied to the temporary schema
+3. **Schema Inspection**: The temporary schema is inspected to extract the desired state
+4. **Comparison**: The desired state is compared with your target database's current state
+5. **Cleanup**: The temporary schema is dropped (best effort) after plan generation
+
+A statement in your schema files that changes an object named without a schema only ever means an object of the temporary schema. This covers `ALTER`, `DROP`, `COMMENT ON`, `GRANT`, `REVOKE`, `CREATE INDEX ... ON` and the like, as well as `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE`. If your files do not create that object, or create it further down, the statement fails with `does not exist`, or does nothing when it says `IF EXISTS`. It never changes an object of that name in the plan database's `public` schema.
+
+Names that a statement only reads, such as the type of a column or the table a foreign key references, are still looked up in `public` after the temporary schema. That is how extension types resolve.
+
+## Basic Usage
+
+### With Plan Command
+
+```bash
+# Use external database for plan generation
+pgschema plan \
+  --file schema.sql \
+  --host localhost --db myapp --user postgres \
+  --plan-host localhost --plan-db pgschema_plan --plan-user postgres
+
+# With all options specified
+pgschema plan \
+  --file schema.sql \
+  --host localhost --port 5432 --db myapp --user postgres \
+  --plan-host localhost --plan-port 5432 --plan-db pgschema_plan --plan-user postgres --plan-password secret
+```
+
+### With Apply Command (File Mode)
+
+```bash
+# Use external database when applying from file
+pgschema apply \
+  --file schema.sql \
+  --host localhost --db myapp --user postgres \
+  --plan-host localhost --plan-db pgschema_plan --plan-user postgres \
+  --auto-approve
+
+# The apply command generates a plan internally using the external database,
+# then applies the changes to the target database
+```
+
+## Common Use Cases
+
+### Using PostgreSQL Extensions
+
+pgschema does not manage extensions, so `dump` never emits `CREATE EXTENSION` and you should not add it to your schema files. Instead, the plan database must already have the extensions your schema uses, in the same schema as on the target.
+
+Extension-owned objects are also unmanaged. `dump` omits their definitions and
+privileges, and `plan` leaves them alone. This includes privileges changed after
+installation, such as a custom grant on `spatial_ref_sys` or a revoked `PUBLIC`
+grant on an extension function. Manage those privileges separately; do not put
+extension-member `GRANT`/`REVOKE` statements in the desired schema. An external
+plan database refuses one that names the object without a schema, or with the
+managed schema: your schema files do not create that object. Written with another
+schema, the statement changes the preinstalled extension itself, outside the
+temporary schema, without representing a managed change.
+
+Application objects that use extension types or functions remain managed,
+including their privileges. Membership is determined from PostgreSQL's dependency
+catalog, not object names or the schema containing the extension. Unlike
+`pg_dump`, pgschema does not export changes from an extension's initial privileges.
+
+The default embedded plan database handles this for you: it installs every extension found on the target database before applying your schema. This covers all extensions bundled with PostgreSQL (`hstore`, `pg_trgm`, `citext`, `uuid-ossp`, `btree_gist`, ...). Third-party extensions such as `postgis` or `pgvector` are not bundled, so for those you need an external plan database.
+
+An external plan database is not mirrored automatically: install every extension your schema uses yourself, bundled ones included, in the same schema as on the target:
+
+```sql
+-- In your plan database, install required extensions
+CREATE EXTENSION IF NOT EXISTS hstore;
+CREATE EXTENSION IF NOT EXISTS postgis;
+```
+
+Then run plan or apply with the external database:
+
+```bash
+# Install extensions in plan database
+psql -h localhost -U postgres -d pgschema_plan -c "CREATE EXTENSION IF NOT EXISTS hstore; CREATE EXTENSION IF NOT EXISTS postgis;"
+
+# Now run plan - it will work because extensions are available
+pgschema plan \
+  --file schema.sql \
+  --host localhost --db myapp --user postgres \
+  --plan-host localhost --plan-db pgschema_plan --plan-user postgres
+
+# Or use apply command directly (File Mode)
+pgschema apply \
+  --file schema.sql \
+  --host localhost --db myapp --user postgres \
+  --plan-host localhost --plan-db pgschema_plan --plan-user postgres \
+  --auto-approve
+```
+
+Your `schema.sql` can now use extension types:
+
+```sql
+CREATE TABLE products (
+  id SERIAL PRIMARY KEY,
+  attributes HSTORE,  -- Works because hstore extension is installed
+  location GEOGRAPHY(POINT, 4326)  -- Works because postgis is installed
+);
+```
+
+### Roles
+
+Roles are cluster-global, so they stay out of schema files: `dump` emits `GRANT ... TO app_user` but never `CREATE ROLE app_user`, and a `CREATE ROLE` in a schema file is skipped with a warning. To have pgschema create and maintain roles, declare them under [`[cluster]`](/docs/cli/roles-memberships) in `pgschema.toml`.
+
+A role referenced by a grant, a policy, or a default privilege rule must exist on the **target** or be declared in `[cluster.roles]` for creation by the same plan.
+
+The **embedded plan database** can create any placeholders needed to validate the SQL. They disappear with the temporary instance.
+
+The **external plan database** shares roles with every database on its cluster. How pgschema handles missing roles depends on the project.
+
+- If you configure `[cluster]`, a schema or database owner, or database-wide default privileges, pgschema never creates placeholder roles or grants memberships on the plan cluster. Roles needed to load the schema SQL must already exist there. For example, to plan a table grant to a new `app_runtime` role, use the embedded database or provision `app_runtime` on a separate plan cluster first.
+- For schema-only projects, pgschema creates missing placeholders and attempts to drop them after planning. The plan user needs `CREATEROLE` unless the referenced roles already exist. Concurrent plans can contend over the same role names.
+
+An external plan fails if an `ALTER DEFAULT PRIVILEGES` statement names another schema in its `IN SCHEMA` list. pgschema compares [database-wide defaults](/docs/syntax/alter_default_privileges#database-wide-defaults) directly with the target catalogs. Roles used only in those rules need not exist on the plan cluster. If a grant or revoke on an individual object overrides a managed default and requires a temporary role, use the embedded database.
+
+### Handling Cross-Schema Foreign Keys
+
+If your schema has foreign keys that reference tables in other schemas (for example `REFERENCES auth.users`), those referenced objects must exist when `plan` applies your desired-state SQL to its temporary database.
+
+**Recommended: ignore the referenced schema or table** (default embedded plan database — no manual stub, no external plan DB):
+
+```toml
+# pgschema.toml
+[ignore]
+schemas = ["auth"]
+
+# Or a single table:
+# tables = ["auth.users"]
+```
+
+```sql
+-- schema.sql — your app schema only
+CREATE TABLE profiles (
+  id SERIAL PRIMARY KEY,
+  auth_user_id UUID NOT NULL UNIQUE REFERENCES auth.users (id) ON DELETE CASCADE
+);
+```
+
+When you run `pgschema plan`, pgschema clones a structural stub of each ignored FK target from the **target** database (columns plus PRIMARY KEY / UNIQUE constraints) into the temporary plan instance. The stub is not managed: dump does not emit `auth.users`, and plan will not create or drop it on the target.
+
+Requirements:
+
+- The referenced table must already exist on the **target** database (for example Supabase already has `auth.users`).
+- Ignore patterns for cross-schema tables must be schema-qualified (`tables = ["auth.users"]`, `tables = ["auth.*"]`, or `schemas = ["auth"]`). A bare `users` pattern only matches tables in the schema you are managing.
+
+See [Ignore](/docs/cli/ignore) for full details.
+
+**Fallback: stub in the schema file** — when the referenced table is not on the target:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE TABLE IF NOT EXISTS auth.users (
+  id UUID PRIMARY KEY
+);
+
+CREATE TABLE profiles (
+  id SERIAL PRIMARY KEY,
+  auth_user_id UUID NOT NULL UNIQUE REFERENCES auth.users (id)
+);
+```
+
+`pgschema dump` of your app schema will not emit the stub, so keep it in source (for example via `\i`).
+
+**Fallback: external plan database** — when you cannot rely on the target during plan, or need objects that only exist in another database:
+
+```sql
+-- In your plan database
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE TABLE IF NOT EXISTS auth.users (
+  id SERIAL PRIMARY KEY,
+  email TEXT NOT NULL
+);
+```
+
+```bash
+pgschema plan \
+  --file schema.sql \
+  --schema public \
+  --host localhost --db myapp --user postgres \
+  --plan-host localhost --plan-db pgschema_plan --plan-user postgres
+```
+
+Your `schema.sql` references `auth.users` without inlining the stub:
+
+```sql
+CREATE TABLE orders (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES auth.users(id),
+  total DECIMAL(10,2)
+);
+```
+
+## Configuration Options
+
+### Using Command-Line Flags
+
+<ParamField path="--plan-host" type="string">
+  Plan database server host. If provided, uses external database instead of embedded PostgreSQL.
+
+  Environment variable: `PGSCHEMA_PLAN_HOST`
+</ParamField>
+
+<ParamField path="--plan-port" type="integer" default="5432">
+  Plan database server port.
+
+  Environment variable: `PGSCHEMA_PLAN_PORT`
+</ParamField>
+
+<ParamField path="--plan-db" type="string" required="conditional">
+  Plan database name. Required when `--plan-host` is provided.
+
+  Environment variable: `PGSCHEMA_PLAN_DB`
+</ParamField>
+
+<ParamField path="--plan-user" type="string" required="conditional">
+  Plan database user name. Required when `--plan-host` is provided.
+
+  Environment variable: `PGSCHEMA_PLAN_USER`
+</ParamField>
+
+<ParamField path="--plan-password" type="string">
+  Plan database password. Can also be provided via `PGSCHEMA_PLAN_PASSWORD` environment variable.
+
+  Environment variable: `PGSCHEMA_PLAN_PASSWORD`
+</ParamField>
+
+<ParamField path="--plan-sslmode" type="string" default="prefer">
+  Plan database SSL mode. Valid values: `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`
+
+  Environment variable: `PGSCHEMA_PLAN_SSLMODE`
+</ParamField>
+
+<ParamField path="--plan-sslcert" type="string">
+  Client certificate (env: PGSCHEMA_PLAN_SSLCERT)
+</ParamField>
+
+<ParamField path="--plan-sslkey" type="string">
+  Client private key (env: PGSCHEMA_PLAN_SSLKEY)
+</ParamField>
+
+<ParamField path="--plan-sslrootcert" type="string">
+  Root CA certificate for verifying the server (env: PGSCHEMA_PLAN_SSLROOTCERT)
+</ParamField>
+
+### Using Environment Variables
+
+<CodeGroup>
+```bash .env File (Recommended)
+# Target database connection
+PGHOST=localhost
+PGPORT=5432
+PGDATABASE=myapp
+PGUSER=postgres
+PGPASSWORD=mypassword
+
+# Plan database connection (optional)
+PGSCHEMA_PLAN_HOST=localhost
+PGSCHEMA_PLAN_PORT=5432
+PGSCHEMA_PLAN_DB=pgschema_plan
+PGSCHEMA_PLAN_USER=postgres
+PGSCHEMA_PLAN_PASSWORD=planpassword
+PGSCHEMA_PLAN_SSLMODE=prefer
+
+# Run plan with external database
+pgschema plan --file schema.sql
+
+# Or apply (File Mode) with external database
+pgschema apply --file schema.sql --auto-approve
+```
+
+```bash Environment Variables
+# Set environment variables
+export PGHOST=localhost
+export PGDATABASE=myapp
+export PGUSER=postgres
+export PGPASSWORD=mypassword
+
+export PGSCHEMA_PLAN_HOST=localhost
+export PGSCHEMA_PLAN_DB=pgschema_plan
+export PGSCHEMA_PLAN_USER=postgres
+export PGSCHEMA_PLAN_PASSWORD=planpassword
+export PGSCHEMA_PLAN_SSLMODE=prefer
+
+# Run plan
+pgschema plan --file schema.sql
+
+# Or apply (File Mode)
+pgschema apply --file schema.sql --auto-approve
+```
+
+```bash Command Line Only
+# Plan command - all options as flags (no environment variables)
+pgschema plan \
+  --file schema.sql \
+  --host localhost \
+  --db myapp \
+  --user postgres \
+  --password mypassword \
+  --plan-host localhost \
+  --plan-db pgschema_plan \
+  --plan-user postgres \
+  --plan-password planpassword
+
+# Apply command (File Mode) - all options as flags
+pgschema apply \
+  --file schema.sql \
+  --host localhost \
+  --db myapp \
+  --user postgres \
+  --password mypassword \
+  --plan-host localhost \
+  --plan-db pgschema_plan \
+  --plan-user postgres \
+  --plan-password planpassword \
+  --auto-approve
+```
+</CodeGroup>
+
+## Database Permissions
+
+The plan database user needs the following permissions:
+
+```sql
+-- Minimum required permissions
+GRANT CREATE ON DATABASE pgschema_plan TO your_plan_user;
+GRANT USAGE ON SCHEMA public TO your_plan_user;
+```
+
+The user must be able to:
+- Create and drop schemas
+- Create tables, indexes, functions, and other schema objects
+- Set search_path
+
+## See Also
+
+- [Plan Command](/docs/cli/plan) - Main plan command documentation
+- [Apply Command](/docs/cli/apply) - Applying migration plans
+- [Environment Variables](/docs/cli/dotenv) - Managing environment configuration

@@ -22,19 +22,55 @@
   "redirects": [
     {
       "source": "/workflow/plan-review-apply",
-      "destination": "/cli/plan-review-apply"
+      "destination": "/docs/cli/plan-review-apply"
     },
     {
       "source": "/workflow/orm",
-      "destination": "/cli/orm"
+      "destination": "/docs/cli/orm"
     },
     {
       "source": "/blog/atlas-vs-pgschema",
-      "destination": "/compare/atlas"
+      "destination": "/docs/compare/atlas"
     },
     {
       "source": "/blog/supabase-declarative-schema-vs-pgschema",
-      "destination": "/compare/supabase-pg-delta"
+      "destination": "/docs/compare/supabase-pg-delta"
+    },
+    {
+      "source": "/",
+      "destination": "/docs"
+    },
+    {
+      "source": "/installation",
+      "destination": "/docs/installation"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/docs/quickstart"
+    },
+    {
+      "source": "/faq",
+      "destination": "/docs/faq"
+    },
+    {
+      "source": "/coding-agent",
+      "destination": "/docs/coding-agent"
+    },
+    {
+      "source": "/cli/:slug*",
+      "destination": "/docs/cli/:slug*"
+    },
+    {
+      "source": "/workflow/:slug*",
+      "destination": "/docs/workflow/:slug*"
+    },
+    {
+      "source": "/syntax/:slug*",
+      "destination": "/docs/syntax/:slug*"
+    },
+    {
+      "source": "/compare/:slug*",
+      "destination": "/docs/compare/:slug*"
     }
   ],
   "navigation": {
@@ -45,44 +81,44 @@
           {
             "group": "Getting started",
             "pages": [
-              "index",
-              "installation",
-              "quickstart",
-              "faq",
-              "coding-agent"
+              "docs/index",
+              "docs/installation",
+              "docs/quickstart",
+              "docs/faq",
+              "docs/coding-agent"
             ]
           },
           {
             "group": "Compare",
-            "pages": ["compare/atlas", "compare/supabase-pg-delta"]
+            "pages": ["docs/compare/atlas", "docs/compare/supabase-pg-delta"]
           },
           {
             "group": "Using the CLI",
             "pages": [
-              "cli/plan-review-apply",
-              "cli/dump",
-              "cli/plan",
-              "cli/apply"
+              "docs/cli/plan-review-apply",
+              "docs/cli/dump",
+              "docs/cli/plan",
+              "docs/cli/apply"
             ]
           },
           {
             "group": "Configuration",
             "pages": [
-              "cli/config",
-              "cli/ignore",
-              "workflow/modular-schema-files",
-              "cli/orm",
-              "cli/dotenv",
-              "cli/plan-db"
+              "docs/cli/config",
+              "docs/cli/ignore",
+              "docs/workflow/modular-schema-files",
+              "docs/cli/orm",
+              "docs/cli/dotenv",
+              "docs/cli/plan-db"
             ]
           },
           {
             "group": "Manage Roles and Data",
             "pages": [
-              "workflow/config-data",
-              "cli/roles-memberships",
-              "workflow/application-roles",
-              "cli/schema-database-owner"
+              "docs/workflow/config-data",
+              "docs/cli/roles-memberships",
+              "docs/workflow/application-roles",
+              "docs/cli/schema-database-owner"
             ]
           }
         ]
@@ -90,33 +126,33 @@
       {
         "tab": "Guides",
         "pages": [
-          "workflow/local-to-production",
-          "workflow/gitops",
-          "workflow/rollback",
-          "workflow/online-ddl",
-          "workflow/edit-plan",
-          "workflow/tenant-schema"
+          "docs/workflow/local-to-production",
+          "docs/workflow/gitops",
+          "docs/workflow/rollback",
+          "docs/workflow/online-ddl",
+          "docs/workflow/edit-plan",
+          "docs/workflow/tenant-schema"
         ]
       },
       {
         "tab": "Syntax",
         "pages": [
-          "syntax/unsupported",
-          "syntax/alter_default_privileges",
-          "syntax/comment_on",
-          "syntax/create_aggregate",
-          "syntax/create_domain",
-          "syntax/create_function",
-          "syntax/create_index",
-          "syntax/create_materialized_view",
-          "syntax/create_policy",
-          "syntax/create_procedure",
-          "syntax/create_sequence",
-          "syntax/create_table",
-          "syntax/create_trigger",
-          "syntax/create_type",
-          "syntax/create_view",
-          "syntax/grant_revoke"
+          "docs/syntax/unsupported",
+          "docs/syntax/alter_default_privileges",
+          "docs/syntax/comment_on",
+          "docs/syntax/create_aggregate",
+          "docs/syntax/create_domain",
+          "docs/syntax/create_function",
+          "docs/syntax/create_index",
+          "docs/syntax/create_materialized_view",
+          "docs/syntax/create_policy",
+          "docs/syntax/create_procedure",
+          "docs/syntax/create_sequence",
+          "docs/syntax/create_table",
+          "docs/syntax/create_trigger",
+          "docs/syntax/create_type",
+          "docs/syntax/create_view",
+          "docs/syntax/grant_revoke"
         ]
       },
       {
@@ -140,7 +176,8 @@
   },
   "logo": {
     "light": "/logo/light.png",
-    "dark": "/logo/dark.png"
+    "dark": "/logo/dark.png",
+    "href": "/docs"
   },
   "navbar": {
     "primary": {
@@ -150,7 +187,7 @@
     "links": [
       {
         "label": "Docs",
-        "href": "/"
+        "href": "/docs"
       },
       {
         "label": "Blog",

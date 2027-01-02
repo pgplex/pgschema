@@ -342,8 +342,8 @@ func (ed *ExternalDatabase) applySchema(ctx context.Context, schema, sql, dataSe
 		if hinted, ok := hintMissingTarget(enhanced, ed.tempSchema); ok {
 			return fmt.Errorf("failed to apply schema SQL to temporary schema %s: %w", ed.tempSchema, hinted)
 		}
-		enhanced = hintExtensionDependency(enhanced, "this schema may depend on a PostgreSQL extension that is not installed in the plan database. Install the extension in the plan database (CREATE EXTENSION) and re-run, see https://www.pgschema.com/cli/plan-db")
-		enhanced = hintCrossSchemaReference(enhanced, "this schema may reference objects in another schema that are not present in the plan database. If the table exists on the target database, add it to [ignore] in pgschema.toml (schemas or schema-qualified tables pattern), see https://www.pgschema.com/cli/ignore. Otherwise create those objects in the plan database or add a stub CREATE SCHEMA/TABLE in your desired SQL, see https://www.pgschema.com/cli/plan-db")
+		enhanced = hintExtensionDependency(enhanced, "this schema may depend on a PostgreSQL extension that is not installed in the plan database. Install the extension in the plan database (CREATE EXTENSION) and re-run, see https://www.pgschema.com/docs/cli/plan-db")
+		enhanced = hintCrossSchemaReference(enhanced, "this schema may reference objects in another schema that are not present in the plan database. If the table exists on the target database, add it to [ignore] in pgschema.toml (schemas or schema-qualified tables pattern), see https://www.pgschema.com/docs/cli/ignore. Otherwise create those objects in the plan database or add a stub CREATE SCHEMA/TABLE in your desired SQL, see https://www.pgschema.com/docs/cli/plan-db")
 		return fmt.Errorf("failed to apply schema SQL to temporary schema %s: %w", ed.tempSchema, enhanced)
 	}
 
@@ -420,7 +420,7 @@ func validateExtensionSchemas(db *sql.DB, targetExtensions map[string]string) er
 
 	sort.Strings(mismatches)
 	return fmt.Errorf(
-		"extension schema mismatch: %s; the plan database must mirror the target's extension schemas (use ALTER EXTENSION ... SET SCHEMA or reinstall with CREATE EXTENSION ... WITH SCHEMA), see https://www.pgschema.com/cli/plan-db",
+		"extension schema mismatch: %s; the plan database must mirror the target's extension schemas (use ALTER EXTENSION ... SET SCHEMA or reinstall with CREATE EXTENSION ... WITH SCHEMA), see https://www.pgschema.com/docs/cli/plan-db",
 		strings.Join(mismatches, "; "))
 }
 
