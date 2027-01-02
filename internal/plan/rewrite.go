@@ -223,6 +223,16 @@ func generateIndexChangeRewrite(indexDiff *diff.IndexDiff) []RewriteStep {
 		return nil
 	}
 
+	// An invalid index whose definition already matches is rebuilt in place
+	// by the canonical REINDEX INDEX CONCURRENTLY, in its own group because it
+	// cannot run inside a transaction. (#598)
+	if indexDiff.InvalidRebuild {
+		return []RewriteStep{{
+			SQL:                 fmt.Sprintf("REINDEX INDEX CONCURRENTLY %s;", ir.QuoteIdentifier(indexDiff.New.Name)),
+			CanRunInTransaction: false,
+		}}
+	}
+
 	// PostgreSQL rejects CREATE INDEX CONCURRENTLY on partitioned parents
 	// (SQLSTATE 0A000). Fall back to the canonical synchronous DROP/CREATE
 	// (returning nil here makes the plan emit the non-concurrent statements).
